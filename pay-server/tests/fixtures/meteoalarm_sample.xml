@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <rights>Copyright 2026 MeteoAlarm.Org. CC BY 4.0 terms.</rights>
+  <id>tag:meteoalarm.org,2021-02-19:AT</id>
+  <updated>2026-11-29T18:35:47.058100Z</updated>
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>AT706</value></cap:geocode>
+    <cap:areaDesc>Landeck</cap:areaDesc>
+    <cap:event>Coldwarning</cap:event>
+    <cap:sent>2026-11-28T08:39:33+00:00</cap:sent>
+    <cap:expires>2026-11-28T22:59:59+00:00</cap:expires>
+    <cap:onset>2026-11-27T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.40.0.AT.-20261128093933_d0_706</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x"/>
+    <author><name>meteoalarm.org</name><uri>https://meteoalarm.org</uri></author>
+    <published>2026-11-28T08:39:33Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Low-temperature Warning issued for Austria - Landeck</title>
+    <updated>2026-11-28T08:39:33Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>NL1</value></cap:geocode>
+    <cap:areaDesc>Western Netherlands</cap:areaDesc>
+    <cap:event>Moderate Fog</cap:event>
+    <cap:sent>2026-11-28T08:39:33+00:00</cap:sent>
+    <cap:expires>2026-11-30T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-11-27T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.528.0.NL.1_2</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x"/>
+    <author><name>meteoalarm.org</name><uri>https://meteoalarm.org</uri></author>
+    <published>2026-11-28T08:39:33Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for The Netherlands - Western Netherlands</title>
+    <updated>2026-11-28T08:39:33Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode><valueName>EMMA_ID</valueName><value>NL2</value></cap:geocode>
+    <cap:areaDesc>Western Netherlands</cap:areaDesc>
+    <cap:event>Moderate Fog</cap:event>
+    <cap:sent>2026-11-28T08:39:33+00:00</cap:sent>
+    <cap:expires>2026-11-30T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-11-27T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.528.0.NL.1_2</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x"/>
+    <author><name>meteoalarm.org</name><uri>https://meteoalarm.org</uri></author>
+    <published>2026-11-28T08:39:33Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-austria/x?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for The Netherlands - Western Netherlands</title>
+    <updated>2026-11-28T08:39:33Z</updated>
+  </entry>
+</feed>

@@ -865,55 +865,112 @@ def zone_summary(unix: List[int], prices: List[Any], now_ts: int) -> Optional[Di
             "cheapest_3h_avg_eur_kwh": round(best[1] / 1000, 5) if best else None}
 
 
+# Energy-Charts rate-limits hard (HTTP 429 after a few calls a minute, tested 2026-11-29), and day-ahead prices
+# change only once a day. So a slow background refresher fetches one zone every EU_ZONE_GAP_SEC and keeps each
+# zone for EU_ZONE_MAX_AGE_SEC; the paid feed only reads that cache.
+EU_ZONE_GAP_SEC = int(os.getenv("EU_ZONE_GAP_SEC", "60"))
+EU_ZONE_MAX_AGE_SEC = int(os.getenv("EU_ZONE_MAX_AGE_SEC", str(3 * 3600)))
+_EU_ZONES: Dict[str, Dict[str, Any]] = {}   # zone -> {"ts", "unix", "price"}
+_EU_ERRORS: Dict[str, str] = {}
+
+
+def eu_zone_refresh_one(fetch=None, now: Optional[float] = None) -> Optional[str]:
+    """Refresh the stalest zone that is older than the max age. Returns the zone refreshed (or None)."""
+    fetch = fetch or (lambda z: _http_get_json(ENERGY_CHARTS + "?" + urllib.parse.urlencode({"bzn": z}), timeout=10))
+    now = now if now is not None else time.time()
+    due = sorted((_EU_ZONES.get(z, {}).get("ts", 0), z) for z in EU_ZONES)
+    ts, z = due[0]
+    if now - ts < EU_ZONE_MAX_AGE_SEC:
+        return None
+    try:
+        raw = fetch(z) or {}
+        if raw.get("unix_seconds") and raw.get("price"):
+            _EU_ZONES[z] = {"ts": now, "unix": raw["unix_seconds"], "price": raw["price"]}
+            _EU_ERRORS.pop(z, None)
+        else:
+            _EU_ZONES.setdefault(z, {})["ts"] = now - EU_ZONE_MAX_AGE_SEC + 600  # retry in 10 min
+    except Exception as exc:  # noqa: BLE001
+        _EU_ERRORS[z] = str(exc)[:80]
+        _EU_ZONES.setdefault(z, {})["ts"] = now - EU_ZONE_MAX_AGE_SEC + 300  # back off 5 min
+    return z
+
+
+def _eu_refresher_loop() -> None:
+    time.sleep(20)
+    while True:
+        try:
+            eu_zone_refresh_one()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(EU_ZONE_GAP_SEC)
+
+
 def build_eu_energy() -> Dict:
     now_ts = int(time.time())
     zones: Dict[str, Any] = {}
-    errors: Dict[str, str] = {}
     for z in EU_ZONES:
-        try:
-            raw = _http_get_json(ENERGY_CHARTS + "?" + urllib.parse.urlencode({"bzn": z}), timeout=10)
-            sm = zone_summary(raw.get("unix_seconds") or [], raw.get("price") or [], now_ts)
+        c = _EU_ZONES.get(z) or {}
+        if c.get("unix"):
+            sm = zone_summary(c["unix"], c["price"], now_ts)
             if sm:
+                sm["fetched_utc"] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(c["ts"]))
                 zones[z] = sm
-        except Exception as exc:  # noqa: BLE001
-            errors[z] = str(exc)[:80]
-        time.sleep(0.3)
     if not zones:
-        raise RuntimeError("no EU prices: {}".format(errors))
+        raise RuntimeError("EU prices are still loading after a restart; retry in a few minutes")
     now_rank = sorted([(v["now_eur_kwh"], k) for k, v in zones.items() if v["now_eur_kwh"] is not None])
     return {"feed": "eu_energy", "unit": "EUR per kWh, wholesale day-ahead, excl. taxes",
-            "zones": zones,
+            "zones": zones, "zones_loaded": len(zones), "zones_total": len(EU_ZONES),
             "cheapest_now": [k for _, k in now_rank[:3]], "priciest_now": [k for _, k in now_rank[-3:][::-1]],
             "spread_now_eur_kwh": round(now_rank[-1][0] - now_rank[0][0], 5) if len(now_rank) > 1 else None,
-            "source_errors": errors,
+            "source_errors": dict(_EU_ERRORS),
             "attribution": "Energy-Charts (Fraunhofer ISE); data CC BY 4.0 Bundesnetzagentur | SMARD.de",
             "note": "Day-ahead wholesale per bidding zone. Consumers pay taxes and supplier markups on top."}
+
+
+def start_eu_refresher() -> None:
+    if ARCHIVE_ON:  # same rule: never in the updater's test instance
+        threading.Thread(target=_eu_refresher_loop, name="eu-energy", daemon=True).start()
 
 
 _CAP = "{urn:oasis:names:tc:emergency:cap:1.2}"
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
 
-def parse_meteoalarm(xml_text: str, now_ts: int) -> List[Dict[str, Any]]:
-    out = []
-    root = ET.fromstring(xml_text)
-    for e in root.findall(_ATOM + "entry"):
+def parse_meteoalarm(xml_text: Any, now_ts: int) -> List[Dict[str, Any]]:
+    """Stream-parse a MeteoAlarm legacy Atom feed (Germany's is ~3 MB). Skips expired and cancelled warnings and
+    the duplicate entries the feed repeats per geocode. Accepts str, bytes or a file-like object."""
+    import io
+    if isinstance(xml_text, str):
+        src = io.BytesIO(xml_text.encode("utf-8"))
+    elif isinstance(xml_text, bytes):
+        src = io.BytesIO(xml_text)
+    else:
+        src = xml_text
+    out, seen = [], set()
+    for _ev, e in ET.iterparse(src, events=("end",)):
+        if e.tag != _ATOM + "entry":
+            continue
+
         def g(tag: str) -> str:
             el = e.find(_CAP + tag)
-            return (el.text or "").strip() if el is not None else ""
+            return (el.text or "").strip() if el is not None and el.text else ""
         title = (e.findtext(_ATOM + "title") or "").strip()
-        exp = g("expires")
+        exp, ident, area = g("expires"), g("identifier"), g("areaDesc")
+        event, sev, onset, mtype = g("event"), g("severity"), g("onset"), g("message_type")
+        e.clear()  # free memory: read every field above first
+        key = (ident or title, area)
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             exp_ts = _iso_ts(exp) if exp else None
         except ValueError:
             exp_ts = None
-        if exp_ts is not None and exp_ts < now_ts:
-            continue
-        if g("message_type").lower() == "cancel":
+        if (exp_ts is not None and exp_ts < now_ts) or mtype.lower() == "cancel":
             continue
         colour = next((c for c in ("Red", "Orange", "Yellow", "Green") if title.startswith(c)), None)
-        out.append({"area": g("areaDesc"), "event": g("event"), "level": colour, "severity": g("severity"),
-                    "onset_utc": g("onset")[:16] + "Z" if g("onset") else None,
+        out.append({"area": area, "event": event, "level": colour, "severity": sev,
+                    "onset_utc": onset[:16] + "Z" if onset else None,
                     "expires_utc": exp[:16] + "Z" if exp else None})
     return out
 
@@ -925,8 +982,8 @@ def build_eu_warnings() -> Dict:
     for c in WARN_COUNTRIES:
         try:
             req = urllib.request.Request(METEOALARM.format(c), headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                ws = parse_meteoalarm(resp.read().decode("utf-8", "replace"), now_ts)
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                ws = parse_meteoalarm(resp, now_ts)
             rank = {"Red": 3, "Orange": 2, "Yellow": 1}
             top = max((rank.get(w["level"] or "", 0) for w in ws), default=0)
             countries[c] = {"active_warnings": len(ws), "highest_level": {3: "red", 2: "orange", 1: "yellow"}.get(top, "none"),
@@ -995,7 +1052,7 @@ def build_nl_today() -> Dict:
     try:
         req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=12) as resp:
-            ws = parse_meteoalarm(resp.read().decode("utf-8", "replace"), int(time.time()))
+            ws = parse_meteoalarm(resp, int(time.time()))
         out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15]}
     except Exception as exc:  # noqa: BLE001
         out["errors"]["weather"] = str(exc)[:100]
@@ -3359,6 +3416,7 @@ if __name__ == "__main__":
     _startup_warnings()
     server = BoundedThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     start_archiver()
+    start_eu_refresher()
     print("{} {} listening on 0.0.0.0:{} -> {}".format(SERVICE_NAME, VERSION, PORT, PAY_TO))
     print("Facilitator: {}   Public URL: {}".format(FACILITATOR_BASE, PUBLIC_BASE_URL or "(unset)"))
     print("Feeds: " + "  ".join(f["path"] for f in FEEDS))

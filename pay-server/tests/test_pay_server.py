@@ -422,3 +422,35 @@ class EuDataTests(unittest.TestCase):
         self.assertIn("/v1/nl-today", m.FEEDS_BY_PATH)
         for f in m.FEEDS:
             self.assertLessEqual(len(f["description"]), 500)
+
+
+class LiveShapeTests(unittest.TestCase):
+    """Fixtures follow the real MeteoAlarm shape seen 2026-11-29 (expired entries stay in the feed; entries repeat per geocode)."""
+
+    def test_real_shape_meteoalarm(self):
+        import calendar
+        now = calendar.timegm((2026, 11, 29, 19, 0, 0))
+        with open(os.path.join(HERE, "fixtures", "meteoalarm_sample.xml"), "rb") as fh:
+            ws = m.parse_meteoalarm(fh, now)
+        self.assertEqual(len(ws), 1)             # Austria expired, NL duplicate dropped
+        self.assertEqual(ws[0]["event"], "Moderate Fog")
+        self.assertEqual(ws[0]["expires_utc"], "2026-11-30T09:00Z")
+
+    def test_eu_refresher_backoff_and_cache(self):
+        m._EU_ZONES.clear()
+        calls = []
+
+        def ok(z):
+            calls.append(z)
+            return {"unix_seconds": [1796000000, 1796000900], "price": [100.0, 50.0]}
+        z = m.eu_zone_refresh_one(fetch=ok, now=1796000100)
+        self.assertIn(z, m.EU_ZONES)
+        self.assertTrue(m._EU_ZONES[z]["unix"])
+
+        def boom(z):
+            raise RuntimeError("HTTP Error 429")
+        z2 = m.eu_zone_refresh_one(fetch=boom, now=1796000100)
+        self.assertNotEqual(z2, z)
+        self.assertIn(z2, m._EU_ERRORS)
+        d = m.build_eu_energy()
+        self.assertEqual(d["zones_loaded"], 1)
