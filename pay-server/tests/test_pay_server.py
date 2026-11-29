@@ -339,3 +339,22 @@ class NlEnergyTests(unittest.TestCase):
     def test_no_prices_raises(self):
         with self.assertRaises(RuntimeError):
             m.nl_energy_summary([], None, 1796000000)
+
+
+class McpTests(unittest.TestCase):
+    def test_initialize_and_list(self):
+        r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(r["result"]["serverInfo"]["name"], m.SERVICE_NAME)
+        tools = m.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
+        self.assertIn("nl_energy_cheapest_hours", [t["name"] for t in tools])
+
+    def test_notification_and_unknown(self):
+        self.assertIsNone(m.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        r = m.mcp_handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})
+        self.assertEqual(r["error"]["code"], -32602)
+        self.assertEqual(m.mcp_handle({"jsonrpc": "2.0", "id": 4, "method": "x"})["error"]["code"], -32601)
+
+    def test_catalog_tool(self):
+        r = m.mcp_handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "paid_data_catalog"}})
+        self.assertFalse(r["result"]["isError"])
+        self.assertGreaterEqual(len(r["result"]["structuredContent"]["endpoints"]), 20)
