@@ -310,3 +310,32 @@ class EventRiskTests(unittest.TestCase):
         lvl, _ = m.event_risk_level([], [{"event": "X", "impact": "medium", "ts": now - 3600, "amount_usd": 2e7}], now)
         self.assertEqual(lvl, "elevated")
         self.assertEqual(m.event_risk_level([], [], now)[0], "normal")
+
+
+class NlEnergyTests(unittest.TestCase):
+    def _rows(self, start_ts, prices):
+        return [{"readingDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start_ts + i * 3600)), "price": p}
+                for i, p in enumerate(prices)]
+
+    def test_local_time_and_midnight(self):
+        ts = m.et_to_utc_ts(2026, 11, 29, 11)  # 16:00 UTC
+        self.assertTrue(m.ams_local(ts).endswith("17:00 CET"))
+        self.assertTrue(m.ams_local(m.et_to_utc_ts(2026, 7, 1, 8)).endswith("14:00 CEST"))
+        mid = m.ams_midnight_utc(ts)
+        self.assertEqual(time.strftime("%Y-%m-%d %H", time.gmtime(mid)), "2026-11-28 23")
+
+    def test_summary_and_cheapest_window(self):
+        mid = m.ams_midnight_utc(m.et_to_utc_ts(2026, 11, 29, 11))
+        prices = [0.2] * 24 + [0.3, 0.05, 0.04, 0.06, 0.3] + [0.25] * 19
+        s = m.nl_energy_summary(self._rows(mid, prices), 0.38, mid + 17 * 3600 + 60)
+        self.assertTrue(s["tomorrow_published"])
+        w3 = [w for w in s["cheapest_windows"] if w["hours"] == 3][0]
+        self.assertAlmostEqual(w3["avg_eur_kwh"], 0.05)
+        self.assertTrue(w3["start_local"].endswith("01:00 CET"))
+        self.assertEqual(s["now"]["eur_kwh"], 0.2)
+        self.assertEqual(s["gas_today_eur_m3"], 0.38)
+        self.assertAlmostEqual(s["hourly"][0]["eur_kwh_incl_vat"], 0.242)
+
+    def test_no_prices_raises(self):
+        with self.assertRaises(RuntimeError):
+            m.nl_energy_summary([], None, 1796000000)
