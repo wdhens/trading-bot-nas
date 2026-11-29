@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -264,3 +265,48 @@ class ArchiveTests(unittest.TestCase):
 
     def test_off_in_test_instance(self):
         self.assertIn("history_archive", m.public_stats())
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_rfc8032_vector_1(self):
+        seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+        self.assertEqual(m.ed25519_public(seed).hex(),
+                         "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        self.assertTrue(m.ed25519_sign(seed, b"").hex().startswith("e5564300c360ac72"))
+
+    def test_receipt_verifies_and_detects_tamper(self):
+        import base64
+        r = m.make_receipt("/v1/defi", 1796000000, {"x": [1, 2]}, "0xabc")
+        msg = json.dumps(r["signed"], sort_keys=True, separators=(",", ":")).encode()
+        pub, sig = bytes.fromhex(r["public_key_hex"]), base64.b64decode(r["signature"])
+        self.assertTrue(m.ed25519_verify(pub, msg, sig))
+        self.assertFalse(m.ed25519_verify(pub, msg.replace(b"1796", b"1797"), sig))
+        self.assertEqual(r["signed"]["data_sha256"], m.canonical_sha256({"x": [1, 2]}))
+
+
+class EventRiskTests(unittest.TestCase):
+    HTML = ('<h4><a id="1">2026 FOMC Meetings</a></h4>'
+            '<div class="fomc-meeting__month x"><strong>December</strong></div>\n'
+            '<div class="fomc-meeting__date y">8-9*</div>')
+
+    def test_fomc_parse_utc(self):
+        e = m.parse_fomc_html(self.HTML)
+        self.assertEqual(len(e), 1)
+        self.assertEqual(time.strftime("%Y-%m-%dT%H:%M", time.gmtime(e[0]["ts"])), "2026-12-09T19:00")
+        self.assertTrue(e[0]["projections"])
+
+    def test_dst_summer(self):
+        self.assertEqual(time.strftime("%H", time.gmtime(m.et_to_utc_ts(2027, 6, 16, 14))), "18")
+
+    def test_expiry_last_friday(self):
+        e = m.option_expiries(m.et_to_utc_ts(2026, 11, 29, 0), n=2)
+        self.assertEqual(time.strftime("%Y-%m-%d %H", time.gmtime(e[0]["ts"])), "2026-12-25 08")
+        self.assertIn("quarterly", e[0]["event"])
+
+    def test_risk_level(self):
+        now = 1796000000
+        lvl, why = m.event_risk_level([{"event": "FOMC", "impact": "high", "ts": now + 3600 * 10}], [], now)
+        self.assertEqual(lvl, "high")
+        lvl, _ = m.event_risk_level([], [{"event": "X", "impact": "medium", "ts": now - 3600, "amount_usd": 2e7}], now)
+        self.assertEqual(lvl, "elevated")
+        self.assertEqual(m.event_risk_level([], [], now)[0], "normal")
