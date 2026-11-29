@@ -1068,6 +1068,105 @@ def build_nl_today() -> Dict:
     return out
 
 
+# ─────────────────────────────────────────────────────────────
+# PAYMENTS (3.9.0): "can I pay or transfer now?" Only sources whose robots.txt allows automated reads
+# (checked 2026-11-29): Mollie and SumUp status, ECB euro reference rates, and the TARGET2/SEPA closing-day
+# rule. Klarna, Wise, Pay.nl and MultiSafepay disallow bots, so they are left out. No open iDEAL status source.
+# ─────────────────────────────────────────────────────────────
+PAY_STATUS_SOURCES = [
+    {"name": "Mollie", "url": "https://status.mollie.com/api/v2/summary.json", "kind": "mollie"},
+    {"name": "SumUp", "url": "https://status.sumup.com/api/v2/summary.json", "kind": "statuspage"},
+]
+ECB_FX = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+
+
+def _easter(y: int) -> Tuple[int, int]:
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m_ = (a + 11 * h + 22 * l) // 451
+    mo = (h + l - 7 * m_ + 114) // 31
+    return mo, ((h + l - 7 * m_ + 114) % 31) + 1
+
+
+def target2_closed_days(y: int) -> List[str]:
+    """TARGET2 (euro payments, SEPA settlement) closes on weekends and these days."""
+    import datetime as _dt
+    em, ed = _easter(y)
+    easter = _dt.date(y, em, ed)
+    days = [_dt.date(y, 1, 1), easter - _dt.timedelta(days=2), easter + _dt.timedelta(days=1),
+            _dt.date(y, 5, 1), _dt.date(y, 12, 25), _dt.date(y, 12, 26)]
+    return [d.isoformat() for d in sorted(days)]
+
+
+def next_settlement_days(now_ts: int, n: int = 3) -> Dict[str, Any]:
+    import datetime as _dt
+    today = _dt.datetime.utcfromtimestamp(now_ts).date()
+    closed = set(target2_closed_days(today.year) + target2_closed_days(today.year + 1))
+
+    def is_open(d: Any) -> bool:
+        return d.weekday() < 5 and d.isoformat() not in closed
+    nxt, d = [], today + _dt.timedelta(days=1)
+    while len(nxt) < n:
+        if is_open(d):
+            nxt.append(d.isoformat())
+        d += _dt.timedelta(days=1)
+    upcoming_closed = sorted(x for x in closed if x >= today.isoformat())[:4]
+    return {"today_is_settlement_day": is_open(today), "next_settlement_days": nxt,
+            "upcoming_target2_holidays": upcoming_closed,
+            "note": "SEPA Instant runs 24/7; regular SEPA credit transfers settle on TARGET2 days only."}
+
+
+def parse_status(kind: str, raw: Dict) -> Dict[str, Any]:
+    if kind == "mollie":
+        st = str(((raw or {}).get("page") or {}).get("status") or "").upper()
+        return {"ok": st == "UP", "status": st.lower() or "unknown", "incidents": []}
+    st = (raw or {}).get("status") or {}
+    ind = st.get("indicator") or "unknown"
+    inc = [{"name": i.get("name"), "status": i.get("status"), "impact": i.get("impact"),
+            "since": i.get("created_at")} for i in (raw or {}).get("incidents") or []][:5]
+    return {"ok": ind == "none", "status": st.get("description") or ind, "indicator": ind, "incidents": inc}
+
+
+def parse_ecb_fx(xml_text: str) -> Dict[str, Any]:
+    root = ET.fromstring(xml_text)
+    date, rates = None, {}
+    for el in root.iter():
+        if el.tag.endswith("Cube"):
+            if el.get("time"):
+                date = el.get("time")
+            if el.get("currency") and el.get("rate"):
+                rates[el.get("currency")] = float(el.get("rate"))
+    return {"date": date, "base": "EUR", "rates": rates}
+
+
+def build_payments() -> Dict:
+    now_ts = int(time.time())
+    out: Dict[str, Any] = {"feed": "payments", "providers": {}, "errors": {}}
+    for src in PAY_STATUS_SOURCES:
+        try:
+            out["providers"][src["name"]] = parse_status(src["kind"], _http_get_json(src["url"], timeout=10))
+        except Exception as exc:  # noqa: BLE001
+            out["errors"][src["name"]] = str(exc)[:100]
+    try:
+        req = urllib.request.Request(ECB_FX, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            out["fx_eur"] = parse_ecb_fx(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["ecb"] = str(exc)[:100]
+    out["settlement"] = next_settlement_days(now_ts)
+    bad = [k for k, v in out["providers"].items() if not v.get("ok")]
+    out["summary"] = ("all checked providers report normal" if out["providers"] and not bad
+                      else ("issues at: " + ", ".join(bad)) if bad else "provider status unavailable")
+    out["note"] = ("Payment provider status (Mollie, SumUp), ECB euro reference rates and euro settlement days. "
+                   "Provider pages that disallow automated reads are not included.")
+    return out
+
+
 def build_global_market() -> Dict:
     """Total mcap, volume, dominance (incl. stablecoin dominance)."""
     raw = _cg_get("/global", timeout=8)
@@ -2002,6 +2101,15 @@ FEEDS: List[Dict[str, Any]] = [
      "description": ("Active disruptions, maintenance and calamities on the Dutch rail network (NS): type, title, "
                      "start and end, impact, expected duration and affected stations. Use for travel planning in NL."),
      "example": {"feed": "ns_trains", "active": 3, "by_type": {"DISRUPTION": 1, "MAINTENANCE": 2}}},
+    {"path": "/v1/payments", "key": "payments", "ttl": 300, "tier": "basic", "builder": build_payments,
+     "title": "Can I pay now? Payment status, euro FX and settlement days",
+     "description": ("Live status of payment providers (Mollie, SumUp) with open incidents, ECB euro reference "
+                     "rates for 29 currencies, and whether today is a euro settlement (TARGET2/SEPA) day with the "
+                     "next settlement days and bank holidays. Use before checkout, payouts or transfers in Europe."),
+     "example": {"feed": "payments", "summary": "all checked providers report normal",
+                 "providers": {"Mollie": {"ok": True, "status": "up"}},
+                 "fx_eur": {"date": "2026-11-27", "rates": {"USD": 1.0957}},
+                 "settlement": {"today_is_settlement_day": False, "next_settlement_days": ["2026-11-30"]}}},
     {"path": "/v1/signal", "key": "market_signal", "ttl": 45, "tier": "basic", "builder": build_market_signal,
      "title": "Crypto market signal",
      "description": ("Price, volume, market cap and 1h/24h/7d/30d momentum for 12 major cryptocurrencies, plus "
@@ -3291,7 +3399,7 @@ def archive_summary(root: Optional[str] = None) -> Dict[str, Any]:
             "hourly_feeds": ARCHIVE_HOURLY_FEEDS, "x402_bazaar_daily": dict(_BAZAAR_STATE)}
 
 
-ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets,eu_warnings,ns_trains").split(",") if k.strip()]
+ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets,eu_warnings,ns_trains,payments").split(",") if k.strip()]
 
 
 def archive_keys_for(ts: int) -> List[str]:

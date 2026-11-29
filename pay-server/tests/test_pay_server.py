@@ -454,3 +454,31 @@ class LiveShapeTests(unittest.TestCase):
         self.assertIn(z2, m._EU_ERRORS)
         d = m.build_eu_energy()
         self.assertEqual(d["zones_loaded"], 1)
+
+
+class PaymentsTests(unittest.TestCase):
+    def test_target2_days(self):
+        self.assertEqual(m.target2_closed_days(2027), ["2027-01-01", "2027-03-26", "2027-03-29",
+                                                       "2027-05-01", "2027-12-25", "2027-12-26"])
+
+    def test_settlement_weekend_and_christmas(self):
+        import calendar
+        s = m.next_settlement_days(calendar.timegm((2026, 12, 24, 12, 0, 0)))
+        self.assertTrue(s["today_is_settlement_day"])
+        self.assertEqual(s["next_settlement_days"][0], "2026-12-28")  # 25/26 closed, 27 Sunday
+        self.assertFalse(m.next_settlement_days(calendar.timegm((2026, 11, 29, 12, 0, 0)))["today_is_settlement_day"])
+
+    def test_status_parsers(self):
+        self.assertTrue(m.parse_status("mollie", {"page": {"status": "UP"}})["ok"])
+        r = m.parse_status("statuspage", {"status": {"indicator": "minor", "description": "Partial System Degradation"},
+                                           "incidents": [{"name": "Instant Euro delayed", "status": "investigating"}]})
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["incidents"][0]["name"], "Instant Euro delayed")
+
+    def test_ecb(self):
+        x = ("<gesmes:Envelope xmlns:gesmes='http://www.gesmes.org/xml/2002-08-01' "
+             "xmlns='http://www.ecb.int/vocabulary/2002-08-01/eurofxref'><Cube><Cube time='2026-11-27'>"
+             "<Cube currency='USD' rate='1.0957'/><Cube currency='JPY' rate='174.81'/></Cube></Cube></gesmes:Envelope>")
+        r = m.parse_ecb_fx(x)
+        self.assertEqual(r["date"], "2026-11-27")
+        self.assertEqual(r["rates"]["USD"], 1.0957)
