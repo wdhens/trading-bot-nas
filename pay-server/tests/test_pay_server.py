@@ -482,3 +482,36 @@ class PaymentsTests(unittest.TestCase):
         r = m.parse_ecb_fx(x)
         self.assertEqual(r["date"], "2026-11-27")
         self.assertEqual(r["rates"]["USD"], 1.0957)
+
+
+class GasFallbackTests(unittest.TestCase):
+    def test_next_rpc_when_first_fails(self):
+        calls = []
+        orig = m._evm_gas
+
+        def fake(url):
+            calls.append(url)
+            if url == "https://bad":
+                raise RuntimeError("HTTP Error 525")
+            return {"latest_block": 123, "gas_price_gwei": 1.0}
+        m._evm_gas = fake
+        try:
+            out = m._evm_gas_any(["https://bad", "https://good"])
+        finally:
+            m._evm_gas = orig
+        self.assertEqual(out["latest_block"], 123)
+        self.assertEqual(calls, ["https://bad", "https://good"])
+
+    def test_all_fail_raises_with_every_error(self):
+        orig = m._evm_gas
+        m._evm_gas = lambda url: (_ for _ in ()).throw(RuntimeError("down " + url))
+        try:
+            with self.assertRaises(RuntimeError) as cm:
+                m._evm_gas_any(["a", "b"])
+        finally:
+            m._evm_gas = orig
+        self.assertIn("down a", str(cm.exception))
+        self.assertIn("down b", str(cm.exception))
+
+    def test_default_list_has_backups(self):
+        self.assertGreaterEqual(len(m.EVM_RPCS), 3)

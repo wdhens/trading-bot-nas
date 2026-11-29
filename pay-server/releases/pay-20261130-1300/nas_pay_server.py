@@ -80,7 +80,10 @@ NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 VERSION = "3.9.0"
 
-EVM_RPC = os.getenv("EVM_RPC_URL", "https://eth.llamarpc.com")
+EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
+# Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
+EVM_RPCS = [u for u in dict.fromkeys([EVM_RPC, "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org",
+                                     "https://1rpc.io/eth", "https://eth.llamarpc.com"]) if u]
 BASE_RPC = os.getenv("BASE_RPC_URL", "https://mainnet.base.org")
 SUI_RPC = os.getenv("SUI_RPC_URL", "https://fullnode.mainnet.sui.io:443")
 LIGHTER_API = os.getenv("LIGHTER_API", "https://mainnet.zklighter.elliot.ai/api/v1").rstrip("/")
@@ -1213,10 +1216,24 @@ def _evm_gas(rpc_url: str) -> Dict:
     return out
 
 
+def _evm_gas_any(urls: List[str]) -> Dict:
+    """First RPC that answers wins; raises with every error if none does."""
+    errs = []
+    for u in urls:
+        try:
+            out = _evm_gas(u)
+            if out.get("latest_block"):
+                return out
+            errs.append("{}: empty answer".format(u))
+        except Exception as e:  # try the next public RPC
+            errs.append("{}: {}".format(u, e))
+    raise RuntimeError("; ".join(errs) or "no Ethereum RPC configured")
+
+
 def build_gas_pulse() -> Dict:
     """Ethereum (EIP-1559 detail) + Base + Sui gas for execution agents."""
     res, errs = _parallel({
-        "evm": lambda: _evm_gas(EVM_RPC),
+        "evm": lambda: _evm_gas_any(EVM_RPCS),
         "base": lambda: _evm_gas(BASE_RPC),
         "sui": lambda: _rpc(SUI_RPC, "suix_getReferenceGasPrice", []),
     }, workers=3)
