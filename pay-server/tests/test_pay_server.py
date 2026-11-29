@@ -248,3 +248,19 @@ class LookerTests(unittest.TestCase):
         self.assertGreaterEqual(d["quotes_by_client_type"]["node"], 3)
         self.assertNotIn("1.2.3.4", json.dumps(m.lookers_summary()))
         self.assertIn("lookers_by_day", m.public_stats())
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_append_and_read_back(self):
+        import gzip
+        d = tempfile.mkdtemp()
+        fn = m.archive_write("lighter_depth", {"a": 1}, ts=1796000000, root=d)
+        m.archive_write("funding_arb", {"b": 2}, ts=1796000100, root=d)
+        rows = [json.loads(l) for l in gzip.open(fn, "rt")]
+        self.assertEqual([r["feed"] for r in rows], ["lighter_depth", "funding_arb"])
+        s = m.archive_summary(root=d)
+        self.assertEqual(s["days"], 1)
+        self.assertGreater(s["bytes"], 0)
+
+    def test_off_in_test_instance(self):
+        self.assertIn("history_archive", m.public_stats())
