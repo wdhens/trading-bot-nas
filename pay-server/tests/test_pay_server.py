@@ -358,3 +358,28 @@ class McpTests(unittest.TestCase):
         r = m.mcp_handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "paid_data_catalog"}})
         self.assertFalse(r["result"]["isError"])
         self.assertGreaterEqual(len(r["result"]["structuredContent"]["endpoints"]), 20)
+
+
+class BazaarArchiveTests(unittest.TestCase):
+    def test_snapshot_streams_pages(self):
+        import gzip
+        pages = {0: {"items": [{"resource": "https://a/x", "accepts": [{"amount": "5000", "network": "eip155:8453"}],
+                                "quality": {"l30DaysTotalCalls": 3, "l30DaysUniquePayers": 2}}] * 2,
+                      "pagination": {"total": 3}},
+                 2: {"items": [{"resource": "https://b/y"}], "pagination": {"total": 3}}}
+
+        def fake(url):
+            off = int(url.split("offset=")[1])
+            return pages.get(off, {"items": []})
+        d = tempfile.mkdtemp()
+        r = m.bazaar_snapshot(fetch=fake, out_dir=d, page=2, pause=0)
+        self.assertEqual(r["resources"], 3)
+        lines = gzip.open(os.path.join(d, r["day"] + ".jsonl.gz"), "rt").read().splitlines()
+        self.assertEqual(json.loads(lines[0])["columns"][5], "calls_30d")
+        self.assertEqual(json.loads(lines[1])[5], 3)
+
+    def test_hourly_feeds_first_round_only(self):
+        import calendar
+        t0 = calendar.timegm((2026, 11, 30, 10, 5, 0))
+        self.assertIn("lighter_markets", m.archive_keys_for(t0))
+        self.assertNotIn("lighter_markets", m.archive_keys_for(t0 + 20 * 60))
