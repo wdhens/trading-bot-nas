@@ -184,3 +184,47 @@ class CatalogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefiTests(unittest.TestCase):
+    PROTOS = [
+        {"name": "A", "tvl": 5e8, "category": "Lending", "change_1d": 1.0, "change_7d": 10.0},
+        {"name": "B", "tvl": 5e8, "category": "Lending", "change_1d": -1.0, "change_7d": -2.0},
+        {"name": "C", "tvl": 2e8, "category": "Dexs", "change_1d": None, "change_7d": -20.0},
+        {"name": "X", "tvl": 9e9, "category": "CEX", "change_7d": 50.0},
+        {"name": "tiny", "tvl": 1e6, "category": "Dexs", "change_7d": 900.0},
+    ]
+
+    def test_regime(self):
+        self.assertEqual(m.defi_regime(3.5), "risk_on")
+        self.assertEqual(m.defi_regime(-3.0), "risk_off")
+        self.assertEqual(m.defi_regime(0.5), "neutral")
+        self.assertEqual(m.defi_regime(None), "unknown")
+
+    def test_categories_weighted_and_no_cex(self):
+        c = m.defi_categories(self.PROTOS)
+        names = [x["category"] for x in c]
+        self.assertNotIn("CEX", names)
+        lend = c[0]
+        self.assertEqual(lend["category"], "Lending")
+        self.assertEqual(lend["protocols"], 2)
+        self.assertAlmostEqual(lend["change_7d_pct"], 4.0)
+        self.assertAlmostEqual(lend["change_1d_pct"], 0.0)
+
+    def test_movers_filter(self):
+        mv = m.defi_movers(self.PROTOS, n=1)
+        self.assertEqual(mv["gainers_7d"][0]["name"], "A")
+        self.assertEqual(mv["losers_7d"][0]["name"], "C")
+        self.assertNotIn("X", [r["name"] for r in mv["gainers_7d"]])
+
+    def test_total_changes(self):
+        hist = [{"tvl": 100.0}] * 30 + [{"tvl": 90.0}] * 6 + [{"tvl": 100.0}, {"tvl": 99.0}]
+        t = m.defi_total_changes(hist)
+        self.assertEqual(t["total_tvl_usd"], 99.0)
+        self.assertAlmostEqual(t["change_1d_pct"], -1.0)
+        self.assertAlmostEqual(t["change_7d_pct"], 10.0)
+        self.assertIsNone(m.defi_total_changes([])["change_7d_pct"])
+
+    def test_defi_listed_first(self):
+        self.assertEqual(m.FEEDS[0]["path"], "/v1/defi")
+        self.assertLessEqual(len(m.FEEDS[0]["description"]), 500)
