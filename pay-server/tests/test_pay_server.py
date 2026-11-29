@@ -228,3 +228,23 @@ class DefiTests(unittest.TestCase):
     def test_defi_listed_first(self):
         self.assertEqual(m.FEEDS[0]["path"], "/v1/defi")
         self.assertLessEqual(len(m.FEEDS[0]["description"]), 500)
+
+
+class LookerTests(unittest.TestCase):
+    def test_family(self):
+        self.assertEqual(m.client_family(None), "none")
+        self.assertEqual(m.client_family("python-requests/2.31"), "python-requests")
+        self.assertEqual(m.client_family("Mozilla/5.0 (X11)"), "browser")
+        self.assertEqual(m.client_family("x402scan-probe/1.0"), "bot:x402scan")
+        self.assertEqual(m.client_family("Mozilla/5.0 (compatible; GPTBot/1.1)"), "bot:gptbot")
+
+    def test_summary_counts_without_storing_ip(self):
+        m.record_looker("/v1/defi", "node", "1.2.3.4")
+        m.record_looker("/v1/defi", "node", "1.2.3.4")
+        m.record_looker("/v1/signal", "node", "5.6.7.8")
+        day = sorted(m.lookers_summary())[-1]
+        d = m.lookers_summary()[day]
+        self.assertGreaterEqual(d["distinct_clients"], 2)
+        self.assertGreaterEqual(d["quotes_by_client_type"]["node"], 3)
+        self.assertNotIn("1.2.3.4", json.dumps(m.lookers_summary()))
+        self.assertIn("lookers_by_day", m.public_stats())
