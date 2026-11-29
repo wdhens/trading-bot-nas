@@ -7,6 +7,7 @@ this wallet first, so these payments count as own-wallet sales, not outside dema
 Setup (once):   py -3.12 -m pip install "x402[evm]" requests
 Dry run:        py -3.12 test_payment.py            (no money moves)
 Really pay:     py -3.12 test_payment.py --send     (one paid call per feed)
+One feed only:  py -3.12 test_payment.py --send --only /v1/gas-pulse
 Key: only from environment variable PAY_TEST_PRIVATE_KEY. Never paste it into chat or a file.
 Uses the official x402 Python client, so the payment format matches what the facilitator expects.
 """
@@ -25,13 +26,20 @@ def feed_list():
     return [(e["path"], int(e["price_usdc_atomic"])) for e in d["endpoints"]]
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--send", action="store_true"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--send", action="store_true")
+    ap.add_argument("--only", action="append", default=[], help="pay only this path (repeatable)")
+    a = ap.parse_args()
     key = os.environ.get("PAY_TEST_PRIVATE_KEY", "")
     if not key:
         sys.exit("Set PAY_TEST_PRIVATE_KEY in this PowerShell window first (not in a file).")
     acct = Account.from_key(key)
     print("paying wallet:", acct.address)
-    feeds = feed_list(); total = sum(p for _, p in feeds)
+    feeds = feed_list()
+    if a.only:
+        feeds = [f for f in feeds if f[0] in a.only]
+        if not feeds:
+            sys.exit("none of %s is in /v1/feeds" % a.only)
+    total = sum(p for _, p in feeds)
     if not a.send:
         for path, price in feeds:
             print("DRY %-22s %.3f USDC" % (path, price / 1e6))
