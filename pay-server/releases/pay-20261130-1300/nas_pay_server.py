@@ -31,6 +31,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+import xml.etree.ElementTree as ET
 import gzip
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -821,6 +822,193 @@ def build_nl_energy() -> Dict:
     except Exception:  # noqa: BLE001
         gas = None
     return nl_energy_summary(elec, gas, now_ts)
+
+
+# ─────────────────────────────────────────────────────────────
+# EU ENERGY, EU WEATHER WARNINGS, NS TRAINS, NETHERLANDS TODAY (3.9.0)
+# EU day-ahead prices: Energy-Charts API (Fraunhofer ISE; data CC BY 4.0, Bundesnetzagentur | SMARD.de).
+# Weather warnings: MeteoAlarm legacy Atom feeds (CC BY 4.0 equivalent, attribution meteoalarm.org).
+# Trains: NS public API, only when NS_API_KEY is set on the NAS (free key from apiportal.ns.nl).
+# ─────────────────────────────────────────────────────────────
+ENERGY_CHARTS = os.getenv("ENERGY_CHARTS_API", "https://api.energy-charts.info/price")
+EU_ZONES = [z.strip() for z in os.getenv(
+    "EU_ENERGY_ZONES", "NL,BE,DE-LU,FR,AT,CH,PL,CZ,DK1,DK2,NO2,SE3,SE4,FI,ES,PT,IT-North,HU,SI,EE").split(",") if z.strip()]
+METEOALARM = "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-{}"
+WARN_COUNTRIES = [c.strip() for c in os.getenv(
+    "WARN_COUNTRIES", "netherlands,belgium,germany,france,austria,switzerland,poland,denmark,"
+                      "spain,italy,united-kingdom,sweden,norway,finland,portugal,czechia").split(",") if c.strip()]
+NS_API_KEY = os.getenv("NS_API_KEY", "")
+NS_DISRUPTIONS = os.getenv("NS_DISRUPTIONS_URL", "https://gateway.apiportal.ns.nl/disruptions/v3")
+
+
+def zone_summary(unix: List[int], prices: List[Any], now_ts: int) -> Optional[Dict[str, Any]]:
+    """Per bidding zone: now, today stats, cheapest 3h block ahead (15-min or hourly input, EUR/MWh in, EUR/kWh out)."""
+    pts = [(int(t), float(p)) for t, p in zip(unix or [], prices or []) if p is not None]
+    if not pts:
+        return None
+    pts.sort()
+    step = (pts[1][0] - pts[0][0]) if len(pts) > 1 else 3600
+    cur = next((p for t, p in pts if t <= now_ts < t + step), None)
+    vals = [p for _, p in pts]
+    ahead = [(t, p) for t, p in pts if t + step > now_ts]
+    n = max(1, int(3 * 3600 / step))
+    best = None
+    for i in range(0, len(ahead) - n + 1):
+        avg = sum(p for _, p in ahead[i:i + n]) / n
+        if best is None or avg < best[1]:
+            best = (ahead[i][0], avg)
+    return {"now_eur_kwh": round(cur / 1000, 5) if cur is not None else None,
+            "avg_eur_kwh": round(sum(vals) / len(vals) / 1000, 5),
+            "min_eur_kwh": round(min(vals) / 1000, 5), "max_eur_kwh": round(max(vals) / 1000, 5),
+            "negative_slots": sum(1 for v in vals if v < 0), "resolution_min": int(step / 60),
+            "cheapest_3h_start_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(best[0])) if best else None,
+            "cheapest_3h_avg_eur_kwh": round(best[1] / 1000, 5) if best else None}
+
+
+def build_eu_energy() -> Dict:
+    now_ts = int(time.time())
+    zones: Dict[str, Any] = {}
+    errors: Dict[str, str] = {}
+    for z in EU_ZONES:
+        try:
+            raw = _http_get_json(ENERGY_CHARTS + "?" + urllib.parse.urlencode({"bzn": z}), timeout=10)
+            sm = zone_summary(raw.get("unix_seconds") or [], raw.get("price") or [], now_ts)
+            if sm:
+                zones[z] = sm
+        except Exception as exc:  # noqa: BLE001
+            errors[z] = str(exc)[:80]
+        time.sleep(0.3)
+    if not zones:
+        raise RuntimeError("no EU prices: {}".format(errors))
+    now_rank = sorted([(v["now_eur_kwh"], k) for k, v in zones.items() if v["now_eur_kwh"] is not None])
+    return {"feed": "eu_energy", "unit": "EUR per kWh, wholesale day-ahead, excl. taxes",
+            "zones": zones,
+            "cheapest_now": [k for _, k in now_rank[:3]], "priciest_now": [k for _, k in now_rank[-3:][::-1]],
+            "spread_now_eur_kwh": round(now_rank[-1][0] - now_rank[0][0], 5) if len(now_rank) > 1 else None,
+            "source_errors": errors,
+            "attribution": "Energy-Charts (Fraunhofer ISE); data CC BY 4.0 Bundesnetzagentur | SMARD.de",
+            "note": "Day-ahead wholesale per bidding zone. Consumers pay taxes and supplier markups on top."}
+
+
+_CAP = "{urn:oasis:names:tc:emergency:cap:1.2}"
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def parse_meteoalarm(xml_text: str, now_ts: int) -> List[Dict[str, Any]]:
+    out = []
+    root = ET.fromstring(xml_text)
+    for e in root.findall(_ATOM + "entry"):
+        def g(tag: str) -> str:
+            el = e.find(_CAP + tag)
+            return (el.text or "").strip() if el is not None else ""
+        title = (e.findtext(_ATOM + "title") or "").strip()
+        exp = g("expires")
+        try:
+            exp_ts = _iso_ts(exp) if exp else None
+        except ValueError:
+            exp_ts = None
+        if exp_ts is not None and exp_ts < now_ts:
+            continue
+        if g("message_type").lower() == "cancel":
+            continue
+        colour = next((c for c in ("Red", "Orange", "Yellow", "Green") if title.startswith(c)), None)
+        out.append({"area": g("areaDesc"), "event": g("event"), "level": colour, "severity": g("severity"),
+                    "onset_utc": g("onset")[:16] + "Z" if g("onset") else None,
+                    "expires_utc": exp[:16] + "Z" if exp else None})
+    return out
+
+
+def build_eu_warnings() -> Dict:
+    now_ts = int(time.time())
+    countries: Dict[str, Any] = {}
+    errors: Dict[str, str] = {}
+    for c in WARN_COUNTRIES:
+        try:
+            req = urllib.request.Request(METEOALARM.format(c), headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                ws = parse_meteoalarm(resp.read().decode("utf-8", "replace"), now_ts)
+            rank = {"Red": 3, "Orange": 2, "Yellow": 1}
+            top = max((rank.get(w["level"] or "", 0) for w in ws), default=0)
+            countries[c] = {"active_warnings": len(ws), "highest_level": {3: "red", 2: "orange", 1: "yellow"}.get(top, "none"),
+                            "events": sorted({w["event"] for w in ws if w["event"]})[:10],
+                            "warnings": sorted(ws, key=lambda w: -rank.get(w["level"] or "", 0))[:15]}
+        except Exception as exc:  # noqa: BLE001
+            errors[c] = str(exc)[:80]
+        time.sleep(0.3)
+    if not countries:
+        raise RuntimeError("no warnings feeds: {}".format(errors))
+    return {"feed": "eu_warnings", "countries": countries, "source_errors": errors,
+            "attribution": "MeteoAlarm (meteoalarm.org), national weather services; CC BY 4.0 terms",
+            "note": "Active official weather warnings per country (yellow/orange/red). Times in UTC."}
+
+
+def ns_disruption_rows(raw: Any) -> List[Dict[str, Any]]:
+    items = raw if isinstance(raw, list) else (raw or {}).get("payload") or (raw or {}).get("disruptions") or []
+    out = []
+    for d in items:
+        if not isinstance(d, dict) or d.get("isActive") is False:
+            continue
+        stations = []
+        for ps in d.get("publicationSections") or []:
+            for st in ((ps.get("section") or {}).get("stations") or []):
+                nm = st.get("name") or st.get("stationCode")
+                if nm and nm not in stations:
+                    stations.append(nm)
+        out.append({"type": d.get("type"), "title": d.get("title"),
+                    "start": d.get("start"), "end": d.get("end"),
+                    "impact": (d.get("impact") or {}).get("value") if isinstance(d.get("impact"), dict) else d.get("impact"),
+                    "expected_duration": (d.get("expectedDuration") or {}).get("description")
+                    if isinstance(d.get("expectedDuration"), dict) else None,
+                    "stations": stations[:8]})
+    return out
+
+
+def fetch_ns_disruptions() -> Optional[List[Dict[str, Any]]]:
+    if not NS_API_KEY:
+        return None
+    raw = _http_get_json(NS_DISRUPTIONS + "?isActive=true", timeout=10,
+                         headers={"Ocp-Apim-Subscription-Key": NS_API_KEY})
+    return ns_disruption_rows(raw)
+
+
+def build_ns_trains() -> Dict:
+    rows = fetch_ns_disruptions()
+    if rows is None:
+        raise RuntimeError("NS key not configured on this server yet")
+    kinds: Dict[str, int] = {}
+    for r in rows:
+        kinds[r["type"] or "UNKNOWN"] = kinds.get(r["type"] or "UNKNOWN", 0) + 1
+    return {"feed": "ns_trains", "active": len(rows), "by_type": kinds, "disruptions": rows[:40],
+            "attribution": "NS (Nederlandse Spoorwegen) public API",
+            "note": "Active Dutch rail disruptions, maintenance and calamities (DISRUPTION / MAINTENANCE / CALAMITY)."}
+
+
+def build_nl_today() -> Dict:
+    out: Dict[str, Any] = {"feed": "nl_today", "errors": {}}
+    try:
+        e, _ = _cached("nl_energy", 900, build_nl_energy)
+        out["energy"] = {"now": e.get("now"), "today": e.get("today"),
+                         "cheapest_windows": e.get("cheapest_windows"), "tomorrow_published": e.get("tomorrow_published"),
+                         "gas_today_eur_m3": e.get("gas_today_eur_m3")}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["energy"] = str(exc)[:100]
+    try:
+        req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            ws = parse_meteoalarm(resp.read().decode("utf-8", "replace"), int(time.time()))
+        out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15]}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["weather"] = str(exc)[:100]
+    try:
+        rows = fetch_ns_disruptions()
+        out["trains"] = {"active": len(rows), "disruptions": rows[:20]} if rows is not None else {"status": "not configured yet"}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["trains"] = str(exc)[:100]
+    if len(out["errors"]) >= 3:
+        raise RuntimeError("all NL sources failed: {}".format(out["errors"]))
+    out["note"] = ("One call for a Dutch day: power prices and cheapest hours, official weather warnings (KNMI via "
+                   "MeteoAlarm) and NS rail disruptions. Sources: EnergyZero, MeteoAlarm (CC BY 4.0), NS API.")
+    return out
 
 
 def build_global_market() -> Dict:
@@ -1730,6 +1918,33 @@ FEEDS: List[Dict[str, Any]] = [
      "example": {"feed": "nl_energy", "now": {"local": "2026-11-29 17:00 CET", "eur_kwh": 0.2226, "vs_today": "expensive"},
                  "cheapest_windows": [{"hours": 3, "start_local": "2026-11-30 02:00 CET", "avg_eur_kwh": 0.0921}],
                  "tomorrow_published": True, "gas_today_eur_m3": 0.38}},
+    {"path": "/v1/nl-today", "key": "nl_today", "ttl": 600, "tier": "basic", "builder": build_nl_today,
+     "title": "Netherlands today: power prices, weather warnings, trains",
+     "description": ("One call for a day in the Netherlands: current Dutch electricity price and cheapest hours, "
+                     "official weather warnings (KNMI via MeteoAlarm) and active NS rail disruptions and maintenance. "
+                     "Use for travel, EV charging, heat pumps and planning in NL."),
+     "example": {"feed": "nl_today", "energy": {"now": {"eur_kwh": 0.21, "vs_today": "expensive"}},
+                 "weather_warnings": {"active": 1, "warnings": [{"event": "wind", "level": "Yellow"}]},
+                 "trains": {"active": 3, "disruptions": [{"type": "DISRUPTION", "title": "Utrecht - Amersfoort"}]}}},
+    {"path": "/v1/eu-energy", "key": "eu_energy", "ttl": 900, "tier": "basic", "builder": build_eu_energy,
+     "title": "EU day-ahead electricity prices by country",
+     "description": ("Day-ahead wholesale electricity prices for 20 European bidding zones (NL, BE, DE-LU, FR, AT, "
+                     "Nordics, Iberia, PL, CZ, IT-North and more): now, today avg/min/max, negative slots, the "
+                     "cheapest 3-hour block ahead, and the cheapest and priciest zones right now."),
+     "example": {"feed": "eu_energy", "zones": {"DE-LU": {"now_eur_kwh": 0.168, "cheapest_3h_avg_eur_kwh": 0.081}},
+                 "cheapest_now": ["NO2", "SE3", "FR"], "spread_now_eur_kwh": 0.15}},
+    {"path": "/v1/eu-warnings", "key": "eu_warnings", "ttl": 1800, "tier": "basic", "builder": build_eu_warnings,
+     "title": "European weather warnings by country",
+     "description": ("Active official weather warnings (yellow/orange/red) for 16 European countries from MeteoAlarm: "
+                     "count, highest level, event types and the top warnings per country with onset and expiry in "
+                     "UTC. Use for travel, logistics, energy and event risk."),
+     "example": {"feed": "eu_warnings", "countries": {"germany": {"active_warnings": 26, "highest_level": "yellow",
+                                                                   "events": ["frost", "near gale"]}}}},
+    {"path": "/v1/ns-trains", "key": "ns_trains", "ttl": 180, "tier": "basic", "builder": build_ns_trains,
+     "title": "Dutch rail disruptions (NS)",
+     "description": ("Active disruptions, maintenance and calamities on the Dutch rail network (NS): type, title, "
+                     "start and end, impact, expected duration and affected stations. Use for travel planning in NL."),
+     "example": {"feed": "ns_trains", "active": 3, "by_type": {"DISRUPTION": 1, "MAINTENANCE": 2}}},
     {"path": "/v1/signal", "key": "market_signal", "ttl": 45, "tier": "basic", "builder": build_market_signal,
      "title": "Crypto market signal",
      "description": ("Price, volume, market cap and 1h/24h/7d/30d momentum for 12 major cryptocurrencies, plus "
@@ -1883,6 +2098,8 @@ for _f_ in FEEDS:
     _f_["price"] = _TIER_PRICE[_f_["tier"]]
     assert len(_f_["description"]) <= 500, (_f_["path"], len(_f_["description"]))
 
+if not NS_API_KEY:  # list the train feed only once the NAS has an NS key
+    FEEDS = [f for f in FEEDS if f["key"] != "ns_trains"]
 FEEDS_BY_PATH = {f["path"]: f for f in FEEDS}
 FEEDS_BY_KEY = {f["key"]: f for f in FEEDS}
 for _dep in ("fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins"):
@@ -3017,7 +3234,7 @@ def archive_summary(root: Optional[str] = None) -> Dict[str, Any]:
             "hourly_feeds": ARCHIVE_HOURLY_FEEDS, "x402_bazaar_daily": dict(_BAZAAR_STATE)}
 
 
-ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets").split(",") if k.strip()]
+ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets,eu_warnings,ns_trains").split(",") if k.strip()]
 
 
 def archive_keys_for(ts: int) -> List[str]:

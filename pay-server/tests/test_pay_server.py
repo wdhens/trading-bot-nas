@@ -383,3 +383,42 @@ class BazaarArchiveTests(unittest.TestCase):
         t0 = calendar.timegm((2026, 11, 30, 10, 5, 0))
         self.assertIn("lighter_markets", m.archive_keys_for(t0))
         self.assertNotIn("lighter_markets", m.archive_keys_for(t0 + 20 * 60))
+
+
+class EuDataTests(unittest.TestCase):
+    ATOM = ('<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">'
+            '<entry><cap:areaDesc>Elbe</cap:areaDesc><cap:event>near gale</cap:event>'
+            '<cap:expires>2099-11-29T04:33:00+00:00</cap:expires><cap:onset>2026-11-28T11:31:00+00:00</cap:onset>'
+            '<cap:severity>Minor</cap:severity><cap:message_type>Update</cap:message_type>'
+            '<title>Yellow Coastalevent Warning issued for Germany - Elbe</title></entry>'
+            '<entry><cap:event>frost</cap:event><cap:expires>2000-01-01T00:00:00+00:00</cap:expires>'
+            '<title>Yellow Low-temperature Warning</title></entry></feed>')
+
+    def test_meteoalarm_parse_skips_expired(self):
+        ws = m.parse_meteoalarm(self.ATOM, 1796000000)
+        self.assertEqual(len(ws), 1)
+        self.assertEqual(ws[0]["level"], "Yellow")
+        self.assertEqual(ws[0]["event"], "near gale")
+
+    def test_zone_summary_15min(self):
+        t0 = 1796000000 - 1796000000 % 900
+        prices = [100.0] * 8 + [20.0] * 12 + [100.0] * 20
+        z = m.zone_summary([t0 + i * 900 for i in range(len(prices))], prices, t0 + 60)
+        self.assertEqual(z["resolution_min"], 15)
+        self.assertAlmostEqual(z["now_eur_kwh"], 0.1)
+        self.assertAlmostEqual(z["cheapest_3h_avg_eur_kwh"], 0.02)
+
+    def test_ns_rows(self):
+        raw = [{"type": "DISRUPTION", "title": "Utrecht - Amersfoort", "isActive": True,
+                "impact": {"value": 3}, "publicationSections": [{"section": {"stations": [{"name": "Utrecht Centraal"}]}}]},
+               {"type": "MAINTENANCE", "isActive": False}]
+        rows = m.ns_disruption_rows(raw)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["stations"], ["Utrecht Centraal"])
+        self.assertEqual(rows[0]["impact"], 3)
+
+    def test_ns_feed_hidden_without_key(self):
+        self.assertNotIn("/v1/ns-trains", m.FEEDS_BY_PATH)
+        self.assertIn("/v1/nl-today", m.FEEDS_BY_PATH)
+        for f in m.FEEDS:
+            self.assertLessEqual(len(f["description"]), 500)
