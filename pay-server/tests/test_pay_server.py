@@ -360,6 +360,161 @@ class McpTests(unittest.TestCase):
         self.assertGreaterEqual(len(r["result"]["structuredContent"]["endpoints"]), 20)
 
 
+class BazaarArchiveTests(unittest.TestCase):
+    def test_snapshot_streams_pages(self):
+        import gzip
+        pages = {0: {"items": [{"resource": "https://a/x", "accepts": [{"amount": "5000", "network": "eip155:8453"}],
+                                "quality": {"l30DaysTotalCalls": 3, "l30DaysUniquePayers": 2}}] * 2,
+                      "pagination": {"total": 3}},
+                 2: {"items": [{"resource": "https://b/y"}], "pagination": {"total": 3}}}
+
+        def fake(url):
+            off = int(url.split("offset=")[1])
+            return pages.get(off, {"items": []})
+        d = tempfile.mkdtemp()
+        r = m.bazaar_snapshot(fetch=fake, out_dir=d, page=2, pause=0)
+        self.assertEqual(r["resources"], 3)
+        lines = gzip.open(os.path.join(d, r["day"] + ".jsonl.gz"), "rt").read().splitlines()
+        self.assertEqual(json.loads(lines[0])["columns"][5], "calls_30d")
+        self.assertEqual(json.loads(lines[1])[5], 3)
+
+    def test_hourly_feeds_first_round_only(self):
+        import calendar
+        t0 = calendar.timegm((2026, 11, 30, 10, 5, 0))
+        self.assertIn("lighter_markets", m.archive_keys_for(t0))
+        self.assertNotIn("lighter_markets", m.archive_keys_for(t0 + 20 * 60))
+
+
+class EuDataTests(unittest.TestCase):
+    ATOM = ('<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">'
+            '<entry><cap:areaDesc>Elbe</cap:areaDesc><cap:event>near gale</cap:event>'
+            '<cap:expires>2099-11-29T04:33:00+00:00</cap:expires><cap:onset>2026-11-28T11:31:00+00:00</cap:onset>'
+            '<cap:severity>Minor</cap:severity><cap:message_type>Update</cap:message_type>'
+            '<title>Yellow Coastalevent Warning issued for Germany - Elbe</title></entry>'
+            '<entry><cap:event>frost</cap:event><cap:expires>2000-01-01T00:00:00+00:00</cap:expires>'
+            '<title>Yellow Low-temperature Warning</title></entry></feed>')
+
+    def test_meteoalarm_parse_skips_expired(self):
+        ws = m.parse_meteoalarm(self.ATOM, 1796000000)
+        self.assertEqual(len(ws), 1)
+        self.assertEqual(ws[0]["level"], "Yellow")
+        self.assertEqual(ws[0]["event"], "near gale")
+
+    def test_zone_summary_15min(self):
+        t0 = 1796000000 - 1796000000 % 900
+        prices = [100.0] * 8 + [20.0] * 12 + [100.0] * 20
+        z = m.zone_summary([t0 + i * 900 for i in range(len(prices))], prices, t0 + 60)
+        self.assertEqual(z["resolution_min"], 15)
+        self.assertAlmostEqual(z["now_eur_kwh"], 0.1)
+        self.assertAlmostEqual(z["cheapest_3h_avg_eur_kwh"], 0.02)
+
+    def test_ns_rows(self):
+        raw = [{"type": "DISRUPTION", "title": "Utrecht - Amersfoort", "isActive": True,
+                "impact": {"value": 3}, "publicationSections": [{"section": {"stations": [{"name": "Utrecht Centraal"}]}}]},
+               {"type": "MAINTENANCE", "isActive": False}]
+        rows = m.ns_disruption_rows(raw)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["stations"], ["Utrecht Centraal"])
+        self.assertEqual(rows[0]["impact"], 3)
+
+    def test_ns_feed_hidden_without_key(self):
+        self.assertNotIn("/v1/ns-trains", m.FEEDS_BY_PATH)
+        self.assertIn("/v1/nl-today", m.FEEDS_BY_PATH)
+        for f in m.FEEDS:
+            self.assertLessEqual(len(f["description"]), 500)
+
+
+class LiveShapeTests(unittest.TestCase):
+    """Fixtures follow the real MeteoAlarm shape seen 2026-11-29 (expired entries stay in the feed; entries repeat per geocode)."""
+
+    def test_real_shape_meteoalarm(self):
+        import calendar
+        now = calendar.timegm((2026, 11, 29, 19, 0, 0))
+        with open(os.path.join(HERE, "fixtures", "meteoalarm_sample.xml"), "rb") as fh:
+            ws = m.parse_meteoalarm(fh, now)
+        self.assertEqual(len(ws), 1)             # Austria expired, NL duplicate dropped
+        self.assertEqual(ws[0]["event"], "Moderate Fog")
+        self.assertEqual(ws[0]["expires_utc"], "2026-11-30T09:00Z")
+
+    def test_eu_refresher_backoff_and_cache(self):
+        m._EU_ZONES.clear()
+        calls = []
+
+        def ok(z):
+            calls.append(z)
+            return {"unix_seconds": [1796000000, 1796000900], "price": [100.0, 50.0]}
+        z = m.eu_zone_refresh_one(fetch=ok, now=1796000100)
+        self.assertIn(z, m.EU_ZONES)
+        self.assertTrue(m._EU_ZONES[z]["unix"])
+
+        def boom(z):
+            raise RuntimeError("HTTP Error 429")
+        z2 = m.eu_zone_refresh_one(fetch=boom, now=1796000100)
+        self.assertNotEqual(z2, z)
+        self.assertIn(z2, m._EU_ERRORS)
+        d = m.build_eu_energy()
+        self.assertEqual(d["zones_loaded"], 1)
+
+
+class PaymentsTests(unittest.TestCase):
+    def test_target2_days(self):
+        self.assertEqual(m.target2_closed_days(2027), ["2027-01-01", "2027-03-26", "2027-03-29",
+                                                       "2027-05-01", "2027-12-25", "2027-12-26"])
+
+    def test_settlement_weekend_and_christmas(self):
+        import calendar
+        s = m.next_settlement_days(calendar.timegm((2026, 12, 24, 12, 0, 0)))
+        self.assertTrue(s["today_is_settlement_day"])
+        self.assertEqual(s["next_settlement_days"][0], "2026-12-28")  # 25/26 closed, 27 Sunday
+        self.assertFalse(m.next_settlement_days(calendar.timegm((2026, 11, 29, 12, 0, 0)))["today_is_settlement_day"])
+
+    def test_status_parsers(self):
+        self.assertTrue(m.parse_status("mollie", {"page": {"status": "UP"}})["ok"])
+        r = m.parse_status("statuspage", {"status": {"indicator": "minor", "description": "Partial System Degradation"},
+                                           "incidents": [{"name": "Instant Euro delayed", "status": "investigating"}]})
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["incidents"][0]["name"], "Instant Euro delayed")
+
+    def test_ecb(self):
+        x = ("<gesmes:Envelope xmlns:gesmes='http://www.gesmes.org/xml/2002-08-01' "
+             "xmlns='http://www.ecb.int/vocabulary/2002-08-01/eurofxref'><Cube><Cube time='2026-11-27'>"
+             "<Cube currency='USD' rate='1.0957'/><Cube currency='JPY' rate='174.81'/></Cube></Cube></gesmes:Envelope>")
+        r = m.parse_ecb_fx(x)
+        self.assertEqual(r["date"], "2026-11-27")
+        self.assertEqual(r["rates"]["USD"], 1.0957)
+
+
+class GasFallbackTests(unittest.TestCase):
+    def test_next_rpc_when_first_fails(self):
+        calls = []
+        orig = m._evm_gas
+
+        def fake(url):
+            calls.append(url)
+            if url == "https://bad":
+                raise RuntimeError("HTTP Error 525")
+            return {"latest_block": 123, "gas_price_gwei": 1.0}
+        m._evm_gas = fake
+        try:
+            out = m._evm_gas_any(["https://bad", "https://good"])
+        finally:
+            m._evm_gas = orig
+        self.assertEqual(out["latest_block"], 123)
+        self.assertEqual(calls, ["https://bad", "https://good"])
+
+    def test_all_fail_raises_with_every_error(self):
+        orig = m._evm_gas
+        m._evm_gas = lambda url: (_ for _ in ()).throw(RuntimeError("down " + url))
+        try:
+            with self.assertRaises(RuntimeError) as cm:
+                m._evm_gas_any(["a", "b"])
+        finally:
+            m._evm_gas = orig
+        self.assertIn("down a", str(cm.exception))
+        self.assertIn("down b", str(cm.exception))
+
+    def test_default_list_has_backups(self):
+        self.assertGreaterEqual(len(m.EVM_RPCS), 3)
 class NlEnergyCostTests(unittest.TestCase):
     def rows(self, f):
         return [{"ts": 1800000000 + i * 3600, "local": "h%d" % i, "eur_kwh": f(i)} for i in range(24)]
