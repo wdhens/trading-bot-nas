@@ -557,3 +557,29 @@ class EuLicenceTests(unittest.TestCase):
         self.assertIn("NL", out["zones"])
         self.assertNotIn("BE", out["zones"])
         self.assertEqual(out["excluded_no_open_licence"], ["BE"])
+
+
+class NlEnergyChartsTests(unittest.TestCase):
+    def test_quarter_hours_become_hourly_eur_kwh(self):
+        h = 1796000000 - 1796000000 % 3600
+        rows = m.ec_hourly_rows([h, h + 900, h + 1800, h + 2700, h + 3600], [100, 200, 300, 400, None])
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["price"], 0.25)
+        self.assertTrue(rows[0]["readingDate"].endswith(":00:00"))
+
+    def test_build_nl_energy_uses_open_licence_only(self):
+        now = int(time.time())
+        mid = m.ams_midnight_utc(now)
+        unix = [mid + i * 900 for i in range(96 * 2)]
+        saved = dict(m._EU_ZONES)
+        try:
+            m._EU_ZONES["NL"] = {"ts": now, "unix": unix, "price": [80.0] * len(unix), "license": "CC BY 4.0 SMARD"}
+            d = m.build_nl_energy()
+            self.assertEqual(d["today"]["hours"], 24)
+            self.assertNotIn("gas_today_eur_m3", d)
+            self.assertIn("CC BY", d["attribution"])
+            m._EU_ZONES["NL"]["license"] = "all rights reserved"
+            with self.assertRaises(RuntimeError):
+                m.build_nl_energy()
+        finally:
+            m._EU_ZONES.clear(); m._EU_ZONES.update(saved)
