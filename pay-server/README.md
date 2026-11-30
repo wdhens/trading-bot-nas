@@ -15,6 +15,8 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
 | premium | $0.01 | Lighter funding vs Binance/Bybit/Hyperliquid, cross-venue funding arbitrage, positioning, stablecoin flows, DEX volume, fees, yields, **Lighter and Hyperliquid order-book depth and slippage**, **crowding score** |
 | bundle | $0.02 | regime score |
 
+Security feeds (3.13.0, query parameters; a bad query gets a free HTTP 400): `/v1/cve-risk?cve=CVE-2021-44228` ($0.005) joins CISA KEV (CC0) and FIRST EPSS into a patch priority; `/v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20` ($0.01) lists GitHub-reviewed advisories (CC BY 4.0, via OSV) for one package version with a verdict. A free MCP tool `cve_known_exploited` is the teaser. Attribution is in every answer.
+
 Every feed returns source and cache age. Slippage is measured against the best price; add half the spread for the mid price. Nothing here is investment advice, and none of the scores is a
 backtested trading signal. Indicative prices and slippage are not guaranteed execution prices.
 
