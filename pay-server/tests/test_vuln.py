@@ -226,5 +226,47 @@ class Http(unittest.TestCase):
         self.assertTrue(r["result"]["isError"])
 
 
+class SecurityChanges(unittest.TestCase):
+    GH = [{"ghsa_id": "GHSA-aaaa", "cve_id": "CVE-2021-44228", "severity": "critical", "summary": "s",
+           "published_at": "2026-11-29T10:00:00Z", "html_url": "u",
+           "vulnerabilities": [{"package": {"ecosystem": "maven", "name": "log4j-core"},
+                                "vulnerable_version_range": "< 2.17.1", "first_patched_version": "2.17.1"}]},
+          {"ghsa_id": "GHSA-bbbb", "cve_id": None, "severity": "high", "summary": "t",
+           "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "x"},
+                                "first_patched_version": {"identifier": "1.2.3"}}]},
+          {"ghsa_id": "nope"}]
+
+    def test_parse_gh(self):
+        r = m.parse_gh_advisories(self.GH)
+        self.assertEqual([a["id"] for a in r], ["GHSA-aaaa", "GHSA-bbbb"])
+        self.assertEqual(r[0]["packages"][0]["patched"], "2.17.1")
+        self.assertEqual(r[1]["packages"][0]["patched"], "1.2.3")
+        self.assertIsNone(r[1]["cve"])
+        with self.assertRaises(RuntimeError):
+            m.parse_gh_advisories({"message": "rate limited"})
+
+    def test_summary(self):
+        now = 1796040000  # 2026-11-30
+        kev = {"CVE-2021-44228": {"date_added": "2021-12-10"},
+               "CVE-2026-0001": {"date_added": time_str(now - 86400)},
+               "CVE-2026-0002": {"date_added": time_str(now - 10 * 86400)}}
+        adv = m.parse_gh_advisories(self.GH)
+        s = m.security_changes_summary(kev, adv, {"CVE-2026-0001": {"score": 0.2}}, now)
+        self.assertEqual([x["cve"] for x in s["kev_added"]], ["CVE-2026-0001"])
+        self.assertEqual(s["kev_added"][0]["epss"]["score"], 0.2)
+        self.assertEqual(s["new_advisories"][0]["id"], "GHSA-aaaa")
+        self.assertEqual(s["new_advisories"][0]["priority"], "patch_now")
+        self.assertEqual(s["new_advisories"][1]["priority"], "monitor")
+        self.assertEqual(s["ecosystems"], ["maven", "npm"])
+
+    def test_feed_listed(self):
+        self.assertIn("/v1/security-changes", m.FEEDS_BY_PATH)
+
+
+def time_str(ts):
+    import time
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
 if __name__ == "__main__":
     unittest.main()
