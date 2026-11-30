@@ -442,7 +442,8 @@ class LiveShapeTests(unittest.TestCase):
 
         def ok(z):
             calls.append(z)
-            return {"unix_seconds": [1796000000, 1796000900], "price": [100.0, 50.0]}
+            return {"unix_seconds": [1796000000, 1796000900], "price": [100.0, 50.0],
+                    "license_info": "CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de"}
         z = m.eu_zone_refresh_one(fetch=ok, now=1796000100)
         self.assertIn(z, m.EU_ZONES)
         self.assertTrue(m._EU_ZONES[z]["unix"])
@@ -533,3 +534,26 @@ class NlEnergyCostTests(unittest.TestCase):
     def test_flat_price_no_saving(self):
         r = m.profile_costs(self.rows(lambda i: 0.1), 1800000000, 0.09, 0.02)
         self.assertTrue(all(x["saving_vs_now_eur"] == 0 for x in r))
+
+
+class EuLicenceTests(unittest.TestCase):
+    def test_licence_gate(self):
+        self.assertTrue(m.eu_license_ok("CC BY 4.0 (creativecommons.org/licenses/by/4.0) from Bundesnetzagentur | SMARD.de"))
+        self.assertFalse(m.eu_license_ok(""))
+        self.assertFalse(m.eu_license_ok("(c) EPEX SPOT, all rights reserved"))
+
+    def test_zone_without_open_licence_is_left_out(self):
+        now = int(time.time()) // 3600 * 3600
+        unix = [now + i * 900 for i in range(-8, 96)]
+        price = [80.0] * len(unix)
+        saved = dict(m._EU_ZONES)
+        try:
+            m._EU_ZONES.clear()
+            m._EU_ZONES["NL"] = {"ts": now, "unix": unix, "price": price, "license": "CC BY 4.0 SMARD"}
+            m._EU_ZONES["BE"] = {"ts": now, "unix": unix, "price": price, "license": ""}
+            out = m.build_eu_energy()
+        finally:
+            m._EU_ZONES.clear(); m._EU_ZONES.update(saved)
+        self.assertIn("NL", out["zones"])
+        self.assertNotIn("BE", out["zones"])
+        self.assertEqual(out["excluded_no_open_licence"], ["BE"])
