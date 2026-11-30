@@ -515,3 +515,21 @@ class GasFallbackTests(unittest.TestCase):
 
     def test_default_list_has_backups(self):
         self.assertGreaterEqual(len(m.EVM_RPCS), 3)
+class NlEnergyCostTests(unittest.TestCase):
+    def rows(self, f):
+        return [{"ts": 1800000000 + i * 3600, "local": "h%d" % i, "eur_kwh": f(i)} for i in range(24)]
+
+    def test_cheapest_in_cheap_hours(self):
+        r = m.profile_costs(self.rows(lambda i: 0.30 if i < 12 else 0.05), 1800000000, 0.09, 0.02)
+        w = next(x for x in r if x["key"] == "washing_machine")
+        self.assertEqual(w["cheapest"]["start_local"], "h12")
+        self.assertGreater(w["saving_vs_now_eur"], 0)
+
+    def test_gap_skips_window(self):
+        rows = self.rows(lambda i: 0.1)
+        del rows[1:23]
+        self.assertEqual(m.profile_costs(rows, 1800000000, 0.09, 0.02), [])
+
+    def test_flat_price_no_saving(self):
+        r = m.profile_costs(self.rows(lambda i: 0.1), 1800000000, 0.09, 0.02)
+        self.assertTrue(all(x["saving_vs_now_eur"] == 0 for x in r))
