@@ -8,6 +8,7 @@ Setup (once):   py -3.12 -m pip install "x402[evm]" requests
 Dry run:        py -3.12 test_payment.py            (no money moves)
 Really pay:     py -3.12 test_payment.py --send     (one paid call per feed)
 One feed only:  py -3.12 test_payment.py --send --only /v1/gas-pulse
+With a query:   py -3.12 test_payment.py --send --only "/v1/cve-risk?cve=CVE-2021-44228"
 Key: only from environment variable PAY_TEST_PRIVATE_KEY. Never paste it into chat or a file.
 Uses the official x402 Python client, so the payment format matches what the facilitator expects.
 """
@@ -36,7 +37,9 @@ def main():
     print("paying wallet:", acct.address)
     feeds = feed_list()
     if a.only:
-        feeds = [f for f in feeds if f[0] in a.only]
+        # "--only /v1/cve-risk?cve=CVE-2021-44228" pays that path with its query (some feeds need one)
+        want = {o.split("?", 1)[0]: o for o in a.only}
+        feeds = [(want[f[0]], f[1]) for f in feeds if f[0] in want]
         if not feeds:
             sys.exit("none of %s is in /v1/feeds" % a.only)
     total = sum(p for _, p in feeds)
