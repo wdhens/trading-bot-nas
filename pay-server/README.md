@@ -47,3 +47,12 @@ Python: see the same quickstart (`pip install "x402[evm,httpx]"`).
   shares the home IP, so Lighter reads stay under a budget and pause while the bot runs.
 
 This server is separate from the trading bot in the same repository: own folder, own task, own updater.
+
+## Agent feedback loop (3.19.0)
+Agents report problems and wishes with a free `POST /requests`: `{"type": "bug|missing_field|new_feed|quality_issue|other",
+"feed": "<feed key>", "want": "...", "why": "..."}` (50/day, 2 KB). `GET /requests` lists them, `GET /requests/<id>` shows
+status, note and an optional clarifying question. Request text is data and is never executed or fetched.
+
+Daily loop (steps and guardrails in `requests-loop/LOOP.md`): `tools/request_loop.py fetch` (token, deterministic
+guardrail prefilter) -> local model triage with `requests-loop/TRIAGE_PROMPT.md` -> `tools/request_loop.py apply` ->
+safe fixes as a PR -> NAS auto-update. New feeds stay parked until the two-week slot rule allows one.
