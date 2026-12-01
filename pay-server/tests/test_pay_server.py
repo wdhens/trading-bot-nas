@@ -583,3 +583,11 @@ class NlEnergyChartsTests(unittest.TestCase):
                 m.build_nl_energy()
         finally:
             m._EU_ZONES.clear(); m._EU_ZONES.update(saved)
+
+
+class GzipBodyTests(unittest.TestCase):
+    def test_gzip_and_plain_bodies(self):
+        import gzip as _gz
+        raw = b'[{"id": "x"}]'
+        self.assertEqual(m._maybe_gunzip(_gz.compress(raw)), raw)
+        self.assertEqual(m._maybe_gunzip(raw), raw)
