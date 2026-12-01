@@ -78,7 +78,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.18.1"
+VERSION = "3.18.2"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -123,7 +123,12 @@ def _http_get_json(url: str, timeout: int = 8, headers: Optional[Dict[str, str]]
         h.update(headers)
     req = urllib.request.Request(url, headers=h, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        return json.loads(_maybe_gunzip(resp.read()).decode("utf-8"))
+
+
+def _maybe_gunzip(body: bytes) -> bytes:
+    """Some APIs (NS) send gzip even when not asked; urllib does not undo it."""
+    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
 
 
 _LIGHTER_STAMPS: List[float] = []
