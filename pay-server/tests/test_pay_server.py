@@ -75,7 +75,7 @@ class LedgerTests(unittest.TestCase):
         # fresh in-memory ledger for every test
         m._SALES.update({"count": 0, "usdc": 0.0, "by_path": {}, "last_ts": None, "ext_count": 0, "ext_usdc": 0.0,
                          "payers": {}, "self_count": 0, "self_usdc": 0.0, "daily": {}, "unk_count": 0,
-                         "unk_usdc": 0.0, "quotes_daily": {}})
+                         "unk_usdc": 0.0, "quotes_daily": {}, "ext_by_client": {}})
         self.feed = m.FEEDS_BY_PATH["/v1/signal"]
         self._self, self._from = set(m.SELF_WALLETS), m.OUTSIDE_FROM
 
@@ -91,6 +91,12 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(s["external"]["sales"], 2)
         self.assertEqual(s["external"]["paying_wallets"], 1)
         self.assertEqual(s["external"]["repeat_wallets"], 1)
+
+    def test_outside_sales_by_client_type(self):
+        m.record_sale(self.feed, {"payer": m.PAY_TO}, "python-requests/2.31")
+        m.record_sale(self.feed, {"payer": "0x4444444444444444444444444444444444444444"}, "axios/1.6.0")
+        m.record_sale(self.feed, {"payer": "0x5555555555555555555555555555555555555555"})
+        self.assertEqual(m.public_stats()["external"]["by_client_type"], {"axios": 1, "none": 1})
 
     def test_test_payments_from_listed_paying_wallet_are_own(self):
         mine = "0x1111111111111111111111111111111111111111"
