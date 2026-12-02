@@ -263,6 +263,65 @@ class SecurityChanges(unittest.TestCase):
         self.assertIn("/v1/security-changes", m.FEEDS_BY_PATH)
 
 
+class DependencyRisk(unittest.TestCase):
+    def test_validate(self):
+        p, e = m.validate_dependency_params({"packages": [
+            "npm:lodash@4.17.20, npm:@scope/pkg@1.0.0,maven:org.apache.logging.log4j:log4j-core@2.14.0,npm:lodash@4.17.20"]})
+        self.assertEqual(p["packages"].split(","), sorted(["npm:lodash@4.17.20", "npm:@scope/pkg@1.0.0",
+                                                           "Maven:org.apache.logging.log4j:log4j-core@2.14.0"]))
+        for bad in ("", "lodash@1", "npm:lodash", "cobol:x@1", "npm:a b@1", ",".join(["npm:x{}@1".format(i) for i in range(51)])):
+            self.assertIsNone(m.validate_dependency_params({"packages": [bad]})[0], bad)
+        self.assertIsNone(m.validate_dependency_params({"pkgs": ["npm:x@1"]})[0])
+
+    def test_build(self):
+        old = (m._http_post, m._http_get_json, m.kev_catalog, m.epss_for)
+        m._http_post = lambda url, body, timeout=10, headers=None: ({"results": [
+            {"vulns": [{"id": "GHSA-log"}, {"id": "CVE-x"}]}, {}]}, {})
+        m._http_get_json = lambda url, timeout=8, headers=None: {
+            "id": "GHSA-log", "aliases": ["CVE-2021-44228"], "database_specific": {"severity": "CRITICAL"},
+            "affected": [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core"},
+                          "ranges": [{"events": [{"fixed": "2.17.1"}]}]}]}
+        m.kev_catalog = lambda: m.parse_kev(kev_raw())
+        m.epss_for = lambda c: {}
+        try:
+            r = m.build_dependency_risk({"packages": "Maven:org.apache.logging.log4j:log4j-core@2.14.0,npm:left-pad@1.3.0"})
+        finally:
+            m._http_post, m._http_get_json, m.kev_catalog, m.epss_for = old
+        self.assertEqual(r["overall"], "patch_now")
+        self.assertEqual(r["counts"], {"patch_now": 1, "patch_soon": 0, "monitor": 0, "clean": 1})
+        self.assertEqual(r["results"][0]["fixed_versions_seen"], ["2.17.1"])
+        self.assertTrue(r["complete"])
+
+    def test_batch_shape_checked(self):
+        old = m._http_post
+        m._http_post = lambda url, body, timeout=10, headers=None: ({"results": []}, {})
+        try:
+            with self.assertRaises(RuntimeError):
+                m._osv_batch([{"ecosystem": "npm", "name": "x", "version": "1"}])
+        finally:
+            m._http_post = old
+
+    def test_provenance_licences(self):
+        pb = m._provenance_block("dependency_risk")
+        self.assertIn("CC0", pb["licence"])
+        self.assertIn("CC BY 4.0", pb["licence"])
+        self.assertEqual(m._provenance_block("nl_energy")["licence"], "CC BY 4.0")
+        self.assertIn("check upstream", m._provenance_block("defi_tvl")["licence"])
+
+    def test_http_free_400_and_402(self):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/v1/dependency-risk?packages=bad")
+            self.assertEqual(c.getresponse().status, 400)
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/v1/dependency-risk?packages=npm:lodash@4.17.20,pypi:requests@2.19.0")
+            self.assertEqual(c.getresponse().status, 402)
+        finally:
+            srv.shutdown()
+
+
 def time_str(ts):
     import time
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
