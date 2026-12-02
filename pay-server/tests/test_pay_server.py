@@ -591,3 +591,13 @@ class GzipBodyTests(unittest.TestCase):
         raw = b'[{"id": "x"}]'
         self.assertEqual(m._maybe_gunzip(_gz.compress(raw)), raw)
         self.assertEqual(m._maybe_gunzip(raw), raw)
+
+
+class BazaarFilesTests(unittest.TestCase):
+    def test_days_on_disk(self):
+        d = tempfile.mkdtemp()
+        self.assertEqual(m.bazaar_files(os.path.join(d, "none"))["days_saved"], 0)
+        for n in ("2026-12-01.jsonl.gz", "2026-12-02.jsonl.gz", "2026-12-03.jsonl.gz.part"):
+            open(os.path.join(d, n), "w").close()
+        r = m.bazaar_files(d)
+        self.assertEqual(r, {"days_saved": 2, "latest_saved_day": "2026-12-02"})
