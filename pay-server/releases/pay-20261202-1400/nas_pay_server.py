@@ -4303,7 +4303,7 @@ def archive_summary(root: Optional[str] = None) -> Dict[str, Any]:
             "bytes": size, "last_snapshot_ts": _ARCHIVE_STATE["last_ts"],
             "snapshots_ok": _ARCHIVE_STATE["ok"], "skipped_quiet": _ARCHIVE_STATE["skipped"],
             "last_errors": dict(list(_ARCHIVE_STATE["errors"].items())[-4:]),
-            "hourly_feeds": ARCHIVE_HOURLY_FEEDS, "x402_bazaar_daily": dict(_BAZAAR_STATE)}
+            "hourly_feeds": ARCHIVE_HOURLY_FEEDS, "x402_bazaar_daily": dict(_BAZAAR_STATE, **bazaar_files())}
 
 
 ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets,eu_warnings,ns_trains,payments").split(",") if k.strip()]
@@ -4387,6 +4387,16 @@ def bazaar_snapshot(fetch=None, out_dir: Optional[str] = None, page: int = 250, 
                 time.sleep(pause)
     os.replace(tmp, os.path.join(d, day + ".jsonl.gz"))
     return {"day": day, "resources": n, "own": own, "seconds": int(time.time() - t0)}
+
+
+def bazaar_files(d: Optional[str] = None) -> Dict[str, Any]:
+    """Saved snapshot days on disk (the in-memory state resets on every restart)."""
+    d = d or BAZAAR_DIR
+    try:
+        days = sorted(f[:10] for f in os.listdir(d) if f.endswith(".jsonl.gz"))
+    except OSError:
+        days = []
+    return {"days_saved": len(days), "latest_saved_day": days[-1] if days else None}
 
 
 def _bazaar_due(ts: int) -> bool:
