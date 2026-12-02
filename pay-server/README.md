@@ -6,19 +6,40 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
 
 * Live address: `https://strawberryking.synology.me`
 * Catalogue with prices and examples: `/v1/feeds` (also `/openapi.json`, `/llms.txt`, `/.well-known/x402`)
-* Free: `/health`, `/v1/stats` (sales totals), `/v1/source-health` (which upstream data sources are reachable)
+* Free: `/health`, `/v1/stats` (sales totals), `/v1/source-health` (which upstream data sources are reachable), `POST /mcp`
 
 ## Feeds (prices are in `/v1/feeds`; USDC, Base mainnet)
-| Tier | Price | Examples |
-|---|---|---|
-| basic | $0.005 | market signal, Binance funding, fear and greed, DeFi TVL, gas, BTC network, trending, Lighter markets |
-| premium | $0.01 | Lighter funding vs Binance/Bybit/Hyperliquid, cross-venue funding arbitrage, positioning, stablecoin flows, DEX volume, fees, yields, **Lighter and Hyperliquid order-book depth and slippage**, **crowding score** |
-| bundle | $0.02 | regime score |
+Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer carries its source, licence and cache age.
 
-Security feeds (3.13.0, query parameters; a bad query gets a free HTTP 400): `/v1/cve-risk?cve=CVE-2021-44228` ($0.005) joins CISA KEV (CC0) and FIRST EPSS into a patch priority; `/v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20` ($0.01) lists GitHub-reviewed advisories (CC BY 4.0, via OSV) for one package version with a verdict. A free MCP tool `cve_known_exploited` is the teaser. `/v1/security-changes` ($0.005, 3.14.0) is the daily diff: CVEs added to KEV in the last 7 days plus GitHub-reviewed critical/high advisories of the last 2 days, each with EPSS and a priority. Attribution is in every answer.
+**Crypto and DeFi**
+* basic: `/v1/signal`, `/v1/funding`, `/v1/fear-greed`, `/v1/global`, `/v1/defi`, `/v1/event-risk`, `/v1/gas-pulse`
+  (Ethereum, Base, Sui), `/v1/btc-network`, `/v1/trending`, `/v1/lighter-markets`
+* premium: `/v1/lighter-funding` (Lighter vs Binance/Bybit/Hyperliquid), `/v1/funding-arb`, `/v1/lighter-depth`
+  (order-book depth and slippage), `/v1/crowding`, `/v1/positioning`, `/v1/stablecoins`, `/v1/dex-volume`, `/v1/fees`, `/v1/yields`
+* bundle: `/v1/regime`
 
-Every feed returns source and cache age. Slippage is measured against the best price; add half the spread for the mid price. Nothing here is investment advice, and none of the scores is a
+**Netherlands and Europe** (all basic)
+* `/v1/nl-energy`: Dutch hourly day-ahead power prices and the cheapest hours. `/v1/nl-energy-cost`: what a household
+  task costs now versus in the cheapest hours.
+* `/v1/eu-energy`: day-ahead prices by country. Only zones whose source licence is open (CC BY / CC0) are served;
+  others are listed as excluded. Power prices come from Energy-Charts (Fraunhofer ISE), CC BY 4.0, data from
+  Bundesnetzagentur | SMARD.de.
+* `/v1/eu-warnings`: weather warnings by country (MeteoAlarm). `/v1/ns-trains`: Dutch rail disruptions (NS API).
+* `/v1/payments`: can I pay now? Payment system status, euro FX and settlement days.
+* `/v1/nl-today`: one call with Dutch power prices, warnings and trains.
+
+**Security** (query parameters; a bad query gets a free HTTP 400): `/v1/cve-risk?cve=CVE-2021-44228` ($0.005) joins CISA KEV (CC0) and FIRST EPSS into a patch priority; `/v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20` ($0.01) lists GitHub-reviewed advisories (CC BY 4.0, via OSV) for one package version with a verdict. `/v1/security-changes` ($0.005) is the daily diff: CVEs added to KEV in the last 7 days plus GitHub-reviewed critical/high advisories of the last 2 days, each with EPSS and a priority.
+
+Slippage is measured against the best price; add half the spread for the mid price. Nothing here is investment advice, and none of the scores is a
 backtested trading signal. Indicative prices and slippage are not guaranteed execution prices.
+
+## Free MCP endpoint
+`POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `nl_energy_cheapest_hours`, `crypto_event_risk`,
+`defi_regime`, `cve_known_exploited` and `paid_data_catalog` (lists the paid feeds with prices).
+
+## History archive
+The server stores hourly snapshots of its feeds on the NAS (`archive/YYYY-MM-DD.jsonl.gz`); `/v1/stats` shows how far
+back it goes. It is the base for backtested forecasts later.
 
 ## Calling a feed
 Use any x402 v2 client. Coinbase's buyer quickstart (https://docs.cdp.coinbase.com/x402/quickstart-for-buyers)
