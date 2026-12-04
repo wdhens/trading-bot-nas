@@ -1,0 +1,7 @@
+{"day":"2026-12-04","p":"unsupported:funding:xyz"}
+{"day":"2026-12-04","p":"unsupported:energy:de"}
+{"day":"2026-12-04","p":"unknown_topic:weather"}
+{"day":"2026-12-04","p":"bad_format:fx"}
+{"day":"2026-12-04","p":"bad_format:tvl"}
+{"day":"2026-12-04","p":"lookup_failed:fx"}
+{"day":"2026-12-04","p":"unknown_topic:bogus"}
