@@ -1,0 +1,24 @@
+# Publishes mcp/server.json to the official MCP registry (io.github.wdhens/*) with GitHub OIDC.
+# Runs when server.json changes on main, or by hand. Bump "version" in mcp/server.json to republish.
+name: Publish MCP registry entry
+on:
+  push:
+    branches: [main]
+    paths: [mcp/server.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - name: Log in with GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+      - name: Publish
+        working-directory: mcp
+        run: ../mcp-publisher publish
