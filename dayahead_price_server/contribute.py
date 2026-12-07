@@ -78,6 +78,15 @@ def loop(opts: dict, zone: str) -> None:
             print("reading not sent:", str(exc)[:160])
 
 
+def node_headers(target: str) -> dict:
+    """Signed headers for give-to-get: free energy answers while this home shares readings."""
+    key = _key()
+    ts = int(time.time())
+    msg = "adt-node:v1:{}:{}".format(ts, target).encode()
+    return {"X-Node-Pub": key.public_key().export_key(format="raw").hex(), "X-Node-Ts": str(ts),
+            "X-Node-Sig": base64.b64encode(eddsa.new(key, "rfc8032").sign(msg)).decode()}
+
+
 def start(opts: dict, zone: str) -> None:
     if opts.get("share_readings"):
         threading.Thread(target=loop, args=(opts, zone), daemon=True).start()
