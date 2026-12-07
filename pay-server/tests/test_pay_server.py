@@ -366,6 +366,36 @@ class McpTests(unittest.TestCase):
         self.assertGreaterEqual(len(r["result"]["structuredContent"]["endpoints"]), 20)
 
 
+    def test_get_data_credit_trial_and_fallback(self):
+        orig = m.build_feed_answer
+        m.build_feed_answer = lambda feed, params: ({"x": 1, "p": params}, {"age_sec": 0})
+        try:
+            tok = m.credit_mint(); m.credit_activate(tok, 20000)
+            call = lambda a: m.mcp_handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                           "params": {"name": "get_data", "arguments": a}})["result"]
+            r = call({"feed": "/v1/regime", "params": {"coin": "ETH"}, "credit_token": tok})
+            self.assertFalse(r["isError"]); sc = r["structuredContent"]
+            self.assertEqual(sc["data"]["x"], 1); self.assertIn("refresh_after_sec", sc)
+            self.assertLess(sc["credit"]["remaining_usd"], 0.02)
+            self.assertTrue(call({"feed": "/v1/nope"})["isError"])
+            self.assertTrue(call({"feed": "/v1/credit"})["isError"])
+            m._MCP_CTX.ip = "203.0.113.77"
+            for i in range(m.TRIAL_PER_CLIENT):
+                self.assertIn("trial", call({"feed": "/v1/regime"})["structuredContent"])
+            last = call({"feed": "/v1/regime"})["structuredContent"]
+            self.assertFalse(last["paid"]); self.assertIn("paid_url", last)
+        finally:
+            m.build_feed_answer = orig
+            m._MCP_CTX.ip = ""
+
+    def test_agent_card_and_skill(self):
+        c = m.a2a_agent_card()
+        self.assertEqual(len(c["skills"]), len(m.FEEDS)); self.assertEqual(c["protocolVersion"], "0.3.0")
+        self.assertTrue(m.skill_md().startswith("---\nname: agent-data-desk"))
+        rel = m.related_feeds("/v1/regime")
+        self.assertTrue(rel and all(r["path"] != "/v1/regime" for r in rel))
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
