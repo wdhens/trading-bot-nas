@@ -183,12 +183,13 @@ class Http(unittest.TestCase):
         body = r.read()
         return r.status, dict(r.getheaders()), body
 
-    def test_bad_query_is_free_400(self):
+    def test_bad_query_is_402_with_reason(self):
+        # Since 3.22 bad input answers 402-first with the reason, so directories that probe still see the price;
+        # nothing is charged because verify/settle never run for an invalid query.
         for path in ("/v1/cve-risk", "/v1/cve-risk?cve=bad", "/v1/package-risk?ecosystem=npm&name=x"):
             st, h, b = self.get(path)
-            self.assertEqual(st, 400, path)
-            self.assertNotIn("PAYMENT-REQUIRED", h)
-            self.assertIn(b"\"charged\":false", b)
+            self.assertEqual(st, 402, path)
+            self.assertNotIn(b"PAYMENT-SIGNATURE header is required", b, path)
 
     def test_valid_unpaid_is_402_with_price(self):
         st, h, b = self.get("/v1/cve-risk?cve=CVE-2021-44228")
@@ -204,7 +205,8 @@ class Http(unittest.TestCase):
         o = m.openapi_doc()["paths"]["/v1/package-risk"]["get"]
         self.assertEqual({p["name"] for p in o["parameters"]}, {"ecosystem", "name", "version"})
         self.assertIn("queryParams", m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["info"]["input"])
-        self.assertNotIn("parameters", m.openapi_doc()["paths"]["/v1/defi"]["get"])
+        self.assertEqual({p["name"] for p in m.openapi_doc()["paths"]["/v1/defi"]["get"]["parameters"]},
+                         {"protocol", "chain"})  # optional params since 3.23
         sch = m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["schema"]
         self.assertIn("queryParams", sch["properties"]["input"]["properties"])
         self.assertNotIn("queryParams", m.BAZAAR_SCHEMA["properties"]["input"]["properties"])
@@ -314,7 +316,7 @@ class DependencyRisk(unittest.TestCase):
         try:
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
             c.request("GET", "/v1/dependency-risk?packages=bad")
-            self.assertEqual(c.getresponse().status, 400)
+            self.assertEqual(c.getresponse().status, 402)  # 402-first with the reason, never settled
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
             c.request("GET", "/v1/dependency-risk?packages=npm:lodash@4.17.20,pypi:requests@2.19.0")
             self.assertEqual(c.getresponse().status, 402)
