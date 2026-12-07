@@ -1,0 +1,10 @@
+configuration:
+  zone:
+    name: Bidding zone
+    description: NL, DE-LU, BE, AT, FR, NO2, SE3 and other EU day-ahead zones.
+  refresh_hours:
+    name: Refresh every (hours)
+    description: One paid answer per refresh, about $0.005 each. Day-ahead prices change once a day; 6 is plenty.
+  wallet_private_key:
+    name: Wallet private key
+    description: Private key of a small hot wallet holding a few USDC on Base. It pays for the price data; never use your main wallet.

@@ -12,7 +12,7 @@ day-ahead electricity prices and tells you to start now or wait, when to start, 
 ## Run
 
 ```bash
-pip install "x402[requests]" eth-account
+pip install "x402[evm,requests]"
 export X402_PRIVATE_KEY=0x...   # a small hot wallet with a little USDC on Base
 python agent.py --kwh 30 --hours 3               # NL, EV top-up of 30 kWh
 python agent.py --zone DE-LU --kwh 1 --hours 2   # Germany, washing machine
