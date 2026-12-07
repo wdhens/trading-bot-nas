@@ -15,6 +15,9 @@ Run by the DSM task "pay-server" every 5 minutes (10 also works) (as admin, the 
   * once a day after 13:00 UTC, run the edge ledger (edge-ledger/ledger.py, pinned by sha256): signed
     point-in-time snapshots of free sources and a pre-registered NL day-ahead price forecast, written to
     ./edge-ledger/ (key.seed stays there; PUBKEY.txt is public). No payments, read-only fetches.
+  * every run, if HOME_SOLAR_SOURCE is set in the task, run the home solar sender (home-sender/home_sender.py,
+    pinned by sha256): one sample of this home's solar output; each closed 15-minute bucket goes as one signed,
+    zone-level reading to this server's /contribute (beta feed /v1/home-solar). Its key stays in ./home-sender/.
   * once a day, if PUBLIC_BASE_URL is a public https URL, run Coinbase's listing check
     (`nas_pay_server.py --check`) and note the result.
 A short status goes to pay-server-STATUS.txt in the same folder. Settings and keys come
@@ -54,6 +57,9 @@ LEDGER_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/edge
 LEDGER_SHA256 = "4b261ed648b7e8a364287a2e36cf9267d520359a891dbbb648af37a23eca570b"
 LEDGER_HOUR = int(os.environ.get("EDGE_LEDGER_HOUR", "13"))  # UTC; after 14:00 Amsterdam (D+1 prices known)
 LEDGER = os.path.join(D, "edge_ledger.py")
+HOME_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/home_sender.py"
+HOME_SHA256 = "ecc811e703c58664a4d6e0bdd5288a09a85afb84d4036457abb90c6f4a45a533"
+HOME = os.path.join(D, "home_sender.py")
 
 
 def log(msg):
@@ -289,6 +295,27 @@ def ledger_run(st, today):
     return "ledger " + "; ".join(out)
 
 
+def home_run(st):
+    """Every tick when HOME_SOLAR_SOURCE is set: sample + send closed buckets. Never raises."""
+    if not os.environ.get("HOME_SOLAR_SOURCE"):
+        return None
+    have = None
+    if os.path.exists(HOME):
+        with open(HOME, "rb") as f:
+            have = hashlib.sha256(f.read()).hexdigest()
+    if have != HOME_SHA256:
+        data = fetch(HOME_URL)
+        if hashlib.sha256(data).hexdigest() != HOME_SHA256:
+            return "home solar: download checksum wrong, not run"
+        with open(HOME + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(HOME + ".tmp", HOME)
+    env = dict(os.environ, HOME_SENDER_DIR=os.path.join(D, "home-sender"), PORT=str(PORT))
+    p = subprocess.run([PY, HOME], cwd=D, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150)
+    lines = p.stdout.decode(errors="replace").strip().splitlines()
+    return (lines[-1] if lines else "home solar: rc {}".format(p.returncode))[:160]
+
+
 def listing_check():
     base = os.environ.get("PUBLIC_BASE_URL", "")
     if not base.startswith("https://"):
@@ -381,6 +408,14 @@ def main():
             log(msg)
             lines.append(msg)
             st["last_ledger"] = msg
+    try:
+        msg = home_run(st)
+    except Exception as e:
+        msg = "home solar failed: {}".format(str(e)[:160])
+    if msg:
+        if msg != st.get("last_home"):
+            log(msg)
+        st["last_home"] = msg
     h = health(PORT)
     up = uptime_note(st, bool(h), now)
     try:
@@ -393,7 +428,7 @@ def main():
         out = [x for x in lines if x != last] + [last,
                "nu: " + ("online, versie {}".format(h.get("version")) if h else "OFFLINE"),
                "bereikbaar (30 dagen): {}%".format(up), sales, st.get("last_sources", ""), st.get("last_listing", ""),
-               st.get("last_ledger", "")]
+               st.get("last_ledger", ""), st.get("last_home", "")]
         status([x for x in out if x])
 
 
