@@ -1,0 +1,57 @@
+# Day-ahead price server
+
+Live EU day-ahead electricity prices for evcc, Home Assistant and EMHASS, without an ENTSO-E token.
+
+The add-on buys one fresh answer every 6 hours from Agent Data Desk over x402 (USDC on Base, about
+$0.005 each, so about $0.02 a day) and serves the price slots ahead on port 8402. It keeps nothing on disk.
+
+## Setup
+
+1. Make a new, small hot wallet and put a few USDC on Base in it ($1 lasts about 7 weeks). Never use your main wallet.
+2. In the Configuration tab, set the zone (NL, DE-LU, BE, AT, FR, NO2, SE3 ...) and paste that wallet's private key.
+3. Start the add-on. Check `http://homeassistant.local:8402/ha` in a browser.
+
+You are only charged when an answer is delivered. Upstream failures are never settled.
+
+## evcc
+
+```yaml
+tariffs:
+  currency: EUR
+  grid:
+    type: custom
+    forecast:
+      source: http
+      uri: http://homeassistant.local:8402/evcc
+```
+
+## Home Assistant sensor
+
+```yaml
+rest:
+  - resource: http://127.0.0.1:8402/ha
+    scan_interval: 900
+    sensor:
+      - name: "Day-ahead price"
+        unique_id: day_ahead_price
+        value_template: "{{ value_json.now }}"
+        unit_of_measurement: "EUR/kWh"
+        json_attributes: [slots, zone]
+```
+
+## EMHASS
+
+```yaml
+rest_command:
+  emhass_dayahead:
+    url: http://localhost:5000/action/dayahead-optim
+    method: POST
+    content_type: application/json
+    payload: >
+      {"load_cost_forecast": {{ (state_attr('sensor.day_ahead_price', 'slots') | map(attribute='value') | list)[:48] | tojson }}}
+```
+
+Trim or resample the slots to your `optimization_time_step` and horizon.
+
+Prices are wholesale (Energy-Charts, Fraunhofer ISE, CC BY 4.0). Your contract adds taxes and supplier markup.
+Source: https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent (MIT).
