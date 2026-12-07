@@ -16,6 +16,7 @@ Agents are only charged when data is actually delivered.
 """
 
 import base64
+import calendar
 import hashlib
 import json
 import math
@@ -78,7 +79,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.33.1"
+VERSION = "3.34.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -3667,6 +3668,125 @@ _HOME_META = {
 }
 
 
+# ─────────────────────────────────────────────────────────────
+# EDGE LEDGER AS-OF (3.34.0): pay_tick runs edge-ledger/ledger.py daily into ./edge-ledger/ (signed, hash-chained
+# snapshots of public sources + pre-registered NL price forecasts). Sold: "what did source X say at time T".
+# ─────────────────────────────────────────────────────────────
+LEDGER_DIR = os.getenv("EDGE_LEDGER_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "edge-ledger"))
+LEDGER_SOURCES = {"ecb-fx": "ECB euro reference rates (XML)", "cisa-kev": "CISA Known Exploited Vulnerabilities (JSON)",
+                  "energy-charts-nl-price": "NL day-ahead prices, Energy-Charts (JSON)",
+                  "nl-price-forecast": "Our signed baseline NL price forecast, made before the market published"}
+LEDGER_BODY_MAX = 64 * 1024
+
+
+def _ledger_entries() -> List[Dict[str, Any]]:
+    try:
+        with open(os.path.join(LEDGER_DIR, "chain.jsonl"), encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+    except OSError:
+        return []
+
+
+def _ledger_pub() -> str:
+    try:
+        with open(os.path.join(LEDGER_DIR, "PUBKEY.txt"), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _parse_at(s: str) -> Optional[float]:
+    s = s.strip().replace(" ", "T")
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return float(calendar.timegm(time.strptime(s, fmt)))
+        except ValueError:
+            continue
+    return None
+
+
+def validate_as_of_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    need = "source (one of {}) and at (UTC time, e.g. 2026-12-08T12:00Z)".format(", ".join(LEDGER_SOURCES))
+    if set(query) != {"source", "at"} or len(query["source"]) != 1 or len(query["at"]) != 1:
+        return None, "Required: " + need
+    src = query["source"][0].strip().lower()
+    at = _parse_at(query["at"][0])
+    if src not in LEDGER_SOURCES or at is None or at > time.time() + 60:
+        return None, "Required: " + need + "; at may not be in the future"
+    return {"source": src, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))}, ""
+
+
+def _entry_ts(e: Dict[str, Any]) -> float:
+    return _parse_at(str(e.get("t", ""))) or 0.0
+
+
+def build_as_of(params: Dict[str, str]) -> Dict:
+    at = _parse_at(params["at"]) or 0.0
+    src = params["source"]
+    es = _ledger_entries()
+    if src == "nl-price-forecast":
+        hits = [e for e in es if e.get("type") == "forecast" and _entry_ts(e) <= at]
+    else:
+        hits = [e for e in es if e.get("type") == "snapshot" and e.get("source") == src and _entry_ts(e) <= at]
+    if not hits:
+        raise ValueError("No ledger record for {} at or before {} (not charged)".format(src, params["at"]))
+    e = hits[-1]
+    out: Dict[str, Any] = {"feed": "as_of", "query": params, "record": e, "recorded_utc": e.get("t"),
+                           "age_at_query_sec": int(at - _entry_ts(e))}
+    if src == "nl-price-forecast":
+        sc = [s for s in es if s.get("type") == "score" and s.get("forecast_h") == e.get("h")]
+        out["score"] = sc[-1] if sc else None
+    else:
+        try:
+            with gzip.open(os.path.join(LEDGER_DIR, "blobs", e["sha256"] + ".gz"), "rb") as fh:
+                body = fh.read(LEDGER_BODY_MAX + 1)
+            if len(body) <= LEDGER_BODY_MAX:
+                out["body"] = body.decode("utf-8", "replace")
+            else:
+                out["body_omitted"] = "Body larger than 64 KB; the record's sha256 identifies the archived bytes."
+        except (OSError, KeyError):
+            out["body_omitted"] = "Archived body not on this server; the record's sha256 identifies it."
+    out["verify"] = {"public_key_hex": _ledger_pub(), "how": "sha256(canonical JSON of the record without h and sig) == h; "
+                     "Ed25519-verify sig over h (ASCII hex) with the public key; prev links to the previous record. "
+                     "Free check of the whole chain: GET /ledger/verify",
+                     "licence": e.get("licence")}
+    return out
+
+
+_LEDGER_VERIFY_CACHE: Dict[str, Any] = {"at": 0.0, "res": None}
+
+
+def ledger_verify() -> Dict[str, Any]:
+    if _LEDGER_VERIFY_CACHE["res"] and time.time() - _LEDGER_VERIFY_CACHE["at"] < 600:
+        return _LEDGER_VERIFY_CACHE["res"]
+    es = _ledger_entries()
+    pub_hex = _ledger_pub()
+    bad: List[int] = []
+    prev = "0" * 64
+    try:
+        pub = bytes.fromhex(pub_hex)
+    except ValueError:
+        pub = b""
+    for i, e in enumerate(es):
+        body = {k: v for k, v in e.items() if k not in ("h", "sig")}
+        ok = (e.get("prev") == prev and e.get("n") == i
+              and hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == e.get("h")
+              and len(pub) == 32 and ed25519_verify(pub, str(e.get("h")).encode(), bytes.fromhex(str(e.get("sig", "")))))
+        if not ok:
+            bad.append(i)
+        prev = e.get("h", "")
+    counts: Dict[str, int] = {}
+    for e in es:
+        k = e.get("source") or e.get("type", "?")
+        counts[k] = counts.get(k, 0) + 1
+    res = {"chain_ok": bool(es) and not bad, "entries": len(es), "bad_entries": bad[:20], "head": prev if es else None,
+           "first_utc": es[0].get("t") if es else None, "last_utc": es[-1].get("t") if es else None,
+           "by_source": counts, "public_key_hex": pub_hex, "checked_at": int(time.time()),
+           "paid_lookup": "/v1/as-of?source=<{}>&at=<UTC time>".format("|".join(LEDGER_SOURCES))}
+    _LEDGER_VERIFY_CACHE.update(at=time.time(), res=res)
+    return res
+
+
 def _coin_qbuilder(key: str, ttl: int, builder: Callable[[], Dict]) -> Callable[[Dict[str, str]], Dict]:
     def qb(params: Dict[str, str]) -> Dict:
         full, _ = _cached(key, ttl, builder)
@@ -3708,6 +3828,16 @@ FEEDS: List[Dict[str, Any]] = [
      "example": {"feed": "home_solar", "beta": True, "zones": {"NL": {"zone": "NL", "homes_24h": 1,
                  "latest": {"start_utc": "2026-12-08T11:00Z", "homes": 1, "solar_w_per_kwp": 212.0,
                             "voltage_v": 231.4, "temp_c": 6.5}}}}},
+    {"path": "/v1/as-of", "key": "as_of", "ttl": 300, "tier": "basic", "builder": None,
+     "validate": validate_as_of_params, "qbuilder": build_as_of,
+     "params": {"source": "ecb-fx", "at": "2026-12-08T15:00Z"},
+     "title": "What did a source say at time T: signed point-in-time record",
+     "tags": ["point-in-time", "audit", "archive", "provenance", "backtest"],
+     "description": "Point-in-time lookup: what ECB FX rates, CISA KEV or NL day-ahead prices said at a given UTC time, or which NL price forecast we signed before the market published (with its later score). Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. For backtests without look-ahead and audits. No record = not charged. Required ?source=ecb-fx&at=2026-12-08T15:00Z.",
+     "example": {"feed": "as_of", "query": {"source": "ecb-fx", "at": "2026-12-08T15:00:00Z"},
+                 "recorded_utc": "2026-12-08T13:05:11Z", "record": {"type": "snapshot", "source": "ecb-fx",
+                 "sha256": "9f2c...", "n": 12, "prev": "4ab1...", "h": "c03e...", "sig": "77d0..."},
+                 "verify": {"public_key_hex": "1d5a...", "how": "Ed25519 over h; free chain check at /ledger/verify"}}},
     {"path": "/v1/event-risk", "key": "event_risk", "ttl": 1800, "tier": "basic", "builder": build_event_risk,
      "title": "Crypto event risk calendar",
      "tags": ["event-calendar", "fomc", "options-expiry", "exploits", "risk"],
@@ -5179,6 +5309,9 @@ def openapi_doc() -> Dict[str, Any]:
                 "502": {"description": "Upstream source unavailable; payment was not settled."},
             },
         }}
+    paths["/ledger/verify"] = {"get": {"operationId": "ledger_verify", "security": [],
+                                       "summary": "Free: check the signed hash chain behind /v1/as-of",
+                                       "responses": {"200": {"description": "chain_ok, entries, head, public key"}}}}
     paths["/contribute"] = {
         "get": {"operationId": "contribute_info", "summary": "How homes send readings (free)", "security": [],
                 "responses": {"200": {"description": "Schema and signing rules"}}},
@@ -5579,6 +5712,9 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/ledger/verify":
+            self._send_json(200, ledger_verify())
+            return
         if path == "/contribute":
             self._send_json(200, {"what": "Opt-in home readings for the beta feed /v1/home-solar. Free to send; zone level only.",
                                   "post_json": {"zone": "/".join(HOME_ZONES), "bucket": "unix time, 15-minute boundary, last hour",
