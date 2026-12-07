@@ -8,3 +8,18 @@ configuration:
   wallet_private_key:
     name: Wallet private key
     description: Private key of a small hot wallet holding a few USDC on Base. It pays for the price data; never use your main wallet.
+  share_readings:
+    name: Share my readings (beta, opt-in)
+    description: Send one signed reading per 15 minutes (solar per kWp, grid voltage, outside temperature) for the zone-level feed /v1/home-solar, under CC BY 4.0. No address or identity leaves your home.
+  solar_power_entity:
+    name: Solar power sensor
+    description: Entity id of your PV power in W or kW, e.g. sensor.solar_power.
+  solar_kwp:
+    name: Installed solar (kWp)
+    description: Peak power of your panels, used to turn watts into W per kWp.
+  voltage_entity:
+    name: Grid voltage sensor
+    description: Entity id of a mains voltage sensor, e.g. sensor.p1_voltage_l1.
+  temperature_entity:
+    name: Outside temperature sensor
+    description: Entity id of an outdoor temperature sensor.

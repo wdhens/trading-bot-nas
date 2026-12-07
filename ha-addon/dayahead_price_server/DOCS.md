@@ -13,6 +13,14 @@ $0.005 each, so about $0.02 a day) and serves the price slots ahead on port 8402
 
 You are only charged when an answer is delivered. Upstream failures are never settled.
 
+## Share my readings (beta, opt-in, off by default)
+
+Turn on `share_readings` and pick your sensors (solar power + kWp, grid voltage, outside temperature).
+Every 15 minutes the add-on sends one rounded reading for your bidding zone, signed with a key kept in this
+add-on's own data folder. It sends no address, no entity names and no account. The server keeps only zone-level
+medians and sells them as the beta feed `/v1/home-solar` under CC BY 4.0. Readings that look wrong
+(night-time solar, out-of-range values, bad signature) are refused. Turn it off at any time.
+
 ## evcc
 
 ```yaml
