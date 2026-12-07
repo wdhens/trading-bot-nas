@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.wdhens/paid-data-feeds",
   "title": "Pay-per-call data feeds",
-  "description": "FX rates, crypto/DeFi, CVE and package risk, NL/EU energy. Free ask tool; answers via x402 USDC.",
-  "version": "3.37.0",
+  "description": "FX, crypto/DeFi, CVE/package risk, EU energy. get_data: 5 free full answers, then x402 USDC.",
+  "version": "3.37.1",
   "remotes": [
     {
       "type": "streamable-http",
