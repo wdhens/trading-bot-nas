@@ -12,6 +12,9 @@ Run by the DSM task "pay-server" every 5 minutes (10 also works) (as admin, the 
     (/health, /v1/feeds, an unpaid feed must answer 402 with a v2 PAYMENT-REQUIRED header).
     Only then is the live server switched over; if the new one does not come up, the
     previous file is put back and restarted.
+  * once a day after 13:00 UTC, run the edge ledger (edge-ledger/ledger.py, pinned by sha256): signed
+    point-in-time snapshots of free sources and a pre-registered NL day-ahead price forecast, written to
+    ./edge-ledger/ (key.seed stays there; PUBKEY.txt is public). No payments, read-only fetches.
   * once a day, if PUBLIC_BASE_URL is a public https URL, run Coinbase's listing check
     (`nas_pay_server.py --check`) and note the result.
 A short status goes to pay-server-STATUS.txt in the same folder. Settings and keys come
@@ -47,6 +50,10 @@ UPDATE_HOUR = int(os.environ.get("PAY_UPDATE_HOUR", "11"))
 PY = sys.executable or "python3"
 TICK_MIN = int(os.environ.get("PAY_TICK_MIN", "5"))  # how often DSM runs this task (for the uptime %)
 HISTORY = os.path.join(D, "pay-stats-history.jsonl")
+LEDGER_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/edge-ledger/ledger.py"
+LEDGER_SHA256 = "4b261ed648b7e8a364287a2e36cf9267d520359a891dbbb648af37a23eca570b"
+LEDGER_HOUR = int(os.environ.get("EDGE_LEDGER_HOUR", "13"))  # UTC; after 14:00 Amsterdam (D+1 prices known)
+LEDGER = os.path.join(D, "edge_ledger.py")
 
 
 def log(msg):
@@ -253,6 +260,35 @@ def update(st):
     return "update: installed {} (tested on port {} first)".format(m.get("version"), TEST_PORT)
 
 
+def ledger_run(st, today):
+    """Once a day: snapshot, forecast, score, verify. Never raises; returns a one-line note."""
+    if st.get("ledger_day") == today:
+        return None
+    st["ledger_day"] = today
+    have = None
+    if os.path.exists(LEDGER):
+        with open(LEDGER, "rb") as f:
+            have = hashlib.sha256(f.read()).hexdigest()
+    if have != LEDGER_SHA256:
+        data = fetch(LEDGER_URL)
+        if hashlib.sha256(data).hexdigest() != LEDGER_SHA256:
+            return "ledger: download checksum wrong, not run"
+        with open(LEDGER + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(LEDGER + ".tmp", LEDGER)
+    env = dict(os.environ, EDGE_LEDGER_DIR=os.path.join(D, "edge-ledger"))
+    out = []
+    for cmd in ("snapshot", "forecast", "score", "verify"):
+        try:
+            p = subprocess.run([PY, LEDGER, cmd], cwd=D, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=120)
+            lines = p.stdout.decode(errors="replace").strip().splitlines()
+            out.append("{}: {}".format(cmd, (lines[-1] if lines else "rc {}".format(p.returncode))[:80]))
+        except Exception as e:
+            out.append("{}: failed {}".format(cmd, str(e)[:60]))
+    return "ledger " + "; ".join(out)
+
+
 def listing_check():
     base = os.environ.get("PUBLIC_BASE_URL", "")
     if not base.startswith("https://"):
@@ -336,6 +372,15 @@ def main():
         log(msg)
         lines.append(msg)
         st["last_listing"] = msg
+    if now.hour >= LEDGER_HOUR:
+        try:
+            msg = ledger_run(st, today)
+        except Exception as e:
+            msg = "ledger failed: {}".format(str(e)[:200])
+        if msg:
+            log(msg)
+            lines.append(msg)
+            st["last_ledger"] = msg
     h = health(PORT)
     up = uptime_note(st, bool(h), now)
     try:
@@ -347,7 +392,8 @@ def main():
         last = st.get("last_update_msg", "")
         out = [x for x in lines if x != last] + [last,
                "nu: " + ("online, versie {}".format(h.get("version")) if h else "OFFLINE"),
-               "bereikbaar (30 dagen): {}%".format(up), sales, st.get("last_sources", ""), st.get("last_listing", "")]
+               "bereikbaar (30 dagen): {}%".format(up), sales, st.get("last_sources", ""), st.get("last_listing", ""),
+               st.get("last_ledger", "")]
         status([x for x in out if x])
 
 

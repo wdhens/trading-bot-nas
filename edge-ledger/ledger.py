@@ -12,10 +12,22 @@ sources whose licences allow commercial reuse (listed in SOURCES) and writes to 
 """
 import gzip, hashlib, json, os, sys, time, urllib.request
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 DIR = os.environ.get("EDGE_LEDGER_DIR", "/mnt/project-files/edge-ledger")
-AMS = ZoneInfo("Europe/Amsterdam")
+
+
+def _last_sunday(y, m):
+    d = date(y, m + 1, 1) - timedelta(1) if m < 12 else date(y, 12, 31)
+    return d - timedelta((d.weekday() + 1) % 7)
+
+
+def ams(ts=None):
+    """Amsterdam local time (EU rule: CEST from last Sunday of March to last Sunday of October, 01:00 UTC).
+    No zoneinfo: DSM's python3 is 3.8 and may lack tz data."""
+    u = datetime.fromtimestamp(time.time() if ts is None else ts, timezone.utc)
+    start = datetime(u.year, 3, _last_sunday(u.year, 3).day, 1, tzinfo=timezone.utc)
+    end = datetime(u.year, 10, _last_sunday(u.year, 10).day, 1, tzinfo=timezone.utc)
+    return (u + timedelta(hours=2 if start <= u < end else 1)).replace(tzinfo=None)
 SOURCES = [  # name, url, licence (all commercial-reuse OK; attribution kept in the entry)
     ("ecb-fx", "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml", "ECB reuse policy, attribution"),
     ("cisa-kev", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", "US gov, public domain"),
@@ -115,7 +127,7 @@ def hourly_prices(days_back=14):
     acc = {}
     for ts, pr in zip(raw["unix_seconds"], raw["price"]):
         if pr is None: continue
-        d = datetime.fromtimestamp(ts, AMS); acc.setdefault((d.date(), d.hour), []).append(pr)
+        d = ams(ts); acc.setdefault((d.date(), d.hour), []).append(pr)
     return {k: sum(v) / len(v) for k, v in acc.items()}
 
 def baseline(prices, target):
@@ -125,7 +137,7 @@ def baseline(prices, target):
     return [round(sum(prices[(d, h)] for d in last7) / len(last7), 2) for h in range(24)], [str(d) for d in last7]
 
 def cmd_forecast():
-    prices = hourly_prices(); today = datetime.now(AMS).date()
+    prices = hourly_prices(); today = ams().date()
     done = {(e["target"]) for e in entries() if e.get("type") == "forecast" and e.get("made_for_day") == str(today)}
     for off in (1, 2):
         tgt = str(today + timedelta(off))
@@ -154,7 +166,7 @@ def cmd_score():
         print("scored", f["target"], round(mae, 2))
 
 def cmd_verify():
-    pub = bytes.fromhex(open(_p("PUBKEY.txt")).read().strip()); prev = "0" * 64; ok = True
+    seed(); pub = bytes.fromhex(open(_p("PUBKEY.txt")).read().strip()); prev = "0" * 64; ok = True
     for i, e in enumerate(entries()):
         body = {k: v for k, v in e.items() if k not in ("h", "sig")}
         good = (e["prev"] == prev and e["n"] == i and hashlib.sha256(canon(body)).hexdigest() == e["h"]
