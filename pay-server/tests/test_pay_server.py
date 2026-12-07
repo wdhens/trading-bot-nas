@@ -442,6 +442,18 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("supportedInterfaces", m.a2a_agent_card())
 
 
+class OwnDiscoverabilityTests(unittest.TestCase):
+    def test_route_names_and_tags(self):
+        for f in m.FEEDS:
+            info = m.resource_info(f)
+            self.assertLessEqual(len(info["serviceName"]), 32, f["path"])
+            self.assertLessEqual(len(info["tags"]), 5)
+        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/funding"])["serviceName"], "Crypto Funding Rate")
+        self.assertIn("our_numbers", m.build_discoverability())
+        self.assertIn("Base URL:", m.llms_txt())
+        self.assertIn("electricity", m.llms_txt().split("\n")[2])
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
