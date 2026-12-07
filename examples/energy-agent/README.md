@@ -1,0 +1,36 @@
+# Cheapest-time energy agent (EU / NL)
+
+A small agent you can copy: "when should I charge the EV or run the washing machine?" It reads live
+day-ahead electricity prices and tells you to start now or wait, when to start, and roughly what you save.
+
+- Netherlands: hourly prices, cheapest 1-4 hour window ahead (`/v1/nl-energy`).
+- 20 EU bidding zones such as DE-LU, BE, FR, AT, NO2 and SE3: now vs the cheapest 3-hour block (`/v1/eu-energy?zone=DE-LU`).
+- Pays per answer over [x402](https://x402.org) in USDC on Base, about $0.005. No account or API key.
+  You are only charged when the answer is delivered: bad input is refused before payment and upstream
+  failures are not settled.
+
+## Run
+
+```bash
+pip install "x402[requests]" eth-account
+export X402_PRIVATE_KEY=0x...   # a small hot wallet with a little USDC on Base
+python agent.py --kwh 30 --hours 3               # NL, EV top-up of 30 kWh
+python agent.py --zone DE-LU --kwh 1 --hours 2   # Germany, washing machine
+python agent.py --free                           # free NL teaser via MCP, no wallet
+```
+
+Example output:
+
+```
+Wait: start at 2026-12-07 13:00 (Amsterdam time) (0.070 vs 0.120 EUR/kWh now, wholesale). Saves about EUR 1.50 on 30 kWh before VAT.
+```
+
+## Use it in your own agent
+
+- HTTP: `GET https://strawberryking.synology.me/v1/eu-energy?zone=DE-LU` answers 402 with the price; any x402 client pays and retries.
+- MCP (free teaser): `POST https://strawberryking.synology.me/mcp`, tool `nl_energy_cheapest_hours`.
+- One question: `GET /v1/ask?q=energy DE-LU` returns a single compact answer with source and licence.
+- Catalog: `/llms.txt`, `/openapi.json`, `/v1/feeds`.
+
+Prices are wholesale day-ahead (Energy-Charts, Fraunhofer ISE, CC BY 4.0). Your contract adds taxes and
+supplier markup. Data only, not advice. MIT licence for this example.
