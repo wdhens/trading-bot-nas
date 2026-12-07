@@ -10,13 +10,18 @@ and prints a plan: start now or wait, when to start, and what you save.
     python agent.py --zone DE-LU --kwh 1 --hours 2  # Germany, washing machine
 
 Free test without a wallet: python agent.py --free   (uses the free MCP teaser tool, NL only)
+Local price server for evcc / Home Assistant / EMHASS: python agent.py --serve 8402 --zone NL
+  (buys one fresh answer every --refresh hours, default 6, so about $0.02 a day; see README)
 Data: Energy-Charts (Fraunhofer ISE), CC BY 4.0. Wholesale prices; your contract adds taxes and markup.
 """
 import argparse
 import json
 import os
 import sys
+import threading
+import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.getenv("DATA_DESK_URL", "https://strawberryking.synology.me")
 
@@ -77,14 +82,62 @@ def plan_zone(d: dict, kwh: float) -> str:
     return "\n".join(out) or "No data for that zone right now."
 
 
+def serve(port: int, zone: str, refresh_h: float) -> None:
+    """Local-only HTTP server. GET /evcc -> [{start, end, value}] (EUR/kWh wholesale) for evcc's custom tariff;
+    GET /ha -> {"now": value, "slots": [...]} for a Home Assistant REST sensor or EMHASS. Kept in memory only."""
+    state = {"slots": [], "at": 0.0, "err": None}
+    lock = threading.Lock()
+
+    def refresh() -> None:
+        with lock:
+            if time.time() - state["at"] < refresh_h * 3600 and state["slots"]:
+                return
+            try:
+                d = paid_get("/v1/eu-energy?zone=" + zone)
+                z = next(iter((d.get("zones") or {}).values()), {})
+                state.update(slots=z.get("slots_ahead") or [], at=time.time(), err=None)
+            except Exception as exc:  # 502/504 are not charged; keep the old slots and retry next request
+                state["err"] = str(exc)[:200]
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            refresh()
+            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            slots = [s for s in state["slots"] if s["end"] > now]
+            if self.path.startswith("/evcc"):
+                body = slots
+            elif self.path.startswith("/ha"):
+                body = {"now": slots[0]["value"] if slots else None, "unit": "EUR/kWh", "zone": zone,
+                        "slots": slots, "error": state["err"]}
+            else:
+                self.send_error(404, "use /evcc or /ha")
+                return
+            raw = json.dumps(body).encode()
+            self.send_response(200 if slots else 503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    print("Serving {} prices on http://127.0.0.1:{}/evcc and /ha".format(zone, port))
+    ThreadingHTTPServer((os.getenv("BIND", "127.0.0.1"), port), H).serve_forever()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--zone", default="NL", help="NL (default) or an EU bidding zone such as DE-LU, BE, FR, NO2")
     ap.add_argument("--kwh", type=float, default=10.0, help="energy the task uses, e.g. 30 for an EV top-up")
     ap.add_argument("--hours", type=int, default=3, choices=[1, 2, 3, 4], help="how long the task runs (NL)")
     ap.add_argument("--free", action="store_true", help="use the free MCP teaser instead of a paid call (NL)")
+    ap.add_argument("--serve", type=int, metavar="PORT", help="run a local price server for evcc / Home Assistant")
+    ap.add_argument("--refresh", type=float, default=6.0, help="hours between paid refreshes in --serve mode")
     a = ap.parse_args()
-    if a.free:
+    if a.serve:
+        serve(a.serve, a.zone, a.refresh)
+    elif a.free:
         print(json.dumps(free_mcp(), indent=1))
     elif a.zone.upper() in ("NL", "NETHERLANDS"):
         print(plan_nl(paid_get("/v1/nl-energy"), a.kwh, a.hours))
