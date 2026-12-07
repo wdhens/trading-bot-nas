@@ -4,7 +4,7 @@
 A small, copyable agent. It buys one answer per run over x402 (USDC on Base, about $0.005)
 and prints a plan: start now or wait, when to start, and what you save.
 
-    pip install "x402[requests]" eth-account
+    pip install "x402[evm,requests]"
     export X402_PRIVATE_KEY=0x...        # a wallet holding a little USDC on Base; never your main wallet
     python agent.py --kwh 30 --hours 3              # Netherlands, EV charge of 30 kWh within 3 hours
     python agent.py --zone DE-LU --kwh 1 --hours 2  # Germany, washing machine
@@ -97,7 +97,8 @@ def serve(port: int, zone: str, refresh_h: float) -> None:
                 z = next(iter((d.get("zones") or {}).values()), {})
                 state.update(slots=z.get("slots_ahead") or [], at=time.time(), err=None)
             except Exception as exc:  # 502/504 are not charged; keep the old slots and retry next request
-                state["err"] = str(exc)[:200]
+                state["err"] = str(exc)[:200] + (" (payment failed: does the wallet hold USDC on Base?)"
+                                                  if "402" in str(exc) else "")
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
