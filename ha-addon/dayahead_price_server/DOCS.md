@@ -21,6 +21,12 @@ add-on's own data folder. It sends no address, no entity names and no account. T
 medians and sells them as the beta feed `/v1/home-solar` under CC BY 4.0. Readings that look wrong
 (night-time solar, out-of-range values, bad signature) are refused. Turn it off at any time.
 
+**Give-to-get:** while you share (zones NL, BE, DE-LU, FR, AT, DK1, DK2), the prices are free: after about
+6 hours of accepted readings the add-on signs its price requests with the same key and pays nothing, up to 96
+answers a day. You can then leave the wallet empty. Check your status at
+`https://strawberryking.synology.me/contribute?node=<first 16 hex of sha256(public key)>`. Your readings stay yours:
+the feed is CC BY 4.0, so you can always take the data elsewhere.
+
 ## evcc
 
 ```yaml

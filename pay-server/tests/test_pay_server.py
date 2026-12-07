@@ -396,6 +396,36 @@ class McpTests(unittest.TestCase):
         self.assertTrue(rel and all(r["path"] != "/v1/regime" for r in rel))
 
 
+class GiveToGetTests(unittest.TestCase):
+    def test_node_access(self):
+        import base64, hashlib
+        seed = b"\x07" * 32
+        pub = m.ed25519_public(seed)
+        pk = hashlib.sha256(pub).hexdigest()[:16]
+        now = time.time()
+        target = "/v1/eu-energy?zone=NL"
+        def hdr(ts, tgt=target):
+            return pub.hex(), str(int(ts)), base64.b64encode(m.ed25519_sign(seed, m.node_signed_bytes(int(ts), tgt))).decode()
+        p_, t_, s_ = hdr(now)
+        got, err = m.node_check(p_, t_, s_, target, now)
+        self.assertEqual(got, ""); self.assertIn("accepted readings", err)
+        base = int(now // 900 * 900)
+        with m._HOME_LOCK:
+            for i in range(m.GIVE_MIN_READINGS):
+                m._HOME.setdefault("NL", {}).setdefault(base - i * 900, {})[pk] = {"temp_c": 5.0}
+        p_, t_, s_ = hdr(now + 1)
+        got, err = m.node_check(p_, t_, s_, target, now + 1)
+        self.assertEqual(got, pk, err)
+        self.assertIn("Replayed", m.node_check(p_, t_, s_, target, now + 1)[1])
+        p_, t_, s_ = hdr(now + 2)
+        self.assertIn("Bad node signature", m.node_check(p_, t_, s_, "/v1/eu-energy?zone=DE-LU", now + 2)[1])
+        self.assertIn("2 minutes", m.node_check(*hdr(now - 600), target, now)[1])
+        ok, left = m.node_take(pk)
+        self.assertTrue(ok); self.assertEqual(left, m.GIVE_PER_NODE_DAY - 1)
+        st = m.node_status(pk)
+        self.assertTrue(st["free_access"]); self.assertEqual(st["free_left_today"], m.GIVE_PER_NODE_DAY - 1)
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip

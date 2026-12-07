@@ -26,7 +26,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 BASE = os.getenv("DATA_DESK_URL", "https://strawberryking.synology.me")
 
 
+NODE_SIGNER = None  # optional: callable(target) -> headers; the HA add-on sets it when the home shares readings
+
+
+def node_get(path: str):
+    """Give-to-get: a home that shares readings gets energy answers free with a signed request. None = not eligible."""
+    if NODE_SIGNER is None:
+        return None
+    try:
+        with urllib.request.urlopen(urllib.request.Request(BASE + path, headers=NODE_SIGNER(path)), timeout=30) as r:
+            return json.load(r)["data"]
+    except Exception:  # noqa: BLE001  (402 = not yet eligible or cap reached: fall back to paying)
+        return None
+
+
 def paid_get(path: str) -> dict:
+    d = node_get(path)
+    if d is not None:
+        return d
     from eth_account import Account
     from x402 import x402ClientSync
     from x402.http.clients.requests import x402_requests
@@ -35,7 +52,7 @@ def paid_get(path: str) -> dict:
 
     key = os.environ.get("X402_PRIVATE_KEY")
     if not key:
-        sys.exit("Set X402_PRIVATE_KEY (a small hot wallet with USDC on Base), or run with --free")
+        raise RuntimeError("Set X402_PRIVATE_KEY (a small hot wallet with USDC on Base), or run with --free")
     client = x402ClientSync()
     client.register("eip155:*", ExactEvmScheme(EthAccountSigner(Account.from_key(key))))
     r = x402_requests(client).get(BASE + path, timeout=30)

@@ -1,7 +1,7 @@
 name: Day-ahead price server
-version: "1.1.0"
+version: "1.2.0"
 slug: dayahead_price_server
-description: EU day-ahead power prices for evcc, Home Assistant and EMHASS without an ENTSO-E token. Pays about $0.02 a day in USDC on Base (x402).
+description: EU day-ahead power prices for evcc, Home Assistant and EMHASS without an ENTSO-E token. Free while you share readings (give-to-get), otherwise about $0.02 a day in USDC on Base (x402).
 url: https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent
 arch:
   - aarch64
