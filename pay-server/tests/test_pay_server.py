@@ -426,6 +426,22 @@ class GiveToGetTests(unittest.TestCase):
         self.assertTrue(st["free_access"]); self.assertEqual(st["free_left_today"], m.GIVE_PER_NODE_DAY - 1)
 
 
+class ChecklistTests(unittest.TestCase):
+    def test_checklist_feed(self):
+        f = m.FEEDS_BY_PATH["/v1/discoverability-checklist"]
+        self.assertEqual(int(f["price"]), 2000000)
+        self.assertTrue(f.get("no_trial"))
+        d = m.build_discoverability()
+        self.assertEqual(len(d["items"]), 12)
+        self.assertTrue(all(i["do"] and i["why"] and i["check"] for i in d["items"]))
+        t = m.discoverability_teaser()
+        self.assertEqual([i["n"] for i in t["free_items"]], [1, 2, 3])
+        r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_data",
+                          "arguments": {"feed": "/v1/discoverability-checklist"}}})["result"]["structuredContent"]
+        self.assertFalse(r["paid"])
+        self.assertIn("supportedInterfaces", m.a2a_agent_card())
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
