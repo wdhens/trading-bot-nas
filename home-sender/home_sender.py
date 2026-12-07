@@ -10,8 +10,10 @@ Settings come only from the DSM task environment (never written to disk, never i
   HOME_SOLAR_SOURCE   enphase | solaredge | json_url   (unset = sender off)
   HOME_SOLAR_KWP      system size in kWp, e.g. 4.2
   HOME_SOLAR_ZONE     bidding zone, default NL
-  enphase:    ENVOY_TOKEN (owner token from entrez.enphaseenergy.com, needed on firmware 7+), optional
-              ENVOY_HOST (IP of the IQ Gateway/Envoy; found on the home network when unset)
+  enphase:    ENPHASE_EMAIL + ENPHASE_PASSWORD (Enlighten account; the token for firmware 7+ is then fetched
+              and renewed automatically, the same way Home Assistant does it; MFA on the account must be off)
+              or ENVOY_TOKEN (owner token from entrez.enphaseenergy.com). Firmware < 7 needs neither.
+              Optional ENVOY_HOST (IP of the IQ Gateway/Envoy; found on the home network when unset).
   grid voltage (any source): a HomeWizard P1 meter on the home network is found and read automatically
               (local API v1, /api/v1/data). HOME_P1_HOST=1.2.3.4 pins it, HOME_P1_HOST=off turns it off.
   solaredge:  SOLAREDGE_API_KEY, SOLAREDGE_SITE_ID     (monitoring API, 300 calls/day limit; we use 288)
@@ -31,6 +33,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 D = os.path.dirname(os.path.abspath(__file__))
@@ -170,7 +173,7 @@ def discover():
 def device_host(env, st, kind, env_name):
     if env.get(env_name):
         return env[env_name]
-    if kind not in st.get("hosts", {}) and time.time() - st.get("discovered_at", 0) > 6 * 3600:
+    if kind not in st.get("hosts", {}) and time.time() - st.get("discovered_at", 0) > 1800:
         st["hosts"] = discover()
         st["discovered_at"] = time.time()
     return st.get("hosts", {}).get(kind)
@@ -182,20 +185,91 @@ def _dig(obj, path):
     return obj
 
 
+ENLIGHTEN_LOGIN = "https://enlighten.enphaseenergy.com/login/login.json?"
+ENTREZ_TOKENS = "https://entrez.enphaseenergy.com/tokens"
+TOKEN_FILE_NAME = "envoy-token.txt"
+
+
+def envoy_serial(host):
+    body = _get("https://{}/info".format(host), timeout=10, lan=True)
+    a = body.find("<sn>")
+    b = body.find("</sn>", a)
+    if a < 0 or b < 0:
+        raise RuntimeError("Enphase gateway serial not found in /info")
+    return body[a + 4:b].strip()
+
+
+def fetch_envoy_token(env, host):
+    """Owner token from Enlighten with the account's email + password (same flow as Home Assistant/pyenphase)."""
+    form = urllib.parse.urlencode({"user[email]": env["ENPHASE_EMAIL"],
+                                   "user[password]": env["ENPHASE_PASSWORD"]}).encode()
+    req = urllib.request.Request(ENLIGHTEN_LOGIN, data=form, method="POST",
+                                 headers={"User-Agent": "home-sender/1", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            login = json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Enlighten sign-in refused (HTTP {}): check ENPHASE_EMAIL/ENPHASE_PASSWORD".format(e.code))
+    sid = login.get("session_id")
+    if not sid:
+        raise RuntimeError("Enlighten sign-in gave no session: wrong email/password, or turn off two-step login (MFA)")
+    body = json.dumps({"session_id": sid, "serial_num": envoy_serial(host),
+                       "username": env["ENPHASE_EMAIL"]}).encode()
+    req = urllib.request.Request(ENTREZ_TOKENS, data=body, method="POST",
+                                 headers={"User-Agent": "home-sender/1", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        tok = r.read().decode("utf-8", "replace").strip()
+    if tok.count(".") != 2:
+        raise RuntimeError("Enphase token service gave no token")
+    return tok
+
+
+def _token_path():
+    return os.path.join(DIR, TOKEN_FILE_NAME)
+
+
+def envoy_token(env, host, refresh=False):
+    if env.get("ENVOY_TOKEN"):
+        return env["ENVOY_TOKEN"]
+    if not (env.get("ENPHASE_EMAIL") and env.get("ENPHASE_PASSWORD")):
+        return None
+    if not refresh:
+        try:
+            with open(_token_path()) as f:
+                tok = f.read().strip()
+            if tok:
+                return tok
+        except OSError:
+            pass
+    tok = fetch_envoy_token(env, host)
+    with open(_token_path() + ".tmp", "w") as f:
+        f.write(tok)
+    try:
+        os.chmod(_token_path() + ".tmp", 0o600)
+    except OSError:
+        pass
+    os.replace(_token_path() + ".tmp", _token_path())
+    return tok
+
+
 def read_enphase(env, st):
     host = device_host(env, st, "envoy", "ENVOY_HOST")
     if not host:
         raise RuntimeError("no Enphase gateway found on the home network (set ENVOY_HOST)")
-    hdr = {"Authorization": "Bearer " + env["ENVOY_TOKEN"]} if env.get("ENVOY_TOKEN") else {}
-    try:
-        return float(_get_json("https://{}/api/v1/production".format(host), headers=hdr, lan=True)["wattsNow"])
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            raise RuntimeError("Enphase gateway refused: ENVOY_TOKEN missing or expired")
-        raise
-    except (OSError, ValueError, KeyError):
-        st.get("hosts", {}).pop("envoy", None)   # maybe its IP changed: look again next time
-        raise
+    url = "https://{}/api/v1/production".format(host)
+    for attempt in (0, 1):
+        tok = envoy_token(env, host, refresh=attempt == 1)
+        hdr = {"Authorization": "Bearer " + tok} if tok else {}
+        try:
+            return float(_get_json(url, headers=hdr, lan=True)["wattsNow"])
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 403):
+                raise
+            if attempt == 1 or env.get("ENVOY_TOKEN") or not env.get("ENPHASE_EMAIL"):
+                raise RuntimeError("Enphase gateway refused: set ENPHASE_EMAIL + ENPHASE_PASSWORD (or a fresh ENVOY_TOKEN)")
+        except (OSError, ValueError, KeyError):
+            st.get("hosts", {}).pop("envoy", None)   # maybe its IP changed: look again next time
+            raise
 
 
 def read_p1_voltage(env, st):

@@ -16,7 +16,7 @@ def _load(name, path):
 
 
 hs = _load("home_sender", os.path.join(ROOT, "home-sender", "home_sender.py"))
-srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261207-1910", "nas_pay_server.py"))
+srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261207-1945", "nas_pay_server.py"))
 
 
 class SenderTest(unittest.TestCase):
@@ -69,6 +69,55 @@ class SenderTest(unittest.TestCase):
         a = hs.key_seed()
         self.assertEqual(a, hs.key_seed())
         self.assertEqual(len(hs.ed_public(a)), 32)
+
+
+class EnphaseTokenTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        hs.DIR = self.tmp
+        self.calls = []
+        self._orig = (hs._get_json, hs.fetch_envoy_token)
+
+    def tearDown(self):
+        hs._get_json, hs.fetch_envoy_token = self._orig
+
+    def fake_gateway(self, good_token):
+        import urllib.error
+
+        def get_json(url, timeout=15, headers=None, lan=False):
+            self.calls.append((headers or {}).get("Authorization"))
+            if (headers or {}).get("Authorization") != "Bearer " + good_token:
+                raise urllib.error.HTTPError(url, 401, "no", {}, None)
+            return {"wattsNow": 1234}
+        return get_json
+
+    def test_fetches_token_with_account_and_caches_it(self):
+        fetched = []
+        hs._get_json = self.fake_gateway("a.b.c")
+        hs.fetch_envoy_token = lambda env, host: fetched.append(host) or "a.b.c"
+        env = {"ENPHASE_EMAIL": "x@example.test", "ENPHASE_PASSWORD": "pw", "ENVOY_HOST": "10.0.0.5"}
+        self.assertEqual(hs.read_enphase(env, {}), 1234.0)
+        self.assertEqual(hs.read_enphase(env, {}), 1234.0)
+        self.assertEqual(fetched, ["10.0.0.5"])  # second read uses the cached token
+
+    def test_expired_cached_token_is_renewed_once(self):
+        with open(os.path.join(self.tmp, hs.TOKEN_FILE_NAME), "w") as f:
+            f.write("old.old.old")
+        hs._get_json = self.fake_gateway("new.new.new")
+        hs.fetch_envoy_token = lambda env, host: "new.new.new"
+        env = {"ENPHASE_EMAIL": "x@example.test", "ENPHASE_PASSWORD": "pw", "ENVOY_HOST": "10.0.0.5"}
+        self.assertEqual(hs.read_enphase(env, {}), 1234.0)
+        self.assertEqual(self.calls, ["Bearer old.old.old", "Bearer new.new.new"])
+
+    def test_no_credentials_gives_clear_error(self):
+        hs._get_json = self.fake_gateway("a.b.c")
+        with self.assertRaises(RuntimeError) as cm:
+            hs.read_enphase({"ENVOY_HOST": "10.0.0.5"}, {})
+        self.assertIn("ENPHASE_EMAIL", str(cm.exception))
+
+    def test_old_firmware_needs_no_token(self):
+        hs._get_json = lambda url, timeout=15, headers=None, lan=False: {"wattsNow": 50}
+        self.assertEqual(hs.read_enphase({"ENVOY_HOST": "10.0.0.5"}, {}), 50.0)
 
 
 if __name__ == "__main__":
