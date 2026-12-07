@@ -1,0 +1,75 @@
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+hs = _load("home_sender", os.path.join(ROOT, "home-sender", "home_sender.py"))
+srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261207-1840", "nas_pay_server.py"))
+
+
+class SenderTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        hs.DIR = self.tmp
+        hs.KEY = os.path.join(self.tmp, "key.seed")
+        hs.STATE = os.path.join(self.tmp, "state.json")
+        self.sent = []
+
+    def sender(self, body):
+        self.sent.append(body)
+        return 202, ""
+
+    def env(self):
+        return {"HOME_SOLAR_SOURCE": "enphase", "HOME_SOLAR_KWP": "4.0", "HOME_SOLAR_ZONE": "NL"}
+
+    def test_off_without_source(self):
+        self.assertIsNone(hs.tick(env={}, sender=self.sender))
+
+    def test_mean_of_bucket_is_signed_and_server_accepts_it(self):
+        t0 = 1781085600  # 2026-06-10 10:00 UTC, sun up in NL
+        watts = iter([1000, 2000, 3000, 500])
+        volts = iter([230.0, 232.0, 234.0, 231.0])
+        for i in range(4):  # samples at 10:00, 10:05, 10:10 -> sent at 10:15
+            hs.tick(env=self.env(), now=t0 + i * 300, reader=lambda e, s: next(watts),
+                    sender=self.sender, volt_reader=lambda e, s: next(volts))
+        self.assertEqual(len(self.sent), 1)
+        body = self.sent[0]
+        self.assertEqual(body["bucket"], t0 + 900)
+        self.assertEqual(body["readings"], {"solar_w_per_kwp": 500.0, "voltage_v": 232.0})
+        rec, err = srv.validate_contribution(body, now=t0 + 900)
+        self.assertEqual(err, "")
+        self.assertEqual(rec["zone"], "NL")
+
+    def test_bad_read_does_not_send_or_crash(self):
+        def boom(e, s):
+            raise OSError("down")
+        note = hs.tick(env=self.env(), now=1781085600, reader=boom, sender=self.sender, volt_reader=None)
+        self.assertIn("read failed", note)
+        self.assertEqual(self.sent, [])
+
+    def test_stale_bucket_is_dropped(self):
+        t0 = 1781085600
+        hs.tick(env=self.env(), now=t0, reader=lambda e, s: 800, sender=self.sender, volt_reader=None)
+        hs.tick(env=self.env(), now=t0 + 4 * 3600, reader=lambda e, s: 800, sender=self.sender, volt_reader=None)
+        self.assertEqual(self.sent, [])
+
+    def test_key_is_stable(self):
+        a = hs.key_seed()
+        self.assertEqual(a, hs.key_seed())
+        self.assertEqual(len(hs.ed_public(a)), 32)
+
+
+if __name__ == "__main__":
+    unittest.main()
