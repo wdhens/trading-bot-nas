@@ -58,7 +58,7 @@ LEDGER_SHA256 = "4b261ed648b7e8a364287a2e36cf9267d520359a891dbbb648af37a23eca570
 LEDGER_HOUR = int(os.environ.get("EDGE_LEDGER_HOUR", "13"))  # UTC; after 14:00 Amsterdam (D+1 prices known)
 LEDGER = os.path.join(D, "edge_ledger.py")
 HOME_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/home_sender.py"
-HOME_SHA256 = "7a5a87680a8f1c194a222c0a406c61605c4475e06943606bef4b8a54bcfd00f1"
+HOME_SHA256 = "43477ce5019ea7667e27d7e5efcbf325fbe23a33ed7d79d6125f3c0c02ac4bf0"
 HOME = os.path.join(D, "home_sender.py")
 
 

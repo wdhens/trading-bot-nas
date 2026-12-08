@@ -228,17 +228,24 @@ def _token_path():
     return os.path.join(DIR, TOKEN_FILE_NAME)
 
 
+def _looks_like_jwt(tok):
+    return bool(tok) and tok.count(".") == 2 and len(tok) > 100
+
+
 def envoy_token(env, host, refresh=False):
-    if env.get("ENVOY_TOKEN"):
-        return env["ENVOY_TOKEN"]
+    """Returns (token or None, where it came from)."""
+    if _looks_like_jwt(env.get("ENVOY_TOKEN", "").strip()):
+        return env["ENVOY_TOKEN"].strip(), "ENVOY_TOKEN"
     if not (env.get("ENPHASE_EMAIL") and env.get("ENPHASE_PASSWORD")):
-        return None
+        if env.get("ENVOY_TOKEN"):
+            raise RuntimeError("ENVOY_TOKEN is not a token (too short; the gateway serial is not the token)")
+        return None, "none"
     if not refresh:
         try:
             with open(_token_path()) as f:
                 tok = f.read().strip()
             if tok:
-                return tok
+                return tok, "cached"
         except OSError:
             pass
     tok = fetch_envoy_token(env, host)
@@ -249,27 +256,64 @@ def envoy_token(env, host, refresh=False):
     except OSError:
         pass
     os.replace(_token_path() + ".tmp", _token_path())
-    return tok
+    return tok, "fetched"
+
+
+def envoy_session(host, tok):
+    """Like Home Assistant/pyenphase: validate the token at /auth/check_jwt and keep the cookie it sets."""
+    req = urllib.request.Request("https://{}/auth/check_jwt".format(host),
+                                 headers={"Authorization": "Bearer " + tok, "User-Agent": "home-sender/1"})
+    with urllib.request.urlopen(req, timeout=15, context=_LAN_TLS) as r:
+        cookies = [c.split(";", 1)[0] for c in (r.headers.get_all("Set-Cookie") or [])]
+    return "; ".join(c for c in cookies if "=" in c)
+
+
+def _watts_from(url, j):
+    if "wattsNow" in j:
+        return float(j["wattsNow"])
+    for item in j.get("production", []):               # /production.json
+        if item.get("type") in ("inverters", "eim") and item.get("wNow") is not None:
+            return float(item["wNow"])
+    raise KeyError("no production watts in " + url)
 
 
 def read_enphase(env, st):
     host = device_host(env, st, "envoy", "ENVOY_HOST")
     if not host:
         raise RuntimeError("no Enphase gateway found on the home network (set ENVOY_HOST)")
-    url = "https://{}/api/v1/production".format(host)
+    urls = ["https://{}/api/v1/production".format(host), "https://{}/production.json".format(host)]
+    last = ""
     for attempt in (0, 1):
-        tok = envoy_token(env, host, refresh=attempt == 1)
-        hdr = {"Authorization": "Bearer " + tok} if tok else {}
-        try:
-            return float(_get_json(url, headers=hdr, lan=True)["wattsNow"])
-        except urllib.error.HTTPError as e:
-            if e.code not in (401, 403):
+        tok, src = envoy_token(env, host, refresh=attempt == 1)
+        hdr = {}
+        if tok:
+            hdr["Authorization"] = "Bearer " + tok
+            try:
+                cookie = envoy_session(host, tok)
+                if cookie:
+                    hdr["Cookie"] = cookie
+            except urllib.error.HTTPError as e:
+                last = "check_jwt {} ({} token)".format(e.code, src)
+                if src == "ENVOY_TOKEN" or attempt == 1:
+                    raise RuntimeError("Enphase gateway rejects the {} token: {}".format(src, last))
+                continue                                   # cached token stale: fetch a new one
+            except (OSError, ValueError):
+                pass                                       # old firmware has no check_jwt; try the data anyway
+        for url in urls:
+            try:
+                return _watts_from(url, _get_json(url, headers=hdr, lan=True))
+            except urllib.error.HTTPError as e:
+                if e.code not in (401, 403, 404):
+                    raise
+                last = "{} {} ({} token)".format(url.rsplit("/", 1)[1], e.code, src)
+            except (OSError, ValueError, KeyError):
+                st.get("hosts", {}).pop("envoy", None)     # maybe its IP changed: look again next time
                 raise
-            if attempt == 1 or env.get("ENVOY_TOKEN") or not env.get("ENPHASE_EMAIL"):
-                raise RuntimeError("Enphase gateway refused: set ENPHASE_EMAIL + ENPHASE_PASSWORD (or a fresh ENVOY_TOKEN)")
-        except (OSError, ValueError, KeyError):
-            st.get("hosts", {}).pop("envoy", None)   # maybe its IP changed: look again next time
-            raise
+        if src in ("none", "ENVOY_TOKEN") or attempt == 1:
+            break
+    if src == "none":
+        raise RuntimeError("Enphase gateway needs a token: ENPHASE_EMAIL/ENPHASE_PASSWORD not seen by the task")
+    raise RuntimeError("Enphase gateway refused: " + last)
 
 
 def read_p1_voltage(env, st):
