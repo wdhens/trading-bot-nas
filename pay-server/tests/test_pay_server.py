@@ -828,3 +828,21 @@ class HomeSummaryTests(unittest.TestCase):
             self.assertNotIn("a", json.dumps(s["NL"]).replace("readings", "").replace("last", ""))
         finally:
             m._HOME.clear(); m._HOME.update(saved)
+
+
+class PaymentHeaderSizeTests(unittest.TestCase):
+    def test_402_header_fits_nginx_buffer(self):
+        # DSM nginx: all response headers must fit one 4 KB buffer, else HTML 502 (3.42.2)
+        for f in m.FEEDS:
+            pr = m.payment_required_v2(f, "Payment required")
+            h = m.payment_required_header(pr)
+            self.assertLessEqual(len(h), m.PR_HEADER_MAX + 400, f["path"])
+            back = json.loads(__import__("base64").b64decode(h))
+            self.assertEqual(back["accepts"][0]["amount"], f["price"])
+
+    def test_attach_discovery_restores_full_resource(self):
+        f = m.FEEDS_BY_PATH["/v1/regime"]
+        p = {"resource": {"url": "x"}, "accepted": {}}
+        m.attach_discovery(p, 2, f)
+        self.assertEqual(p["resource"], dict({"url": "x"}, **m.resource_info(f)))
+        self.assertIn("bazaar", p["extensions"])
