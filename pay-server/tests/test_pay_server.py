@@ -454,6 +454,53 @@ class OwnDiscoverabilityTests(unittest.TestCase):
         self.assertIn("electricity", m.llms_txt().split("\n")[2])
 
 
+class YieldsParamTests(unittest.TestCase):
+    def test_validate_and_price(self):
+        v = m.validate_yields_params
+        self.assertEqual(v({})[0], {})
+        self.assertEqual(v({"protocol": ["Aave"]})[0], {"protocol": "aave", "chain": "base"})
+        self.assertIsNone(v({"protocol": ["morpho"]})[0])
+        self.assertIsNone(v({"chain": ["solana"], "protocol": ["aave"]})[0])
+        self.assertEqual(v({"pool": ["eth-usdc"]})[0], {"pool": "ETH-USDC"})
+        self.assertIsNone(v({"pool": ["x"]})[0])
+        self.assertEqual(m.yields_price({}), "5000")
+        self.assertEqual(m.yields_price({"protocol": "aave", "chain": "base"}), "10000")
+        self.assertEqual(m.yields_price({"pool": "ETH-USDC"}), "20000")
+
+    def test_aave_decode(self):
+        def w(x): return hex(x)[2:].rjust(64, "0")
+        cap = 2_000_000_000
+        config = (6 << 48) | (cap << 116)
+        atoken = int("4e65fE4DbA92790696d040ac24Aa414708F5c0AB", 16)
+        reserve = w(config) + w(10**27) + w(int(0.05 * 10**27)) + w(0) * 5 + w(atoken) + w(0) * 6
+        calls = []
+        def fake(chain, to, data):
+            calls.append(data[:10])
+            if data.startswith("0x35ea6a75"):
+                return reserve
+            if data.startswith("0x18160ddd"):
+                return w(1_000_000_000 * 10**6)
+            return w(100_000_000 * 10**6)
+        orig = m._eth_call
+        m._eth_call = fake
+        try:
+            r = m.build_lending_safety("aave", "base")
+        finally:
+            m._eth_call = orig
+        e = r["evidence"]
+        self.assertAlmostEqual(e["supply_apr_pct"], 5.0)
+        self.assertAlmostEqual(e["utilization_pct"], 90.0)
+        self.assertEqual(e["cap_headroom_pct"], 50.0)
+        self.assertEqual(r["answer"]["label"], "caution")
+        self.assertEqual(m.lend_label(0.97, 5e6, None)[0], "withdrawal_risk")
+        self.assertEqual(m.lend_label(0.5, 5e6, 40)[0], "safe_to_park")
+
+    def test_il(self):
+        self.assertAlmostEqual(m.expected_il_pct(0.04), 0.14)
+        self.assertEqual(m.ratio_sigma([], []), 0.0)
+        self.assertGreater(m.ratio_sigma([100, 110, 99, 105, 98], []), 0.0)
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
