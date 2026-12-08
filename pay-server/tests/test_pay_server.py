@@ -742,3 +742,73 @@ class BazaarFilesTests(unittest.TestCase):
             open(os.path.join(d, n), "w").close()
         r = m.bazaar_files(d)
         self.assertEqual(r, {"days_saved": 2, "latest_saved_day": "2026-12-02"})
+
+
+class AlertPresetTests(unittest.TestCase):
+    def test_preset_expands_and_changed_op(self):
+        spec, err = m.alert_validate({"preset": "defi_regime_change"})
+        self.assertEqual(err, "")
+        self.assertEqual((spec["feed"], spec["field"], spec["op"], spec["preset"]),
+                         ("/v1/defi", "total.regime", "changed", "defi_regime_change"))
+        spec, err = m.alert_validate({"preset": "eth_gas_below", "value": 0.2})
+        self.assertEqual(spec["value"], 0.2)
+        self.assertIn("Unknown preset", m.alert_validate({"preset": "nope"})[1])
+        self.assertTrue(m.alert_holds("changed", "risk_off", "neutral"))
+        self.assertFalse(m.alert_holds("changed", "neutral", "neutral"))
+        self.assertFalse(m.alert_holds("changed", "neutral", None))
+        self.assertTrue(m.alert_holds("<", 0.3, 0.5))
+
+    def test_presets_point_to_real_feeds(self):
+        for name, pr in m.ALERT_PRESETS.items():
+            self.assertIn(pr["feed"], m.FEEDS_BY_PATH, name)
+            self.assertTrue(pr["op"] in m.ALERT_OPS or pr["op"] == "changed", name)
+
+    def test_count_path(self):
+        self.assertEqual(m.json_path_get({"depeg_alerts": [1, 2]}, "depeg_alerts.#"), 2)
+        self.assertEqual(m.json_path_get({"depeg_alerts": []}, "depeg_alerts.#"), 0)
+
+    def test_watch_step_rising_edge_and_change(self):
+        pr = {"op": "<", "value": 0.5}
+        rec = {}
+        self.assertFalse(m.alert_watch_step(rec, pr, 1.0, 1000))
+        self.assertTrue(m.alert_watch_step(rec, pr, 0.4, 2000))
+        self.assertFalse(m.alert_watch_step(rec, pr, 0.3, 3000))  # still below: no new fire
+        self.assertFalse(m.alert_watch_step(rec, pr, 0.9, 4000))
+        self.assertTrue(m.alert_watch_step(rec, pr, 0.1, 5000))
+        self.assertEqual(len(rec["fires"]), 2)
+        rec2 = {}
+        prc = {"op": "changed"}
+        self.assertFalse(m.alert_watch_step(rec2, prc, "neutral", 1000))
+        self.assertTrue(m.alert_watch_step(rec2, prc, "risk_on", 2000))
+        self.assertEqual(rec2["fires"][0]["prev"], "neutral")
+
+    def test_preset_stats_from_watch_file(self):
+        now = int(time.time())
+        m._save_json(m.ALERT_WATCH_PATH, {"eth_gas_below": {"since": now - 9 * 86400, "last": 0.4, "fires": [
+            {"ts": now - 8 * 86400, "value": 0.3, "prev": 0.7}, {"ts": now - 3600, "value": 0.45, "prev": 0.6}]}})
+        st = m.alert_preset_stats("eth_gas_below", now)
+        self.assertEqual(st["would_have_fired_7d"], 1)
+        self.assertEqual(st["last_fire"]["value"], 0.45)
+        self.assertNotIn("basis", st)  # full 7-day window tracked
+
+
+class FirstCallTests(unittest.TestCase):
+    def test_eligibility(self):
+        f = dict(m.FEEDS_BY_PATH["/v1/gas-pulse"])
+        self.assertEqual(m.first_call_eligible(f, None), int(f["price"]) > int(m.FIRST_CALL_PRICE))
+        y = dict(m.FEEDS_BY_PATH["/v1/yields"])
+        self.assertFalse(m.first_call_eligible(y, {"protocol": "aave", "chain": "base"}))
+        self.assertFalse(m.first_call_eligible(dict(m.FEEDS_BY_PATH["/v1/defi"]), None))
+        self.assertGreaterEqual(int(m.FIRST_CALL_PRICE), int(m.COST_MARGIN * m.FACILITATOR_FEE_USD * 1e6))
+
+    def test_mark_and_used(self):
+        self.assertFalse(m.first_call_used("/v1/nl-today", ip="1.2.3.4", wallet="0xAbC"))
+        m.first_call_mark("/v1/nl-today", "1.2.3.4", "0xAbC")
+        self.assertTrue(m.first_call_used("/v1/nl-today", ip="1.2.3.4"))
+        self.assertTrue(m.first_call_used("/v1/nl-today", wallet="0xabc"))
+        self.assertFalse(m.first_call_used("/v1/gas-pulse", ip="1.2.3.4"))
+
+    def test_payload_helpers(self):
+        p = {"accepted": {"amount": "3000"}, "payload": {"authorization": {"from": "0xAB"}}}
+        self.assertEqual((m.payload_amount(p), m.payload_payer(p)), ("3000", "0xab"))
+        self.assertEqual(m.payload_payer(None), "")
