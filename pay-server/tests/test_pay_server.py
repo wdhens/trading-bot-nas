@@ -812,3 +812,19 @@ class FirstCallTests(unittest.TestCase):
         p = {"accepted": {"amount": "3000"}, "payload": {"authorization": {"from": "0xAB"}}}
         self.assertEqual((m.payload_amount(p), m.payload_payer(p)), ("3000", "0xab"))
         self.assertEqual(m.payload_payer(None), "")
+
+
+class HomeSummaryTests(unittest.TestCase):
+    def test_counts_only(self):
+        now = 1_800_000_000
+        saved = dict(m._HOME)
+        try:
+            m._HOME.clear()
+            m._HOME["NL"] = {now - 900: {"a": {"solar_w_per_kwp": 1.0}, "b": {"solar_w_per_kwp": 2.0}},
+                             now - 1800: {"a": {"solar_w_per_kwp": 1.0}}, now - 90000: {"c": {}}}
+            s = m.home_readings_summary(now)
+            self.assertEqual(s["NL"]["readings_24h"], 3)
+            self.assertEqual(s["NL"]["homes_24h"], 2)
+            self.assertNotIn("a", json.dumps(s["NL"]).replace("readings", "").replace("last", ""))
+        finally:
+            m._HOME.clear(); m._HOME.update(saved)

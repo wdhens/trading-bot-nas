@@ -3,7 +3,7 @@
   "name": "io.github.wdhens/paid-data-feeds",
   "title": "Pay-per-call data feeds",
   "description": "FX, crypto/DeFi, CVE/package risk, EU energy. get_data: 5 free full answers, then x402 USDC.",
-  "version": "3.42.0",
+  "version": "3.42.1",
   "remotes": [
     {
       "type": "streamable-http",
