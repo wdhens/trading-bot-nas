@@ -33,7 +33,14 @@ def main():
     key = os.environ.get("PAY_TEST_PRIVATE_KEY", "")
     if not key:
         sys.exit("Set PAY_TEST_PRIVATE_KEY in this PowerShell window first (not in a file).")
-    acct = Account.from_key(key)
+    key = key.strip().strip('"').strip("'").replace(" ", "")
+    if key.lower().startswith("0x"):
+        key = key[2:]
+    if len(key) != 64 or any(c not in "0123456789abcdefABCDEF" for c in key):
+        sys.exit("That is not a private key: it must be 64 characters 0-9/a-f (optionally with 0x in front); you "
+                 "entered {} characters. Not a wallet address (42 chars) and not a 12/24-word seed phrase. "
+                 "In MetaMask: account menu > Account details > Show private key.".format(len(key)))
+    acct = Account.from_key("0x" + key)
     print("paying wallet:", acct.address)
     feeds = feed_list()
     if a.only:
