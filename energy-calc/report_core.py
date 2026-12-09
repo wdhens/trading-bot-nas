@@ -91,6 +91,14 @@ def build(d: dict) -> dict:
     out["dynamic_contract"] = {"export_pricing": "per quarter-hour at day-ahead spot minus supplier export fee",
                                "supplier_fee_range_eur_kwh": [0.0, 0.04], "fee_range_verified": False,
                                "negative_prices": "charged (export during negative quarters costs money)",
+                               "hybrid_heat_switch": {
+                                   "what": "a hybrid heat pump that switches to gas in expensive quarter-hours lowers the "
+                                           "cost of a dynamic contract",
+                                   "estimate_saving_eur_9_months": [23, 100], "cop_range": [3.5, 2.5],
+                                   "basis": "example household, 9 months (7 Mar - 9 Dec 2026), heat-pump use estimated "
+                                            "from total import; likely higher over a full year with a whole winter",
+                                   "exact_needs": "your own heat-pump electricity data, for example from a heat-pump "
+                                                  "or shadow-run log"},
                                "note": "This report values the battery on your contract inputs; a fixed versus dynamic "
                                        "comparison needs quarter-hour meter data and is not part of this report."}
     out["assumptions"] = base["assumptions"] + [

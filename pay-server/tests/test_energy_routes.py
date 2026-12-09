@@ -50,6 +50,7 @@ class EnergyRoutes(unittest.TestCase):
         self.assertEqual(dc["supplier_fee_range_eur_kwh"], [0.0, 0.04])
         self.assertFalse(dc["fee_range_verified"])
         self.assertIn("charged", dc["negative_prices"])
+        self.assertEqual(dc["hybrid_heat_switch"]["estimate_saving_eur_9_months"], [23, 100])
 
     def test_report_refuses_extra_or_personal_fields(self):
         self.assertIsNone(m.validate_battery_report(dict(Q, postcode=["1234AB"]))[0])
