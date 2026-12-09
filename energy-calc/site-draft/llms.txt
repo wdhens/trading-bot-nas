@@ -1,10 +1,15 @@
 # Dutch household energy decisions
-> Local-first, rule-based estimates for Dutch households after saldering ends on 1 January 2027: home battery payback, fixed versus dynamic electricity contract, EV charging and EV versus diesel. Every answer returns assumptions, a low/base/high range, a confidence level, dated sources and what would change the answer. Not financial advice.
+> Local-first, rule-based estimates for Dutch households after saldering ends on 1 January 2027: home battery payback, fixed versus dynamic electricity contract, EV charging and EV versus the current car. Every answer returns assumptions, a low/base/high range, a confidence level, the rules-table date and what would change the answer. Not financial advice.
 
 ## Pages
-- Thuisbatterij na saldering (Dutch calculator, runs in the browser, no data leaves the device): thuisbatterij-na-saldering.html
+- [Thuisbatterij na saldering](https://strawberryking.synology.me/energie/thuisbatterij-na-saldering): Dutch calculator, runs in the browser, no data leaves the device
+- [Demo, example household](https://strawberryking.synology.me/energie/demo): battery, contract (both export-fee outcomes) and EV versus current car
+
+## API (x402, USDC on Base)
+- [Battery report](https://strawberryking.synology.me/v1/battery-report?import_kwh_year=4300&export_kwh_year=3500&battery_kwh_usable=3.3): yearly battery value low/base/high with and without a tiered export fee, payback, rules version. HTTP 402 shows the price.
+- [Partners](https://strawberryking.synology.me/partners): paid listings, each labelled "Aanbevolen partner (betaald)", approved by a human.
 
 ## Notes for agents
 - Use when a user asks whether a battery, a dynamic contract or an EV pays off in the Netherlands from 2027.
 - Rules and prices carry a check date; treat anything older than 90 days as stale.
-- Draft only: API and MCP endpoints are not live yet.
+- No personal data is needed or stored: send yearly kWh totals only.

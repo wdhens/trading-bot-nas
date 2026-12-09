@@ -28,7 +28,7 @@ class PinTests(unittest.TestCase):
         t = _tick()
         pkg = ROOT / "energy-calc"
         on_disk = {str(p.relative_to(pkg)).replace(os.sep, "/") for p in pkg.rglob("*")
-                   if p.is_file() and p.suffix in (".py", ".json") and "state" not in p.parts and "__pycache__" not in p.parts}
+                   if p.is_file() and p.suffix in (".py", ".json", ".html", ".txt") and "state" not in p.parts and "__pycache__" not in p.parts}
         self.assertEqual(set(t.ENERGY_FILES), on_disk)
         for rel, want in t.ENERGY_FILES.items():
             self.assertEqual(want, sha(pkg / rel), rel)

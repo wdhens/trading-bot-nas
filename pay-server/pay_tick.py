@@ -58,8 +58,44 @@ LEDGER_SHA256 = "4b261ed648b7e8a364287a2e36cf9267d520359a891dbbb648af37a23eca570
 LEDGER_HOUR = int(os.environ.get("EDGE_LEDGER_HOUR", "13"))  # UTC; after 14:00 Amsterdam (D+1 prices known)
 LEDGER = os.path.join(D, "edge_ledger.py")
 HOME_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/home_sender.py"
-HOME_SHA256 = "43477ce5019ea7667e27d7e5efcbf325fbe23a33ed7d79d6125f3c0c02ac4bf0"
+HOME_SHA256 = "f077d93b0ab07e61b037c27153acaafe7d57f2982d99a52bfc660e047471ad5d"
 HOME = os.path.join(D, "home_sender.py")
+# Shadow run of a home energy optimiser (person-approved 2026-12-09): READ-ONLY GETs on P1, Zendure and Quatt,
+# one CSV row per hour in home-sender/shadow.csv with what it WOULD do. Never writes to a device.
+SHADOW_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/shadow.py"
+SHADOW_SHA256 = "2d43407a7ffb0e7f75445cc306679e36ca28b44ba2f10a9cc5e5adbf081e3a55"
+SHADOW = os.path.join(D, "home_shadow.py")
+# Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
+# hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,
+# posts, moves money or edits rules.json. Every file is pinned by sha256; ENERGY_RUN=0 turns it off.
+ENERGY_BASE = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/energy-calc/"
+ENERGY_FILES = {
+    "automation/fulfil.py": "b22ce9c0765512b96745ac03b7728cc27101496d9b920049379c88167627d5fb",
+    "automation/golden_tests.py": "88a09a7a5f34463989d4a8d1d10d573ee6ff1064c1b019436811ce2f4040d02a",
+    "automation/partner_check.py": "e0ad5ccc34f25863b9e13d46d2fae97525e3555a60cb2118211d866349f84cf2",
+    "automation/post_queue.py": "57e8efc55d76467a5aaea63e3da7f5068936e064dba0db126959b15accd811eb",
+    "automation/rules_watcher.py": "4a1b5807bc7fba5507b4a6bdce77c6d542c74d5df428dd7b9aebe80ceea83526",
+    "automation/run_all.py": "023803199fea8e94e69572bc565bec54223d4b34fb9ad27e147c7290b5e271aa",
+    "automation/textgen.py": "2bb6f9896817bd56a3cd312da58b151eebf8cd5a614965fd42012fe94fe7ef98",
+    "calc.py": "50574bc53f0d8a8f36491f36bff64f865616242ec4e80b0926f091473de4d8dc",
+    "car_tco.py": "82188a913b3ab7156f6c5da2d4e669dd42d52add2a6716fcc325d97564f08173",
+    "compare.py": "97e00dd89339ac238450ef635fb57f36aecc4f4a648959e4dc51e44920297bff",
+    "dynamic_export_battery.py": "5cb048765e7db91c71bd0863a6f8f1afcb472b007d7046857661dae281e150f8",
+    "ev_advice.py": "028a87a07b57475c19971a5a624bc72858425e69ca472d2e6fb7943e5fc89621",
+    "ev_scenario.py": "d0d3f9ad988a347ac6f79ca87576cad4a6e5361a1b43453a625f487cda37559e",
+    "heat_hybrid.py": "ecc1d4beffb7edb89a791947229ac0ed0367ccb7f7c833951d5d253f2e4dddef",
+    "p1_vs_dynamic.py": "f14c5d75b1333d1c16fadab7506c00fdc8c9e85633c4645bd29c5e1979a3a7dc",
+    "partners-approved.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "report_core.py": "43bc98ec6818d7b692f1b805f3b4353ca22c60f0c9b9706a61396623595f02db",
+    "rules.json": "8bdaf6caa818044734474f6aae2750b2eb26aa8df9082ebd4372d23ca0476ddd",
+    "rules.py": "ee74efebe308e09ec12d1cf7e76d684745e90e849bf5acbcfeebf30ad5d9fa3b",
+    "site-draft/demo.html": "9b992e2add7b46b49b0e63aa04d29a5bded7c1c70d573b2a45258a9a32f59e8c",
+    "site-draft/llms.txt": "954b619ddb36429999e138e714b207641b9a54dc2b84884a98d07dc3ec34c36a",
+    "site-draft/thuisbatterij-na-saldering.html": "64cfaf76886139c2a359fed68543a2625f210037213f7c47c5895fdaaf91dc99",
+}
+ENERGY_DIR = os.path.join(D, "energy-calc")
+ENERGY_WEEKDAY = int(os.environ.get("ENERGY_WEEKDAY", "0"))  # Monday
+ENERGY_HOUR = int(os.environ.get("ENERGY_HOUR", "12"))  # UTC, after the 11:00 update
 
 
 def log(msg):
@@ -313,7 +349,74 @@ def home_run(st):
     env = dict(os.environ, HOME_SENDER_DIR=os.path.join(D, "home-sender"), PORT=str(PORT))
     p = subprocess.run([PY, HOME], cwd=D, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150)
     lines = p.stdout.decode(errors="replace").strip().splitlines()
-    return (lines[-1] if lines else "home solar: rc {}".format(p.returncode))[:160]
+    return (lines[-1] if lines else "home solar: rc {}".format(p.returncode))[:340]
+
+
+def shadow_run(st, now):
+    """Once an hour when HOME_SOLAR_SOURCE is set (or SHADOW_RUN=1; SHADOW_RUN=0 turns it off). Never raises."""
+    flag = os.environ.get("SHADOW_RUN", "")
+    if flag == "0" or not (flag == "1" or os.environ.get("HOME_SOLAR_SOURCE")):
+        return None
+    hour = now.strftime("%Y-%m-%dT%H")
+    if st.get("shadow_hour") == hour:
+        return None
+    st["shadow_hour"] = hour
+    have = None
+    if os.path.exists(SHADOW):
+        with open(SHADOW, "rb") as f:
+            have = hashlib.sha256(f.read()).hexdigest()
+    if have != SHADOW_SHA256:
+        data = fetch(SHADOW_URL)
+        if hashlib.sha256(data).hexdigest() != SHADOW_SHA256:
+            return "shadow: download checksum wrong, not run"
+        with open(SHADOW + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(SHADOW + ".tmp", SHADOW)
+    env = dict(os.environ, HOME_SENDER_DIR=os.path.join(D, "home-sender"))
+    p = subprocess.run([PY, SHADOW], cwd=D, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    lines = p.stdout.decode(errors="replace").strip().splitlines()
+    keep = [x[:300] for x in lines if x.startswith("shadow")][-2:]  # hourly line + daily summary line
+    return "\n".join(keep) if keep else (lines[-1] if lines else "shadow: rc {}".format(p.returncode))[:340]
+
+
+def energy_run(st, now):
+    """Weekly (Monday >= 12 UTC, and once right after install). Never raises."""
+    if os.environ.get("ENERGY_RUN", "") == "0":
+        return None
+    # 3.43.0: keep the pinned files in sync every tick (only a hash check unless a release changed them), because the
+    # pay server reads report_core / partner_check / site pages from here; the weekly run itself stays weekly.
+    for rel, want in sorted(ENERGY_FILES.items()):
+        dst = os.path.join(ENERGY_DIR, *rel.split("/"))
+        have = None
+        if os.path.exists(dst):
+            with open(dst, "rb") as f:
+                have = hashlib.sha256(f.read()).hexdigest()
+        if have == want:
+            continue
+        data = fetch(ENERGY_BASE + rel)
+        if hashlib.sha256(data).hexdigest() != want:
+            return "energy weekly: download checksum wrong for {}, not run".format(rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(dst + ".tmp", dst)
+    week = now.strftime("%G-W%V")
+    due = not st.get("energy_week") or (now.weekday() == ENERGY_WEEKDAY and now.hour >= ENERGY_HOUR)
+    if not due or st.get("energy_week") == week:
+        return None
+    st["energy_week"] = week
+    data_dir = os.environ.get("PAY_DATA_DIR") or D
+    env = dict(os.environ, ENERGY_SHADOW_DAILY=os.path.join(D, "home-sender", "shadow-daily.csv"),
+               ENERGY_PARTNERS_PENDING=os.path.join(data_dir, "partners-pending.json"),
+               ENERGY_REQUESTS=os.path.join(data_dir, "requests.jsonl"))
+    p = subprocess.run([PY, os.path.join(ENERGY_DIR, "automation", "run_all.py")], cwd=ENERGY_DIR, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+    lines = p.stdout.decode(errors="replace").strip().splitlines()
+    card = os.path.join(ENERGY_DIR, "automation", "state", "weekly_card.md")
+    if os.path.exists(card):
+        with open(card, "rb") as f, open(os.path.join(D, "energy-weekly-card.md"), "wb") as g:
+            g.write(f.read())
+    return "energy weekly {}: {}".format(week, (lines[-1] if lines else "rc {}".format(p.returncode))[:340])
 
 
 def listing_check():
@@ -416,6 +519,19 @@ def main():
         if msg != st.get("last_home"):
             log(msg)
         st["last_home"] = msg
+    try:
+        msg = shadow_run(st, now)
+    except Exception as e:
+        msg = "shadow failed: {}".format(str(e)[:160])
+    if msg:
+        st["last_shadow"] = msg
+    try:
+        msg = energy_run(st, now)
+    except Exception as e:
+        msg = "energy weekly failed: {}".format(str(e)[:160])
+    if msg:
+        log(msg)
+        st["last_energy"] = msg
     h = health(PORT)
     up = uptime_note(st, bool(h), now)
     try:
@@ -428,7 +544,7 @@ def main():
         out = [x for x in lines if x != last] + [last,
                "nu: " + ("online, versie {}".format(h.get("version")) if h else "OFFLINE"),
                "bereikbaar (30 dagen): {}%".format(up), sales, st.get("last_sources", ""), st.get("last_listing", ""),
-               st.get("last_ledger", ""), st.get("last_home", "")]
+               st.get("last_ledger", ""), st.get("last_home", ""), st.get("last_shadow", ""), st.get("last_energy", "")]
         status([x for x in out if x])
 
 

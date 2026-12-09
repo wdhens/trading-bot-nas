@@ -16,7 +16,7 @@ def _load(name, path):
 
 
 hs = _load("home_sender", os.path.join(ROOT, "home-sender", "home_sender.py"))
-srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261209-2000", "nas_pay_server.py"))
+srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261209-2200", "nas_pay_server.py"))
 
 
 class SenderTest(unittest.TestCase):
@@ -119,9 +119,14 @@ class EnphaseTokenTest(unittest.TestCase):
 
     def test_no_credentials_gives_clear_error(self):
         hs._get_json = self.fake_gateway("a.b.c")
+        env = {"ENVOY_HOST": "10.0.0.5", "HOME_SOLAR_SOURCE": "enphase", "ENPHASE_PASSWORD": "  ",
+               "enphase_email": "secret@example.test"}
         with self.assertRaises(RuntimeError) as cm:
-            hs.read_enphase({"ENVOY_HOST": "10.0.0.5"}, {})
-        self.assertIn("ENPHASE_EMAIL", str(cm.exception))
+            hs.read_enphase(env, {})
+        msg = str(cm.exception)
+        self.assertIn("missing: ENPHASE_EMAIL, ENPHASE_PASSWORD", msg)
+        self.assertIn("similar: enphase_email", msg)
+        self.assertNotIn("secret", msg)  # names only, never values
 
     def test_serial_in_envoy_token_is_ignored_when_account_is_set(self):
         hs._get_json = self.fake_gateway("a.b.c")

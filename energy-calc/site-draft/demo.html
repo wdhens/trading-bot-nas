@@ -25,10 +25,10 @@ a{color:var(--g)}
 </head>
 <body>
 <header><h1>Energiebeslissingen na saldering: demo</h1>
-<p>Dit is een demo met geanonimiseerde voorbeeldgegevens van één huishouden. Alle berekeningen draaien in je browser; er verlaat geen data je apparaat (alleen de optionele kentekencheck vraagt openbare RDW-gegevens op). Schattingen, geen financieel advies.</p></header>
+<p><b>Voorbeeldhuishouden.</b> Deze pagina toont één voorbeeldhuishouden met scenario-invoer, op basis van geanonimiseerde meetgegevens; vervang de waarden door je eigen gegevens. Alle berekeningen draaien in je browser; er verlaat geen data je apparaat (alleen de optionele kentekencheck vraagt openbare RDW-gegevens op). Schattingen, geen financieel advies.</p></header>
 <main>
 
-<section id="household"><h2>1. Huishouden (voorbeeld)</h2>
+<section id="household"><h2>1. Voorbeeldhuishouden (scenario-invoer)</h2>
 <div class="grid">
 <label>Afname per jaar (kWh)<input id="imp" type="number" value="4300"></label>
 <label>Teruglevering per jaar (kWh)<input id="exp" type="number" value="3500"></label>
@@ -54,7 +54,7 @@ a{color:var(--g)}
 <div class="grid">
 <label>Inkoopprijs (EUR/kWh incl. btw)<input id="buy" type="number" step="0.01" value="0.27"></label>
 <label>Terugleververgoeding netto (EUR/kWh)<input id="fi" type="number" step="0.001" value="0.005"></label>
-<label>Staffelkosten op teruglevering<select id="tier"><option value="1" selected>Ja, per dag gestaffeld</option><option value="0">Nee</option></select></label>
+<label>Staffelkosten op teruglevering<select id="tier"><option value="1">Ja, per dag gestaffeld</option><option value="0" selected>Nee (je netto-vergoeding bevat die al)</option></select></label>
 <label>Rendement<input id="eff" type="number" step="0.01" value="0.85"></label>
 <label>Dagen met zonne-overschot<input id="days" type="number" value="220"></label>
 <label>Prijs batterij incl. installatie (EUR)<input id="bprice" type="number" value="1500"></label></div>
@@ -66,28 +66,40 @@ a{color:var(--g)}
 <label>Opslag dynamisch (EUR/kWh, ex btw)<input id="mk" type="number" step="0.005" value="0.02"></label>
 <label>Terugleververgoeding vast (EUR/kWh)<input id="ffi" type="number" step="0.005" value="0.005"></label>
 <label>Teruglever&shy;kosten dynamisch (EUR/kWh)<input id="dfee" type="number" step="0.005" value="0"></label>
-<label>Staffelkosten op vast contract<select id="ftier"><option value="0">Niet meerekenen</option><option value="1">Meerekenen</option></select></label></div>
-<div class="kpi" id="cout"></div><div id="ctable"></div></section>
+</div>
+<div class="kpi" id="cout"></div><div id="ctable"></div><div id="dynexp"><h3>Dynamisch met teruglevering tegen beursprijs per kwartier <span class="tag">9 maanden, 7 mrt tot 9 dec 2026</span></h3>
+<p class="note">Op een dynamisch contract is ook je teruglevering dynamisch: elk kwartier tegen de beursprijs van dat kwartier, minus kosten van de leverancier. De &euro;0,005 geldt alleen voor je huidige vaste contract. Hieronder is elk teruggeleverd kwartier zo geprijsd (3.321 kWh, gemiddeld &euro;0,048 per kWh).</p>
+<table><tr><th>Scenario</th><th>Dynamisch min vast, &euro;</th></tr>
+<tr><td>Teruglevering tegen beursprijs, geen leveranciers&shy;kosten, negatieve prijzen genegeerd</td><td>+133</td></tr>
+<tr><td>Idem, negatieve kwartieren tellen mee (887 kWh teruglevering in 1.617 kwartieren met negatieve prijs)</td><td>+158</td></tr>
+<tr><td>Plus leveranciers&shy;kosten op teruglevering van &euro;0,01 / &euro;0,02 / &euro;0,04 per kWh (bereik gekozen, niet gecontroleerd per leverancier)</td><td>+191 / +224 / +290</td></tr>
+<tr><td>Vast <b>met</b> thuisbatterij (3,3 kWh, zonne-overschot naar de avond): kosten &euro;557 in plaats van &euro;704</td><td>vergelijkingsbasis</td></tr>
+<tr><td>Dynamisch met dezelfde batterij, leveranciers&shy;kosten &euro;0 / &euro;0,02: kosten &euro;690 / &euro;742</td><td>+133 / +185</td></tr></table>
+<h3>Hybride warmte: schakelen tussen stroom en gas <span class="tag">schatting</span></h3>
+<p class="note">Je kunt per moment kiezen of de warmte uit de warmtepomp of uit de gasketel komt. Warmte uit gas kost nu ongeveer &euro;0,146 per kWh warmte (gas &euro;1,284 per m&sup3;, ketelrendement 0,90). Warmte uit de warmtepomp kost stroomprijs gedeeld door de COP. Op je vaste stroomprijs (&euro;0,25 tot &euro;0,28) wint de warmtepomp vrijwel altijd (pas bij COP onder 1,7 is gas goedkoper). Op een dynamisch contract is stroom in dure kwartieren duurder dan de gasroute, dus dan schakel je per kwartier naar gas.</p>
+<table><tr><th>COP warmtepomp</th><th>Kwartieren op gas (van 13.715)</th><th>Besparing door te schakelen, dynamisch, 9 maanden</th><th>Op vast contract</th></tr>
+<tr><td>2,5 (koud)</td><td>5.400</td><td>&euro;100</td><td>&euro;0</td></tr><tr><td>3,0</td><td>2.128</td><td>&euro;46</td><td>&euro;0</td></tr><tr><td>3,5 (mild)</td><td>926</td><td>&euro;23</td><td>&euro;0</td></tr></table>
+<p class="note"><b>Wat betekent dit voor de keuze?</b> Met slim schakelen daalt het nadeel van dynamisch van ongeveer +&euro;132 naar +&euro;32 tot +&euro;109 in deze 9 maanden, afhankelijk van de COP. Dat is nog steeds duurder dan vast. Belangrijk: in mijn gegevens ontbreken januari en februari 2026, de koudste maanden, waarin schakelen het meest oplevert; het jaareffect is dus waarschijnlijk groter. De warmtepompstroom is geschat (import boven een zomerbasislast van 119 kWh per maand) en de COP is constant aangenomen, dus dit is een grove schatting. Wat nog niet is meegenomen: het eigen regime van de Quatt, minimale looptijden, vastrecht gas, en warm water. De shadow run met echte Quatt-gegevens maakt dit volgende winter nauwkeuriger. Gasprijs 2027: de gasbelasting stijgt een beetje, dat verandert de uitkomst nauwelijks (&euro;94 in plaats van &euro;100 bij COP 2,5).</p><p class="note"><b>Wat drijft de +&euro;132?</b> De inkoop: dynamisch betaalt in deze periode ongeveer &euro;274 meer voor afname (vooral november +&euro;131 en december +&euro;52, met warmtepomp en weinig zon). De teruglevering levert op dynamisch ongeveer &euro;141 meer op dan de &euro;0,005 (daardoor niet &euro;274 maar &euro;132). De opslag van de leverancier telt ook mee: elke &euro;0,01 per kWh kost ongeveer &euro;33 over deze periode. Een batterij helpt op dynamisch iets meer (ongeveer &euro;172 tot &euro;186) dan op vast (&euro;148), maar keert de uitkomst niet. Deze simulatie gebruikt één cyclus per dag en 85% rendement: meer cycli zouden dynamisch iets helpen, een lager rendement juist niet. De uitkomst draait pas als de vaste terugleverkosten hoger zijn dan nu, of de winterprijzen lager.</p></div></section>
 
 <section id="ev"><h2>5. EV of je huidige auto houden</h2>
 <p>Een bestaande auto zonder afschrijvingsdruk is moeilijk te verslaan. Een EV wordt pas interessant bij veel kilometers, lage laadkosten en een lange gebruiksduur.</p>
 <div class="grid">
-<label>Kilometers per jaar<input id="km" type="number" value="20000"></label>
+<label>Kilometers per jaar<input id="km" type="number" value="15000"></label>
 <label>Jaren<input id="yrs" type="number" value="7"></label>
-<label>Huidige auto: liter per 100 km<input id="l100" type="number" step="0.1" value="5.0"></label>
+<label>Huidige auto (benzine-hybride): liter per 100 km<input id="l100" type="number" step="0.1" value="4.8"></label>
 <label>Brandstof (EUR/liter)<input id="fuel" type="number" step="0.01" value="2.00"></label>
-<label>Huidige auto: wegenbelasting per jaar<input id="rt" type="number" value="600"></label>
+<label>Huidige auto: wegenbelasting per jaar<input id="rt" type="number" value="900"></label>
 <label>Huidige auto: onderhoud per jaar<input id="mt" type="number" value="900"></label>
 <label>Huidige auto: verzekering per jaar<input id="ins" type="number" value="800"></label>
-<label>Waarde nu<input id="vnow" type="number" value="6000"></label>
-<label>Waarde na die jaren<input id="vend" type="number" value="1000"></label>
+<label>Waarde nu<input id="vnow" type="number" value="4000"></label>
+<label>Waarde na die jaren<input id="vend" type="number" value="500"></label>
 <label>EV: aanschafprijs<input id="evp" type="number" value="25000"></label>
 <label>EV: restwaarde<input id="evr" type="number" value="12000"></label>
 <label>EV: kWh per 100 km<input id="evk" type="number" step="0.5" value="17"></label>
-<label>Aandeel thuis laden<input id="home" type="number" step="0.05" value="0.8"></label>
-<label>Thuisprijs (EUR/kWh)<input id="hp" type="number" step="0.01" value="0.28"></label>
+<label>Aandeel thuis laden<input id="home" type="number" step="0.05" value="0.85"></label>
+<label>Thuisprijs (EUR/kWh)<input id="hp" type="number" step="0.01" value="0.22"></label>
 <label>Publieke laadprijs (EUR/kWh)<input id="pp" type="number" step="0.01" value="0.60"></label>
-<label>EV: wegenbelasting / onderhoud / verzekering per jaar<input id="evo" type="text" value="300 / 350 / 900"></label>
+<label>EV: wegenbelasting / onderhoud / verzekering per jaar<input id="evo" type="text" value="450 / 350 / 800"></label>
 <label>Laadpunt (EUR)<input id="chg" type="number" value="1500"></label></div>
 <div class="kpi" id="eout"></div>
 <h3>Kentekencheck tweedehands EV <span class="tag">openbare RDW-gegevens</span></h3>
@@ -117,11 +129,11 @@ function runBattery(){var p={exp:N('exp'),cap:N('bcap'),days:N('days'),eff:N('ef
  var pb=function(v){return v>0?(N('bprice')/v).toFixed(1).replace('.',',')+' jaar':'nooit'};
  $('bout').innerHTML=kpi('Waarde per jaar',eur(b.val),b.val>0?'good':'bad','bandbreedte '+eur(lo.val)+' tot '+eur(hi.val))+kpi('Terugverdientijd',pb(b.val),'','laag '+pb(lo.val)+' / hoog '+pb(hi.val))+kpi('Waarde zelf gebruikte kWh','€'+b.self.toFixed(2).replace('.',','),'','in plaats van terugleveren');}
 var M=[['2026-03',365.8,287.5,93.95,.2914,.0488],['2026-04',242.2,606.2,60.14,.2982,.0314],['2026-05',207.6,598.4,50.97,.3022,.0383],['2026-06',185.6,514.7,46.0,.3274,.0593],['2026-07',119.0,646.9,27.65,.3128,.0709],['2026-08',191.3,404.0,48.14,.3395,.0626],['2026-09',202.6,220.7,52.7,.3766,.0827],['2026-10',251.6,33.6,66.43,.3806,.1597],['2026-11',759.7,8.1,201.39,.4397,.2405],['2026-12',213.0,.6,56.98,.5147,.3497]];
-function runContract(){var mk=N('mk'),ffi=N('ffi'),dfee=N('dfee'),tf=$('ftier').value==='1',rows='',F=0,D=0,I=0,E=0;
+function runContract(){var mk=N('mk'),ffi=N('ffi'),dfee=N('dfee'),rows='',F=0,D=0,I=0,E=0;
  M.forEach(function(m){var imp=m[1],exp=m[2],fixImp=m[3]+exp*.005,spot=m[4]/1.21-.1088-.02,fix=fixImp-exp*ffi,dyn=imp*((spot+mk+.1088)*1.21)-exp*(m[5]-dfee);
   F+=fix;D+=dyn;I+=imp;E+=exp;rows+='<tr><td>'+m[0]+'</td><td>'+Math.round(imp)+'</td><td>'+Math.round(exp)+'</td><td>'+eur(fix)+'</td><td>'+eur(dyn)+'</td><td class="'+(dyn-fix>0?'bad':'good')+'">'+eur(dyn-fix)+'</td></tr>'});
- var fee=tf?feeY(N('exp'),true)*277/365:0;F+=fee;
- var d=D-F;$('cout').innerHTML=kpi('Vast, 9 maanden',eur(F),'','incl. staffelkosten '+eur(fee))+kpi('Dynamisch, 9 maanden',eur(D))+kpi('Dynamisch min vast',eur(d),d>0?'bad':'good',d>0?'dynamisch duurder':'dynamisch goedkoper');
+ var fee=feeY(N('exp'),true)*277/365,d0=D-F,d1=D-(F+fee);
+ $('cout').innerHTML=kpi('Dynamisch, 9 maanden',eur(D))+kpi('Dynamisch min vast, zonder staffelkosten',eur(d0),d0>0?'bad':'good',d0>0?'dynamisch duurder':'dynamisch goedkoper')+kpi('Dynamisch min vast, met staffelkosten',eur(d1),d1>0?'bad':'good','staffelkosten '+eur(fee)+'; '+(d1>0?'dynamisch duurder':'dynamisch goedkoper'))+'<div class="warn">Voor dit voorbeeldhuishouden is de terugleververgoeding van 0,005 al netto (na terugleverkosten), dus geldt de middelste uitkomst. In het algemeen: hangt af van je contract. Staat er in je vaste contract een terugleververgoeding per dag die stijgt met je teruglevering, kijk dan naar de rechter uitkomst; anders naar de middelste.</div>';
  $('ctable').innerHTML='<table><tr><th>Maand</th><th>Afname kWh</th><th>Teruglevering kWh</th><th>Vast</th><th>Dynamisch</th><th>Verschil</th></tr>'+rows+'</table><p class="note">Zonder staffelkosten op het vaste contract komt dynamisch duurder uit; mét staffelkosten (rond €260 over deze periode) draait het om. Beurs&shy;prijzen: Energy-Charts NL day-ahead; energiebelasting 2026 en btw zijn gebruikt, de tarieven van 2027 niet.</p>'}
 function yearly(km,o){var ci=o.l100*km/100*o.fuel+o.rt+o.mt+o.ins+(o.vnow-o.vend)/o.yrs,kwh=km*o.evk/100,pr=o.home*o.hp+(1-o.home)*o.pp;
  return {d:ci,e:kwh*pr+o.evo[0]+o.evo[1]+o.evo[2]+(o.evp-o.evr+o.chg)/o.yrs}}

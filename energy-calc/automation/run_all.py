@@ -3,7 +3,7 @@
 Kill switch: create the file automation/KILL and nothing runs (and nothing is published).
 Output: automation/state/weekly_card.md - the ONLY thing a human has to read, once a week.
 It never moves money, publishes, posts or edits rules.json; those stay human decisions."""
-import csv, os, subprocess, sys
+import csv, json, os, subprocess, sys
 from datetime import date
 from pathlib import Path
 
@@ -42,6 +42,51 @@ def shadow_summary(path=None):
             f"boiler {bk:.1f} kWh, gas saved {gm:.1f} m3.")
 
 
+def partner_section():
+    """Pending paid partner applications (pay server partners-pending.json): automatic pre-check, then a HUMAN checks
+    KvK and approves or rejects in the weekly batch card. Nothing is approved here."""
+    f = Path(os.environ.get("ENERGY_PARTNERS_PENDING") or "/nonexistent")
+    if not f.exists():
+        return ["- Partner applications: none"]
+    try:
+        pend = [p for p in json.loads(f.read_text(encoding="utf-8")) if p.get("status") == "pending"]
+    except ValueError:
+        return ["- Partner applications: file unreadable"]
+    if not pend:
+        return ["- Partner applications: none pending"]
+    sys.path.insert(0, str(HERE))
+    import partner_check
+    out = [f"- Partner applications: {len(pend)} pending (approve or reject in the weekly batch card; check KvK by hand)"]
+    vets = {}
+    for p in pend:
+        e = {"company": p.get("company"), "kvk": p.get("kvk"), "website": p.get("website"), "services": p.get("services"),
+             "provinces": p.get("provinces"), "accepts_label": True}
+        v = partner_check.vet(e, network=not dry)
+        vets[p.get("id")] = v
+        out.append(f"  - {p.get('id')} {p.get('company')} KvK {p.get('kvk')} {p.get('website')}: pre-check {v['outcome']}"
+                   + (f" (failed: {'; '.join(v['failed'])})" if v["failed"] else "") + "; KvK: verify by hand")
+    (STATE / "partner_vet.json").write_text(json.dumps(vets, indent=1), encoding="utf-8")
+    return out
+
+
+def refund_section():
+    """Refunds are manual only: list open refund requests (POST /requests type=refund). No payout code exists."""
+    f = Path(os.environ.get("ENERGY_REQUESTS") or "/nonexistent")
+    rows = []
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("type") == "refund" and r.get("status", "open") in ("open", "new", ""):
+                rows.append(r)
+    if not rows:
+        return ["- Refund requests: none open (refunds are handled by hand only)"]
+    return [f"- Refund requests: {len(rows)} open, handle by hand (no automatic refunds)"] + \
+           [f"  - {str(r.get('id', '?'))[:16]}: {str(r.get('want', ''))[:120]}" for r in rows[-10:]]
+
+
 def main():
     STATE.mkdir(exist_ok=True)
     if (HERE / "KILL").exists():
@@ -53,7 +98,7 @@ def main():
     card = [f"# Weekly review card {date.today()}", "",
             "## Needs your decision",
             "- Rules table: " + ("changes, failures or stale table, see below" if w_rc else "nothing to review"),
-            "- Money out, new claim types, partner approvals: " + "none queued (no payment or partner pipeline live yet)",
+            *partner_section(), *refund_section(),
             "", "## Automatic checks",
             f"- Golden tests: {'ALL PASS' if g_rc == 0 else 'FAILURES - publishing blocked'}",
             f"- Shadow data: {shadow_summary()}", "", "## Details", "```", g_out, "```", "", changes]

@@ -1,0 +1,7695 @@
+#!/usr/bin/env python3
+"""
+DS218play x402 Payment Server — v3 "agent-grade" crypto data.
+Runs on Synology DS218play (keep memory footprint small).
+
+What agents pay for is not raw passthrough (they can call CoinGecko themselves)
+but *aggregated, cross-venue and derived* signals they would otherwise have to
+stitch together. Feeds are tiered:
+
+  basic    ($0.010)  single-source, lightly enriched snapshots
+  premium  ($0.025)  cross-venue / multi-call aggregation + derived fields
+  bundle   ($0.050)  composite regime read built from several feeds
+
+Payment flow: verify -> build data -> settle -> respond.
+Agents are only charged when data is actually delivered.
+"""
+
+import base64
+import calendar
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import statistics
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zlib
+import xml.etree.ElementTree as ET
+import gzip
+import importlib
+from html import escape as html_escape
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+# ─────────────────────────────────────────────────────────────
+# CONFIG
+# ─────────────────────────────────────────────────────────────
+
+PAY_TO = os.getenv("EVM_ADDRESS", "0xC9eebecb1d0AfF4fb2B9978516E075A33639892C")
+
+# Public HTTPS origin agents reach you on (reverse proxy / tunnel). REQUIRED for discovery:
+# indexers reject relative resource URLs.  e.g. https://signals.example.com
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+
+# Facilitator. CDP (Coinbase) is the only one that feeds the Coinbase Bazaar / agentic.market,
+# and needs a CDP API key (Ed25519). Without keys we default to PayAI (mainnet, no key, has its own Bazaar).
+# x402.org/facilitator is TESTNET ONLY — mainnet payments will never settle there.
+CDP_API_KEY_ID = os.getenv("CDP_API_KEY_ID", "")
+CDP_API_KEY_SECRET = os.getenv("CDP_API_KEY_SECRET", "")
+CDP_FACILITATOR = "https://api.cdp.coinbase.com/platform/v2/x402"
+PAYAI_FACILITATOR = "https://facilitator.payai.network"
+FACILITATOR_BASE = os.getenv(
+    "FACILITATOR_URL", CDP_FACILITATOR if (CDP_API_KEY_ID and CDP_API_KEY_SECRET) else PAYAI_FACILITATOR
+).rstrip("/")
+
+# Listing metadata shown in Bazaar / x402scan / agent catalogs
+SERVICE_NAME = os.getenv("SERVICE_NAME", "NAS Crypto Signals")
+# Bazaar accepts at most 5 tags (each <= 32 chars); more are silently dropped.
+SERVICE_TAGS = [t.strip() for t in os.getenv(
+    "SERVICE_TAGS", "crypto,market-data,defi,derivatives,energy"
+).split(",") if t.strip()][:5]
+ICON_URL = os.getenv("ICON_URL", "")  # default: PUBLIC_BASE_URL/icon.png (served by this server)
+# x402scan ownership proofs: EIP-191 signature(s) of PUBLIC_BASE_URL by the payTo key, comma-separated
+OWNERSHIP_PROOFS = [p.strip() for p in os.getenv("OWNERSHIP_PROOFS", "").split(",") if p.strip()]
+# Return the legacy v1 body on unpaid 402s (header is always v2). Only for old v1-only clients.
+X402_V1_BODY = os.getenv("X402_V1_BODY", "0") == "1"
+
+PRICE_USDC_ATOMIC = os.getenv("PRICE_USDC_ATOMIC", "5000")                   # $0.005 basic
+PREMIUM_PRICE_USDC_ATOMIC = os.getenv("PREMIUM_PRICE_USDC_ATOMIC", "10000")  # $0.010 premium
+BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $0.020 bundle
+# Prices lowered in 3.2: agents compare 402 quotes and most paid market-data reads cost $0.001-0.02.
+
+PORT = int(os.getenv("PORT", "8402"))
+NETWORK = "eip155:8453"
+USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+VERSION = "3.45.0"
+
+EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
+# Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
+EVM_RPCS = [u for u in dict.fromkeys([EVM_RPC, "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org",
+                                     "https://1rpc.io/eth", "https://eth.llamarpc.com"]) if u]
+BASE_RPC = os.getenv("BASE_RPC_URL", "https://mainnet.base.org")
+SUI_RPC = os.getenv("SUI_RPC_URL", "https://fullnode.mainnet.sui.io:443")
+LIGHTER_API = os.getenv("LIGHTER_API", "https://mainnet.zklighter.elliot.ai/api/v1").rstrip("/")
+# The trading bot uses Lighter from the same home IP. Keep this server well below any rate limit and stay
+# out of the way while the bot trades: at most LIGHTER_MAX_PER_MIN requests per minute, and no Lighter calls
+# during the quiet windows (UTC "HH:MM-HH:MM", comma separated; default covers the 00:10 and the 21:10/20:10 runs).
+LIGHTER_MAX_PER_MIN = int(os.getenv("LIGHTER_MAX_PER_MIN", "20"))
+LIGHTER_QUIET = os.getenv("LIGHTER_QUIET_UTC", "00:05-00:30,20:05-21:30")
+MEMPOOL_API = os.getenv("MEMPOOL_API", "https://mempool.space/api").rstrip("/")
+COINGECKO_API_KEY = os.getenv("COINGECKO_API_KEY", "")  # optional free "demo" key
+
+# Yields feed parses a large JSON (~10+ MB). Set to 0 if the NAS gets tight on RAM.
+ENABLE_HEAVY_FEEDS = os.getenv("ENABLE_HEAVY_FEEDS", "1") == "1"
+# If an upstream fails, serve the last good copy for up to this long past its TTL.
+MAX_STALE_SEC = int(os.getenv("MAX_STALE_SEC", "900"))
+CACHE_MAX_ENTRIES = int(os.getenv("CACHE_MAX_ENTRIES", "80"))  # feeds + query variants + regime inputs
+
+MAJORS = [
+    "BTC", "ETH", "SOL", "SUI", "BNB", "XRP", "ADA", "AVAX", "LINK", "DOGE",
+    "OP", "ARB", "APT", "NEAR", "INJ",
+]
+POSITIONING_MAJORS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "SUI"]
+UA = "DS218play-x402/3.3"
+
+# Sales ledger (one JSON line per settled payment) next to this file. Public totals at /v1/stats.
+DATA_DIR = os.getenv("PAY_DATA_DIR", os.path.dirname(os.path.abspath(__file__)))
+SALES_FILE = os.path.join(DATA_DIR, "pay-sales.jsonl")
+
+# ─────────────────────────────────────────────────────────────
+# HTTP + SMALL HELPERS
+# ─────────────────────────────────────────────────────────────
+
+
+def _http_get_json(url: str, timeout: int = 8, headers: Optional[Dict[str, str]] = None) -> Any:
+    h = {"Accept": "application/json", "User-Agent": UA}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, headers=h, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(_maybe_gunzip(resp.read()).decode("utf-8"))
+
+
+def _maybe_gunzip(body: bytes) -> bytes:
+    """Some APIs (NS) send gzip even when not asked; urllib does not undo it."""
+    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+
+
+_LIGHTER_STAMPS: List[float] = []
+_LIGHTER_LOCK = threading.Lock()
+
+
+def lighter_quiet_now(now: Optional[float] = None) -> bool:
+    t = time.gmtime(now if now is not None else time.time())
+    cur = t.tm_hour * 60 + t.tm_min
+    for part in LIGHTER_QUIET.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            a, b = part.split("-")
+            a_m = int(a[:2]) * 60 + int(a[3:5])
+            b_m = int(b[:2]) * 60 + int(b[3:5])
+        except (ValueError, IndexError):
+            continue
+        if a_m <= cur < b_m:
+            return True
+    return False
+
+
+def _lighter_get(path: str, timeout: int = 8) -> Any:
+    """Lighter public API read, under the request budget and outside the bot's quiet windows."""
+    if lighter_quiet_now():
+        raise RuntimeError("Lighter reads paused while the trading bot runs; retry in a few minutes")
+    now = time.time()
+    with _LIGHTER_LOCK:
+        while _LIGHTER_STAMPS and now - _LIGHTER_STAMPS[0] > 60:
+            _LIGHTER_STAMPS.pop(0)
+        if len(_LIGHTER_STAMPS) >= LIGHTER_MAX_PER_MIN:
+            raise RuntimeError("Lighter request budget used up for this minute; retry shortly")
+        _LIGHTER_STAMPS.append(now)
+    return _http_get_json(LIGHTER_API + path, timeout=timeout)
+
+
+def _http_post(url: str, body: Dict, timeout: int = 10,
+               headers: Optional[Dict[str, str]] = None) -> Tuple[Any, Dict[str, str]]:
+    """POST JSON, return (json, response_headers). 4xx/5xx with a JSON body are returned, not raised."""
+    raw = json.dumps(body).encode("utf-8")
+    h = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, data=raw, headers=h, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}"), {k.upper(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        text = exc.read().decode("utf-8", "replace")
+        try:
+            return json.loads(text), {k.upper(): v for k, v in exc.headers.items()}
+        except ValueError:
+            raise RuntimeError("HTTP {} from {}: {}".format(exc.code, url, text[:200]))
+
+
+def _http_post_json(url: str, body: Dict, timeout: int = 10) -> Any:
+    raw = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=raw,
+        headers={"Content-Type": "application/json", "User-Agent": UA},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _cg_get(path: str, timeout: int = 10) -> Any:
+    headers = {"x-cg-demo-api-key": COINGECKO_API_KEY} if COINGECKO_API_KEY else None
+    return _http_get_json("https://api.coingecko.com/api/v3" + path, timeout=timeout, headers=headers)
+
+
+def _rpc(url: str, method: str, params: List, timeout: int = 8) -> Any:
+    res = _http_post_json(url, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=timeout)
+    if "error" in res:
+        raise RuntimeError("{} {}: {}".format(url, method, res["error"]))
+    return res.get("result")
+
+
+def _f(x: Any) -> Optional[float]:
+    try:
+        return None if x is None or x == "" else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pct_change(new: Optional[float], old: Optional[float], nd: int = 2) -> Optional[float]:
+    if new is None or not old:
+        return None
+    return round((new - old) / old * 100, nd)
+
+
+def _clamp(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, x))
+
+
+def _annualize(rate: float, interval_h: float) -> float:
+    return round(rate * (24.0 / interval_h) * 365 * 100, 2)
+
+
+def _parallel(fns: Dict[str, Callable[[], Any]], workers: int = 6) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """Run independent fetches concurrently; return (results, errors) keyed by name."""
+    results: Dict[str, Any] = {}
+    errors: Dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=min(workers, max(1, len(fns)))) as ex:
+        futs = {name: ex.submit(fn) for name, fn in fns.items()}
+        for name, fut in futs.items():
+            try:
+                results[name] = fut.result()
+            except Exception as exc:
+                errors[name] = str(exc)[:200]
+    return results, errors
+
+
+# ─────────────────────────────────────────────────────────────
+# CACHE (per-key build lock + stale fallback)
+# ─────────────────────────────────────────────────────────────
+
+_CACHE_LOCK = threading.Lock()
+_CACHE: Dict[str, Dict[str, Any]] = {}
+_BUILD_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _build_lock(key: str) -> threading.Lock:
+    with _CACHE_LOCK:
+        lock = _BUILD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _BUILD_LOCKS[key] = lock
+        return lock
+
+
+def _cache_get(key: str) -> Optional[Dict[str, Any]]:
+    with _CACHE_LOCK:
+        return _CACHE.get(key)
+
+
+# Provenance (3.18.0): only sources named in the feed docs are listed. Unlisted feeds get no block.
+# Licence is set only where the upstream licence is known; otherwise it says to check upstream terms.
+_PROV_SRC = {
+    "coingecko": ("CoinGecko public API", "Data: CoinGecko"),
+    "alternative_me": ("Alternative.me Fear & Greed index", "Data: Alternative.me"),
+    "binance": ("Binance public futures API", "Data: Binance"),
+    "lighter": ("Lighter public API", "Data: Lighter"),
+    "defillama": ("DefiLlama public API", "Data: DefiLlama"),
+    "energy_charts": ("Energy-Charts (SMARD/Fraunhofer ISE data)", "Data: Energy-Charts, CC BY 4.0"),
+    "cisa_kev": ("CISA Known Exploited Vulnerabilities catalog", "Data: CISA KEV, CC0"),
+    "first_epss": ("FIRST EPSS", "EPSS by FIRST, https://www.first.org/epss"),
+    "ghsa": ("GitHub Advisory Database (reviewed) via OSV.dev / GitHub API", "Data: GitHub Advisory Database, CC BY 4.0"),
+    "ecb": ("ECB euro foreign exchange reference rates", "Source: European Central Bank"),
+}
+_PROV_LICENCE = {"energy_charts": "CC BY 4.0", "cisa_kev": "CC0", "first_epss": "free public use, attribution requested",
+                 "ghsa": "CC BY 4.0",
+                 "ecb": "free reuse with source acknowledgement (ECB)"}
+PROVENANCE = {
+    "market_signal": ["coingecko"], "trending": ["coingecko"], "global_market": ["coingecko"],
+    "fear_greed": ["alternative_me"], "funding_rates": ["binance"],
+    "lighter_markets": ["lighter"], "lighter_funding": ["lighter"], "lighter_depth": ["lighter"],
+    "defi_tvl": ["defillama"], "stablecoins": ["defillama"], "dex_volume": ["defillama"],
+    "fees_revenue": ["defillama"], "yields": ["defillama"],
+    "nl_energy": ["energy_charts"], "nl_energy_cost": ["energy_charts"],
+    "security_changes": ["cisa_kev", "first_epss", "ghsa"], "cve_risk": ["cisa_kev", "first_epss"],
+    "package_risk": ["ghsa", "cisa_kev", "first_epss"], "fx": ["ecb"], "dependency_risk": ["ghsa", "cisa_kev", "first_epss"],
+}
+
+
+def _provenance_block(key: str) -> Optional[Dict[str, Any]]:
+    ids = PROVENANCE.get(key)
+    if not ids:
+        return None
+    sources = [_PROV_SRC[i][0] for i in ids]
+    attribution = "; ".join(_PROV_SRC[i][1] for i in ids)
+    licence = None
+    if all(i in _PROV_LICENCE for i in ids):  # only state a licence when every source's licence is known
+        licence = _PROV_LICENCE[ids[0]] if len(ids) == 1 else "; ".join(
+            "{}: {}".format(_PROV_SRC[i][0], _PROV_LICENCE[i]) for i in ids)
+    return {"sources": sources, "attribution": attribution,
+            "licence": licence or "check upstream terms before commercial redistribution",
+            "retrieved_via": "NAS cache, see age_sec in the response meta"}
+
+
+def _cached(key: str, ttl_sec: int, builder_fn: Callable[[], Dict]) -> Tuple[Dict, Dict]:
+    """Return (data, meta). Only one thread rebuilds a key at a time, so a burst of
+    paying agents never triggers N identical upstream calls (protects RAM + rate limits)."""
+    entry = _cache_get(key)
+    now = time.time()
+    if entry is not None and now - entry["ts"] < ttl_sec:
+        return entry["data"], {"age_sec": int(now - entry["ts"]), "stale": False}
+
+    with _build_lock(key):
+        entry = _cache_get(key)  # someone may have refreshed while we waited
+        now = time.time()
+        if entry is not None and now - entry["ts"] < ttl_sec:
+            return entry["data"], {"age_sec": int(now - entry["ts"]), "stale": False}
+        try:
+            fresh = builder_fn()
+            _pb = _provenance_block(key) if isinstance(fresh, dict) else None
+            if _pb:
+                fresh = dict(fresh, provenance=_pb)
+        except Exception:
+            if entry is not None and now - entry["ts"] < ttl_sec + MAX_STALE_SEC:
+                return entry["data"], {"age_sec": int(now - entry["ts"]), "stale": True}
+            raise
+        with _CACHE_LOCK:
+            _CACHE[key] = {"ts": now, "data": fresh}
+            while len(_CACHE) > CACHE_MAX_ENTRIES:
+                oldest = min(_CACHE.items(), key=lambda x: x[1]["ts"])[0]
+                _CACHE.pop(oldest, None)
+        return fresh, {"age_sec": 0, "stale": False}
+
+
+# ─────────────────────────────────────────────────────────────
+# BASIC FEEDS
+# ─────────────────────────────────────────────────────────────
+
+def build_market_signal() -> Dict:
+    """Top liquid coins + momentum + derived positioning fields."""
+    raw = _cg_get(
+        "/coins/markets?vs_currency=usd"
+        "&ids=bitcoin,ethereum,solana,sui,binancecoin,ripple,cardano,avalanche-2,chainlink,dogecoin,"
+        "hyperliquid,tron"
+        "&order=market_cap_desc&per_page=25&page=1&sparkline=false"
+        "&price_change_percentage=1h,24h,7d,30d"
+    )
+
+    assets = {}
+    for c in raw:
+        symbol = (c.get("symbol") or "").upper()
+        price, hi, lo = _f(c.get("current_price")), _f(c.get("high_24h")), _f(c.get("low_24h"))
+        mcap, vol, ath = _f(c.get("market_cap")), _f(c.get("total_volume")), _f(c.get("ath"))
+        range_pos = None
+        if price is not None and hi is not None and lo is not None and hi > lo:
+            range_pos = round((price - lo) / (hi - lo), 3)
+        assets[symbol] = {
+            "id": c.get("id"),
+            "name": c.get("name"),
+            "usd": price,
+            "market_cap": mcap,
+            "market_cap_rank": c.get("market_cap_rank"),
+            "volume_24h": vol,
+            "high_24h": hi,
+            "low_24h": lo,
+            "change_1h_pct": c.get("price_change_percentage_1h_in_currency"),
+            "change_24h_pct": c.get("price_change_percentage_24h_in_currency") or c.get("price_change_percentage_24h"),
+            "change_7d_pct": c.get("price_change_percentage_7d_in_currency"),
+            "change_30d_pct": c.get("price_change_percentage_30d_in_currency"),
+            "ath": ath,
+            "atl": c.get("atl"),
+            # Derived
+            "pct_from_ath": _pct_change(price, ath),
+            "range_position_24h": range_pos,  # 0 = at 24h low, 1 = at 24h high
+            "volume_to_mcap": round(vol / mcap, 4) if vol and mcap else None,  # turnover / attention
+        }
+
+    changes = [a["change_24h_pct"] for a in assets.values() if a["change_24h_pct"] is not None]
+    return {
+        "feed": "market_signal",
+        "source": "coingecko",
+        "assets": assets,
+        "breadth": {
+            "up_24h": sum(1 for x in changes if x > 0),
+            "down_24h": sum(1 for x in changes if x <= 0),
+            "avg_change_24h_pct": round(sum(changes) / len(changes), 2) if changes else None,
+        },
+        "note": "Multi-timeframe momentum, distance from ATH, 24h range position, turnover, breadth.",
+    }
+
+
+def _binance_funding_intervals() -> Dict[str, int]:
+    """Binance moved some perps to 4h/1h funding; annualizing them as 8h is wrong."""
+    try:
+        info = _http_get_json("https://fapi.binance.com/fapi/v1/fundingInfo", timeout=6)
+        return {i["symbol"]: int(i.get("fundingIntervalHours") or 8) for i in info if i.get("symbol")}
+    except Exception:
+        return {}
+
+
+def build_funding_rates() -> Dict:
+    """Binance perpetual funding + basis. Sorted by extremity."""
+    raw = _http_get_json("https://fapi.binance.com/fapi/v1/premiumIndex", timeout=8)
+    intervals = _binance_funding_intervals()
+    wanted = {b + "USDT" for b in MAJORS}
+
+    rates = {}
+    for item in raw:
+        sym = item.get("symbol")
+        if sym not in wanted:
+            continue
+        rate = _f(item.get("lastFundingRate")) or 0.0
+        mark, index = _f(item.get("markPrice")) or 0.0, _f(item.get("indexPrice")) or 0.0
+        h = intervals.get(sym, 8)
+        rates[sym] = {
+            "funding_rate": rate,
+            "funding_rate_pct": round(rate * 100, 6),
+            "funding_interval_h": h,
+            "annualized_pct": _annualize(rate, h),
+            "mark_price": mark,
+            "index_price": index,
+            "basis_bps": round((mark - index) / index * 10000, 2) if index else None,
+            "next_funding_time": int(item.get("nextFundingTime") or 0),
+        }
+
+    sorted_rates = dict(sorted(rates.items(), key=lambda x: abs(x[1]["annualized_pct"]), reverse=True))
+    return {
+        "feed": "funding_rates",
+        "source": "binance_futures",
+        "rates": sorted_rates,
+        "note": "Positive = longs pay shorts (crowded long). Annualized uses each pair's real funding interval.",
+    }
+
+
+def build_fear_greed() -> Dict:
+    """Crypto Fear & Greed Index + regime tag + short-term trend."""
+    raw = _http_get_json("https://api.alternative.me/fng/?limit=7&format=json", timeout=8)
+    data = raw.get("data") or []
+    history = [
+        {
+            "value": int(d.get("value") or 0),
+            "classification": d.get("value_classification"),
+            "timestamp": int(d.get("timestamp") or 0),
+        }
+        for d in data
+    ]
+    current = history[0] if history else {"value": 0, "classification": "Unknown"}
+    value = current["value"]
+
+    if value <= 25:
+        regime = "extreme_fear"
+    elif value <= 45:
+        regime = "fear"
+    elif value <= 55:
+        regime = "neutral"
+    elif value <= 75:
+        regime = "greed"
+    else:
+        regime = "extreme_greed"
+
+    vals = [h["value"] for h in history]
+    return {
+        "feed": "fear_greed",
+        "source": "alternative.me",
+        "value": value,
+        "classification": current["classification"],
+        "regime": regime,
+        "change_1d": value - vals[1] if len(vals) > 1 else None,
+        "avg_7d": round(sum(vals) / len(vals), 1) if vals else None,
+        "history_7d": history,
+        "note": "0 = Extreme Fear, 100 = Extreme Greed. Useful as a market regime filter.",
+    }
+
+
+def defi_regime(change_7d_pct: Optional[float]) -> str:
+    """Simple label from total DeFi TVL 7-day change. A heuristic, not a forecast."""
+    if change_7d_pct is None:
+        return "unknown"
+    if change_7d_pct >= 3:
+        return "risk_on"
+    if change_7d_pct <= -3:
+        return "risk_off"
+    return "neutral"
+
+
+def defi_categories(protocols: List[Dict], n: int = 10) -> List[Dict]:
+    """TVL per category with protocol count and TVL-weighted 1d/7d change."""
+    agg: Dict[str, Dict[str, float]] = {}
+    for p in protocols:
+        tvl = _f(p.get("tvl")) or 0.0
+        cat = p.get("category")
+        if tvl <= 0 or not cat or cat == "CEX":
+            continue
+        a = agg.setdefault(cat, {"tvl": 0.0, "n": 0, "w1": 0.0, "t1": 0.0, "w7": 0.0, "t7": 0.0})
+        a["tvl"] += tvl
+        a["n"] += 1
+        c1, c7 = _f(p.get("change_1d")), _f(p.get("change_7d"))
+        if c1 is not None and abs(c1) < 500:
+            a["w1"] += c1 * tvl
+            a["t1"] += tvl
+        if c7 is not None and abs(c7) < 500:
+            a["w7"] += c7 * tvl
+            a["t7"] += tvl
+    out = []
+    for cat, a in sorted(agg.items(), key=lambda kv: kv[1]["tvl"], reverse=True)[:n]:
+        out.append({
+            "category": cat,
+            "tvl_usd": round(a["tvl"], 0),
+            "protocols": int(a["n"]),
+            "change_1d_pct": round(a["w1"] / a["t1"], 2) if a["t1"] else None,
+            "change_7d_pct": round(a["w7"] / a["t7"], 2) if a["t7"] else None,
+        })
+    return out
+
+
+def defi_movers(protocols: List[Dict], min_tvl: float = 1e8, n: int = 5) -> Dict[str, List[Dict]]:
+    """Biggest 7-day TVL gainers and losers among protocols with at least min_tvl."""
+    rows = []
+    for p in protocols:
+        tvl = _f(p.get("tvl")) or 0.0
+        c7 = _f(p.get("change_7d"))
+        if tvl < min_tvl or c7 is None or abs(c7) >= 500 or p.get("category") == "CEX":
+            continue
+        rows.append({"name": p.get("name"), "slug": p.get("slug"), "category": p.get("category"),
+                     "tvl_usd": round(tvl, 0), "change_7d_pct": round(c7, 2)})
+    rows.sort(key=lambda r: r["change_7d_pct"], reverse=True)
+    return {"gainers_7d": rows[:n], "losers_7d": list(reversed(rows[-n:])) if len(rows) > n else []}
+
+
+def defi_total_changes(hist: List[Dict]) -> Dict[str, Optional[float]]:
+    """Total DeFi TVL now and % change over 1, 7 and 30 days from DeFiLlama daily history."""
+    vals = [_f(h.get("tvl")) for h in (hist or []) if _f(h.get("tvl"))]
+    now = vals[-1] if vals else None
+
+    def back(d: int) -> Optional[float]:
+        return vals[-1 - d] if len(vals) > d else None
+
+    return {
+        "total_tvl_usd": round(now, 0) if now else None,
+        "change_1d_pct": _pct_change(now, back(1)),
+        "change_7d_pct": _pct_change(now, back(7)),
+        "change_30d_pct": _pct_change(now, back(30)),
+    }
+
+
+def build_defi_tvl() -> Dict:
+    """DeFi TVL: total with 1d/7d/30d trend and regime, chains with share, categories, movers, top protocols."""
+    try:
+        hist = _http_get_json("https://api.llama.fi/v2/historicalChainTvl", timeout=10)
+        total = defi_total_changes(hist if isinstance(hist, list) else [])
+    except Exception:
+        total = {"total_tvl_usd": None, "change_1d_pct": None, "change_7d_pct": None, "change_30d_pct": None}
+
+    chains_raw = _http_get_json("https://api.llama.fi/v2/chains", timeout=10)
+    chains_sorted = sorted(
+        [c for c in chains_raw if c.get("tvl")],
+        key=lambda x: float(x.get("tvl") or 0),
+        reverse=True,
+    )
+    chain_sum = sum(float(c.get("tvl") or 0) for c in chains_sorted) or None
+    chains = {}
+    for c in chains_sorted[:15]:
+        name = c.get("name") or c.get("gecko_id") or "unknown"
+        tvl = float(c.get("tvl") or 0)
+        chains[name] = {
+            "tvl_usd": round(tvl, 0),
+            "share_pct": round(tvl / chain_sum * 100, 2) if chain_sum else None,
+            "token_symbol": c.get("tokenSymbol"),
+            "chain_id": c.get("chainId"),
+        }
+
+    protocols_raw = _http_get_json("https://api.llama.fi/protocols", timeout=12)
+    categories = defi_categories(protocols_raw)
+    movers = defi_movers(protocols_raw)
+    top_protocols = []
+    for p in sorted(protocols_raw, key=lambda x: float(x.get("tvl") or 0), reverse=True):
+        if p.get("category") == "CEX":
+            continue
+        top_protocols.append({
+            "name": p.get("name"),
+            "slug": p.get("slug"),
+            "tvl_usd": round(float(p.get("tvl") or 0), 0),
+            "category": p.get("category"),
+            "change_1d": p.get("change_1d"),
+            "change_7d": p.get("change_7d"),
+            "chains": (p.get("chains") or [])[:4],
+        })
+        if len(top_protocols) >= 20:
+            break
+    del protocols_raw  # large; free early on the NAS
+
+    return {
+        "feed": "defi_tvl",
+        "source": "defillama",
+        "total": dict(total, regime=defi_regime(total.get("change_7d_pct"))),
+        "chains": chains,
+        "categories": categories,
+        "movers": movers,
+        "top_protocols": top_protocols,
+        "note": ("Total DeFi TVL trend with a risk_on/neutral/risk_off label (7d change >= +3% / <= -3%, "
+                 "a heuristic), chain share, category rotation, 7d movers (TVL >= $100M) and top 20 protocols "
+                 "(CEX excluded). Agents use for sector allocation and risk regime."),
+    }
+
+
+# ─────────────────────────────────────────────────────────────
+# EVENT RISK (3.6.0): scheduled and recent events that move crypto, in one call.
+# Sources: Federal Reserve FOMC calendar (official page), Deribit monthly/quarterly option expiry (last Friday,
+# 08:00 UTC, a fixed rule), DefiLlama hacks list. No paid sources. Token unlocks need a paid API: not included.
+# ─────────────────────────────────────────────────────────────
+FOMC_URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+_MONTHS = {m: i + 1 for i, m in enumerate(
+    "January February March April May June July August September October November December".split())}
+
+
+def _us_dst(y: int, mo: int, d: int) -> bool:
+    """US daylight saving: second Sunday of March to first Sunday of November."""
+    import datetime as _dt
+    start = _dt.date(y, 3, 8 + (6 - _dt.date(y, 3, 8).weekday()) % 7)
+    end = _dt.date(y, 11, 1 + (6 - _dt.date(y, 11, 1).weekday()) % 7)
+    return start <= _dt.date(y, mo, d) < end
+
+
+def et_to_utc_ts(y: int, mo: int, d: int, hh: int, mm: int = 0) -> int:
+    import calendar as _cal
+    off = 4 if _us_dst(y, mo, d) else 5
+    return _cal.timegm((y, mo, d, hh + off, mm, 0))
+
+
+def parse_fomc_html(html: str) -> List[Dict[str, Any]]:
+    out, year = [], None
+    pat = (r'<h4><a id="\d+">(\d{4}) FOMC Meetings</a></h4>|fomc-meeting__month[^>]*><strong>(\w+)(?:/(\w+))?'
+           r'</strong></div>\s*<div class="fomc-meeting__date[^>]*>([^<]+)<')
+    for mt in re.finditer(pat, html):
+        if mt.group(1):
+            year = int(mt.group(1))
+            continue
+        if year is None or mt.group(2) not in _MONTHS:
+            continue
+        txt = mt.group(4).strip()
+        mm = re.match(r"(\d+)(?:-(\d+))?(\*)?", txt)
+        if not mm:
+            continue
+        mon = _MONTHS[mt.group(2)]
+        d2 = int(mm.group(2) or mm.group(1))
+        if mt.group(3) in _MONTHS and mm.group(2) and int(mm.group(2)) < int(mm.group(1)):
+            mon = _MONTHS[mt.group(3)]  # span over two months, e.g. "Apr/May 30-1"
+        if "notation" in txt.lower():
+            continue
+        out.append({"event": "FOMC rate decision", "category": "macro",
+                    "ts": et_to_utc_ts(year, mon, d2, 14, 0),
+                    "projections": bool(mm.group(3)), "impact": "high",
+                    "note": "Statement 14:00 US Eastern (time by convention), press conference 30 min later."})
+    return out
+
+
+def option_expiries(now_ts: int, n: int = 3) -> List[Dict[str, Any]]:
+    import calendar as _cal
+    t = time.gmtime(now_ts)
+    y, mo, out = t.tm_year, t.tm_mon, []
+    while len(out) < n:
+        last = _cal.monthrange(y, mo)[1]
+        wd = _cal.weekday(y, mo, last)
+        day = last - ((wd - 4) % 7)
+        ts = _cal.timegm((y, mo, day, 8, 0, 0))
+        if ts > now_ts:
+            q = mo in (3, 6, 9, 12)
+            out.append({"event": "Deribit {} BTC/ETH options expiry".format("quarterly" if q else "monthly"),
+                        "category": "derivatives", "ts": ts, "impact": "medium" if q else "low",
+                        "note": "Last Friday of the month, 08:00 UTC (Deribit rule). Pinning and volatility around expiry."})
+        mo += 1
+        if mo > 12:
+            y, mo = y + 1, 1
+    return out
+
+
+def recent_hacks(rows: List[Dict], now_ts: int, days: int = 30, min_usd: float = 1e6) -> List[Dict[str, Any]]:
+    out = []
+    for r in rows or []:
+        amt, ts = _f(r.get("amount")) or 0.0, r.get("date")
+        if not ts or amt < min_usd or now_ts - int(ts) > days * 86400 or int(ts) > now_ts + 86400:
+            continue
+        out.append({"event": "{} exploit".format(r.get("name")), "category": "defi_exploit", "ts": int(ts),
+                    "amount_usd": round(amt, 0), "chains": (r.get("chain") or [])[:4],
+                    "classification": r.get("classification"), "bridge": bool(r.get("bridgeHack")),
+                    "impact": "high" if amt >= 5e7 else ("medium" if amt >= 1e7 else "low")})
+    out.sort(key=lambda x: x["ts"], reverse=True)
+    return out[:12]
+
+
+def event_risk_level(upcoming: List[Dict], recent: List[Dict], now_ts: int) -> Tuple[str, List[str]]:
+    why: List[str] = []
+    level = 0
+    for e in upcoming:
+        h = (e["ts"] - now_ts) / 3600
+        if e["impact"] == "high" and h <= 48:
+            level = max(level, 2)
+            why.append("{} in {:.0f}h".format(e["event"], h))
+        elif e["impact"] == "medium" and h <= 48:
+            level = max(level, 1)
+            why.append("{} in {:.0f}h".format(e["event"], h))
+    for e in recent:
+        age = (now_ts - e["ts"]) / 3600
+        if age <= 72 and e["impact"] in ("high", "medium"):
+            level = max(level, 2 if e["impact"] == "high" else 1)
+            why.append("{} (${:.0f}M) {:.0f}h ago".format(e["event"], e["amount_usd"] / 1e6, age))
+    return ["normal", "elevated", "high"][level], why
+
+
+def build_event_risk() -> Dict:
+    now_ts = int(time.time())
+    errors: Dict[str, str] = {}
+    fomc: List[Dict] = []
+    try:
+        req = urllib.request.Request(FOMC_URL, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            fomc = [e for e in parse_fomc_html(resp.read().decode("utf-8", "replace")) if e["ts"] > now_ts - 3600]
+    except Exception as exc:  # noqa: BLE001
+        errors["fomc"] = str(exc)[:120]
+    hacks: List[Dict] = []
+    try:
+        hacks = recent_hacks(_http_get_json("https://api.llama.fi/hacks", timeout=15), now_ts)
+    except Exception as exc:  # noqa: BLE001
+        errors["hacks"] = str(exc)[:120]
+    if len(errors) == 2:
+        raise RuntimeError("all event sources failed: {}".format(errors))
+    upcoming = sorted(fomc[:4] + option_expiries(now_ts), key=lambda e: e["ts"])
+    for e in upcoming:
+        e["hours_until"] = round((e["ts"] - now_ts) / 3600, 1)
+        e["utc"] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(e["ts"]))
+    for e in hacks:
+        e["utc_date"] = time.strftime("%Y-%m-%d", time.gmtime(e["ts"]))
+    level, why = event_risk_level(upcoming, hacks, now_ts)
+    nxt = next((e for e in upcoming if e["impact"] == "high"), None)
+    return {"feed": "event_risk", "sources": ["federalreserve.gov", "deribit expiry rule", "defillama hacks"],
+            "risk_level": level, "why": why,
+            "next_high_impact": {"event": nxt["event"], "utc": nxt["utc"], "hours_until": nxt["hours_until"]} if nxt else None,
+            "upcoming": upcoming, "recent_exploits_30d": hacks, "source_errors": errors,
+            "note": ("risk_level: high = high-impact event within 48h or exploit >= $50M in the last 72h; "
+                     "elevated = medium-impact. A schedule, not a forecast. Token unlocks not included.")}
+
+
+# ─────────────────────────────────────────────────────────────
+# DUTCH ENERGY PRICES (3.7.0, source changed in 3.12.0): hourly Dutch day-ahead electricity from the
+# Energy-Charts API (Fraunhofer ISE; data CC BY 4.0 Bundesnetzagentur | SMARD.de), plus the cheapest windows
+# for EV charging, heat pumps or home batteries. EnergyZero (no published licence) and its gas price were dropped.
+# Wholesale prices: a consumer pays these plus energy tax and the supplier's markup.
+# ─────────────────────────────────────────────────────────────
+
+
+def _eu_dst(ts: int) -> bool:
+    """EU summer time: last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC."""
+    import calendar as _cal
+    y = time.gmtime(ts).tm_year
+
+    def last_sunday(mo: int) -> int:
+        last = _cal.monthrange(y, mo)[1]
+        return last - ((_cal.weekday(y, mo, last) + 1) % 7)
+
+    start = _cal.timegm((y, 3, last_sunday(3), 1, 0, 0))
+    end = _cal.timegm((y, 10, last_sunday(10), 1, 0, 0))
+    return start <= ts < end
+
+
+def ams_local(ts: int) -> str:
+    off = 2 if _eu_dst(ts) else 1
+    return time.strftime("%Y-%m-%d %H:%M", time.gmtime(ts + off * 3600)) + (" CEST" if off == 2 else " CET")
+
+
+def ams_midnight_utc(ts: int) -> int:
+    """UTC timestamp of 00:00 Amsterdam time on the local day containing ts."""
+    off = 2 if _eu_dst(ts) else 1
+    loc = ts + off * 3600
+    return loc - loc % 86400 - off * 3600
+
+
+def _iso_ts(s: str) -> int:
+    import calendar as _cal
+    return _cal.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))
+
+
+def cheapest_window(rows: List[Dict], hours: int, from_ts: int) -> Optional[Dict]:
+    """Cheapest run of `hours` consecutive hourly prices starting at or after from_ts (current hour counts)."""
+    r = [x for x in rows if x["ts"] + 3600 > from_ts]
+    best = None
+    for i in range(0, len(r) - hours + 1):
+        win = r[i:i + hours]
+        if any(win[j + 1]["ts"] - win[j]["ts"] != 3600 for j in range(hours - 1)):
+            continue
+        avg = sum(x["eur_kwh"] for x in win) / hours
+        if best is None or avg < best["avg_eur_kwh"]:
+            best = {"hours": hours, "start_utc": win[0]["utc"], "start_local": win[0]["local"],
+                    "end_local": ams_local(win[-1]["ts"] + 3600), "avg_eur_kwh": round(avg, 5)}
+    return best
+
+
+def nl_energy_summary(elec_raw: List[Dict], gas_price: Optional[float], now_ts: int) -> Dict[str, Any]:
+    rows = []
+    for x in elec_raw:
+        try:
+            ts, pr = _iso_ts(x["readingDate"]), float(x["price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        rows.append({"ts": ts, "utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(ts)), "local": ams_local(ts),
+                     "eur_kwh": round(pr, 5), "eur_kwh_incl_vat": round(pr * 1.21, 5)})
+    rows = sorted({r["ts"]: r for r in rows}.values(), key=lambda r: r["ts"])
+    if not rows:
+        raise RuntimeError("no Dutch electricity prices returned")
+    midnight = ams_midnight_utc(now_ts)
+    today = [r for r in rows if midnight <= r["ts"] < midnight + 86400]
+    tomorrow = [r for r in rows if midnight + 86400 <= r["ts"] < midnight + 2 * 86400]
+    cur = next((r for r in rows if r["ts"] <= now_ts < r["ts"] + 3600), None)
+
+    def stats(rs: List[Dict]) -> Optional[Dict]:
+        if not rs:
+            return None
+        v = [r["eur_kwh"] for r in rs]
+        lo, hi = min(rs, key=lambda r: r["eur_kwh"]), max(rs, key=lambda r: r["eur_kwh"])
+        return {"avg_eur_kwh": round(sum(v) / len(v), 5), "min_eur_kwh": lo["eur_kwh"], "min_at_local": lo["local"],
+                "max_eur_kwh": hi["eur_kwh"], "max_at_local": hi["local"], "hours": len(v),
+                "negative_hours": sum(1 for p in v if p < 0)}
+
+    upcoming = [r for r in rows if r["ts"] + 3600 > now_ts]
+    st = stats(today)
+    level = None
+    if cur and st and st["max_eur_kwh"] > st["min_eur_kwh"]:
+        pos = (cur["eur_kwh"] - st["min_eur_kwh"]) / (st["max_eur_kwh"] - st["min_eur_kwh"])
+        level = "cheap" if pos < 0.33 else ("expensive" if pos > 0.67 else "normal")
+    return {
+        "feed": "nl_energy", "market": "NL day-ahead (EPEX), wholesale", "unit": "EUR per kWh, excl. VAT",
+        "now": {"local": cur["local"], "eur_kwh": cur["eur_kwh"], "eur_kwh_incl_vat": cur["eur_kwh_incl_vat"],
+                "vs_today": level} if cur else None,
+        "today": st, "tomorrow": stats(tomorrow), "tomorrow_published": bool(tomorrow),
+        "cheapest_windows": [w for w in (cheapest_window(rows, h, now_ts) for h in (1, 2, 3, 4)) if w],
+        "most_expensive_upcoming": sorted(upcoming, key=lambda r: r["eur_kwh"], reverse=True)[:3],
+        "hourly": [{k: r[k] for k in ("utc", "local", "eur_kwh", "eur_kwh_incl_vat")} for r in rows],
+        "gas_today_eur_m3": round(gas_price, 5) if gas_price is not None else None,
+        "attribution": "Energy-Charts (Fraunhofer ISE); data CC BY 4.0 Bundesnetzagentur | SMARD.de",
+        "note": ("Wholesale NL day-ahead prices (hourly averages). Consumers on a dynamic contract pay these plus "
+                 "energy tax and supplier markup. Tomorrow's prices usually appear after about 13:00 Amsterdam time. "
+                 "Use cheapest_windows to schedule EV charging, heat pumps, home batteries or appliances."),
+    }
+
+
+NL_EC_MAX_AGE_SEC = 3600
+
+
+def ec_hourly_rows(unix: List[int], prices: List[Any]) -> List[Dict]:
+    """Energy-Charts 15-min (or hourly) EUR/MWh -> hourly EUR/kWh rows in the shape nl_energy_summary reads."""
+    buckets: Dict[int, List[float]] = {}
+    for t, p in zip(unix or [], prices or []):
+        if p is None:
+            continue
+        try:
+            buckets.setdefault(int(t) - int(t) % 3600, []).append(float(p))
+        except (TypeError, ValueError):
+            continue
+    return [{"readingDate": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(h)),
+             "price": round(sum(v) / len(v) / 1000.0, 6)} for h, v in sorted(buckets.items())]
+
+
+def _nl_prices_ec(now_ts: int) -> List[Dict]:
+    c = _EU_ZONES.get("NL") or {}
+    if not (c.get("unix") and now_ts - c.get("ts", 0) < NL_EC_MAX_AGE_SEC):
+        raw = _http_get_json(ENERGY_CHARTS + "?" + urllib.parse.urlencode({"bzn": "NL"}), timeout=10) or {}
+        if not (raw.get("unix_seconds") and raw.get("price")):
+            raise RuntimeError("no Dutch electricity prices returned")
+        c = {"ts": now_ts, "unix": raw["unix_seconds"], "price": raw["price"],
+             "license": str(raw.get("license_info") or "")[:200]}
+        _EU_ZONES["NL"] = c
+    if not eu_license_ok(c.get("license", "")):
+        raise RuntimeError("Dutch price source no longer states an open licence; not reselling")
+    return ec_hourly_rows(c["unix"], c["price"])
+
+
+def build_nl_energy() -> Dict:
+    now_ts = int(time.time())
+    out = nl_energy_summary(_nl_prices_ec(now_ts), None, now_ts)
+    out.pop("gas_today_eur_m3", None)
+    return out
+
+
+# ─────────────────────────────────────────────────────────────
+# NL ENERGY COST PER APPLIANCE (3.9.0): what a typical household task costs now vs in the cheapest and
+# priciest window, for a dynamic contract. A calculation on public wholesale prices, not advice.
+# Tax and supplier markup are ASSUMPTIONS (env-overridable) and are echoed in the output.
+# ─────────────────────────────────────────────────────────────
+NL_TAX_EUR_KWH_EX_VAT = float(os.getenv("NL_TAX_EUR_KWH_EX_VAT", "0.09161"))   # 0.11085 incl. VAT, ANWB 2026 (first bracket)
+NL_MARKUP_EUR_KWH_EX_VAT = float(os.getenv("NL_MARKUP_EUR_KWH_EX_VAT", "0.02"))  # typical dynamic-contract markup, assumed
+NL_VAT = 0.21
+NL_PROFILES = [
+    {"key": "washing_machine", "label": "Washing machine cycle", "kwh": 1.0, "hours": 2},
+    {"key": "dishwasher", "label": "Dishwasher cycle", "kwh": 1.2, "hours": 3},
+    {"key": "ev_charge_10kwh", "label": "EV charge, 10 kWh", "kwh": 10.0, "hours": 3},
+    {"key": "ev_charge_30kwh", "label": "EV charge, 30 kWh", "kwh": 30.0, "hours": 8},
+    {"key": "heat_pump_boost", "label": "Heat pump boost, 6 kWh", "kwh": 6.0, "hours": 3},
+    {"key": "home_battery_charge", "label": "Home battery charge, 8 kWh", "kwh": 8.0, "hours": 4},
+]
+
+
+def profile_costs(rows: List[Dict], now_ts: int, tax: float, markup: float, vat: float = NL_VAT) -> List[Dict]:
+    """Cost in EUR (all-in incl. VAT) per profile: starting now, cheapest window, priciest window ahead."""
+    r = [x for x in rows if x["ts"] + 3600 > now_ts]
+    out = []
+    for p in NL_PROFILES:
+        h, per_h = p["hours"], p["kwh"] / p["hours"]
+        wins = []
+        for i in range(0, len(r) - h + 1):
+            win = r[i:i + h]
+            if any(win[j + 1]["ts"] - win[j]["ts"] != 3600 for j in range(h - 1)):
+                continue
+            cost = sum(per_h * (x["eur_kwh"] + tax + markup) * (1 + vat) for x in win)
+            wins.append((cost, win))
+        if not wins:
+            continue
+        first, lo, hi = wins[0], min(wins, key=lambda w: w[0]), max(wins, key=lambda w: w[0])
+
+        def desc(w: Tuple[float, List[Dict]]) -> Dict:
+            return {"start_local": w[1][0]["local"], "end_local": ams_local(w[1][-1]["ts"] + 3600),
+                    "cost_eur": round(w[0], 3)}
+        out.append({"key": p["key"], "label": p["label"], "kwh": p["kwh"], "hours": h,
+                    "start_now": desc(first), "cheapest": desc(lo), "priciest": desc(hi),
+                    "saving_vs_now_eur": round(first[0] - lo[0], 3)})
+    return out
+
+
+# 3.44.0 (ops review 2026-12-09): free Dutch page "stroomprijs vandaag", server-rendered from the same cached
+# nl-energy answer as the paid feed (no extra upstream call). Humans find it by search; it points agents to the feed.
+def stroomprijs_page() -> str:
+    data, _ = _cached("nl_energy", 900, build_nl_energy)
+    e = lambda x: html_escape(str(x))
+    allin = lambda p: (p + NL_TAX_EUR_KWH_EX_VAT + NL_MARKUP_EUR_KWH_EX_VAT) * (1 + NL_VAT)
+    ct = lambda p: "{:.1f}".format(p * 100).replace(".", ",")
+    now, st, tm = data.get("now") or {}, data.get("today") or {}, data.get("tomorrow")
+    base = PUBLIC_BASE_URL or ""
+    rows = ""
+    for r in data.get("hourly", []):
+        rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            e(r["local"]), ct(r["eur_kwh"]), ct(r["eur_kwh_incl_vat"]), ct(allin(r["eur_kwh"])))
+    wins = "".join("<li>{} uur vanaf {}: gemiddeld {} ct/kWh (kaal, excl. btw)</li>".format(
+        e(w.get("hours")), e(w.get("start_local")), ct(float(w.get("avg_eur_kwh") or 0))) for w in data.get("cheapest_windows", []))
+    nowline = ("<p class=big>Nu ({}): <b>{} ct/kWh</b> kaal excl. btw, {} ct incl. btw, ongeveer <b>{} ct</b> all-in op een "
+               "dynamisch contract. Ten opzichte van vandaag: {}.</p>").format(
+        e(now.get("local")), ct(now["eur_kwh"]), ct(now["eur_kwh_incl_vat"]), ct(allin(now["eur_kwh"])),
+        {"cheap": "goedkoop", "normal": "gemiddeld", "expensive": "duur"}.get(now.get("vs_today"), "onbekend")) if now else ""
+    day = ("<p>Vandaag: gemiddeld {} ct, laagste {} ct om {}, hoogste {} ct om {}, {} uur met negatieve prijs.</p>").format(
+        ct(st["avg_eur_kwh"]), ct(st["min_eur_kwh"]), e(st["min_at_local"]), ct(st["max_eur_kwh"]), e(st["max_at_local"]),
+        e(st["negative_hours"])) if st else ""
+    tom = ("<p>Morgen: gemiddeld {} ct, laagste {} ct om {}.</p>".format(ct(tm["avg_eur_kwh"]), ct(tm["min_eur_kwh"]),
+                                                                        e(tm["min_at_local"])) if tm else
+           "<p>De prijzen van morgen verschijnen meestal na 13:00.</p>")
+    ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset", "name": "Stroomprijs vandaag (NL day-ahead)",
+                     "description": "Dynamische stroomprijs per uur in Nederland voor vandaag en morgen, met goedkoopste uren.",
+                     "inLanguage": "nl", "isAccessibleForFree": True, "license": "https://creativecommons.org/licenses/by/4.0/",
+                     "creator": {"@type": "Organization", "name": "Energy-Charts (Fraunhofer ISE) / SMARD"},
+                     "distribution": [{"@type": "DataDownload", "encodingFormat": "application/json",
+                                       "contentUrl": base + "/v1/nl-energy"}]})
+    return ('<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            "<title>Stroomprijs vandaag per uur (dynamisch) | goedkoopste uren</title>"
+            '<meta name="description" content="Dynamische stroomprijs vandaag en morgen per uur in Nederland: nu, gemiddeld, goedkoopste '
+            'uren en all-in schatting. Elk kwartier bijgewerkt, gratis.">'
+            '<link rel="canonical" href="{base}/stroomprijs-vandaag"><script type="application/ld+json">{ld}</script>'
+            "<style>body{{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45}}"
+            "table{{border-collapse:collapse;width:100%;font-size:.9rem}}td,th{{padding:.2rem .4rem;border-bottom:1px solid #ddd;text-align:right}}"
+            "td:first-child,th:first-child{{text-align:left}}.big{{font-size:1.15rem}}.note{{font-size:.85rem;color:#555}}</style></head><body>"
+            "<h1>Stroomprijs vandaag</h1>{nowline}{day}{tom}<h2>Goedkoopste uren</h2><ul>{wins}</ul>"
+            "<h2>Prijs per uur (ct/kWh)</h2><table><tr><th>Uur</th><th>Kaal</th><th>Incl. btw</th><th>All-in schatting</th></tr>{rows}</table>"
+            '<p class="note">Kaal = groothandelsprijs NL day-ahead (EPEX). All-in schatting = kaal + energiebelasting {tax} + '
+            "opslag leverancier {mk} (aanname), plus 21% btw; je eigen contract kan afwijken. Geen advies. "
+            "Bron: Energy-Charts (Fraunhofer ISE), data CC BY 4.0 Bundesnetzagentur | SMARD.de.</p>"
+            '<h2>Voor ontwikkelaars en AI-agents</h2><p>Dezelfde data als JSON: <a href="{base}/v1/nl-energy">/v1/nl-energy</a> '
+            "(x402, USDC op Base; probeer gratis met header <code>X-Trial: 1</code>). Goedkoopste moment per apparaat: "
+            '<a href="{base}/v1/nl-energy-cost">/v1/nl-energy-cost</a>. Alle feeds: <a href="{base}/llms.txt">llms.txt</a>. '
+            "Data missen? <code>POST {base}/requests</code> met <code>{{\"want\": \"...\"}}</code> (gratis).</p></body></html>").format(
+        base=e(base), ld=ld.replace("</", "<\\/"), nowline=nowline, day=day, tom=tom, wins=wins, rows=rows,
+        tax="{:.4f}".format(NL_TAX_EUR_KWH_EX_VAT).replace(".", ","), mk="{:.2f}".format(NL_MARKUP_EUR_KWH_EX_VAT).replace(".", ","))
+
+
+def build_nl_energy_cost() -> Dict:
+    base = build_nl_energy()
+    now_ts = int(time.time())
+    rows = []
+    for x in base["hourly"]:
+        ts = _iso_ts(x["utc"].replace("Z", ":00"))
+        rows.append({"ts": ts, "local": x["local"], "eur_kwh": x["eur_kwh"]})
+    return {
+        "feed": "nl_energy_cost", "unit": "EUR, all-in incl. 21% VAT, electricity only",
+        "assumptions": {"energy_tax_eur_kwh_ex_vat": NL_TAX_EUR_KWH_EX_VAT,
+                        "supplier_markup_eur_kwh_ex_vat": NL_MARKUP_EUR_KWH_EX_VAT,
+                        "contract": "dynamic (hourly day-ahead price)", "fixed_costs_excluded": True},
+        "now_local": ams_local(now_ts), "tomorrow_published": base.get("tomorrow_published"),
+        "profiles": profile_costs(rows, now_ts, NL_TAX_EUR_KWH_EX_VAT, NL_MARKUP_EUR_KWH_EX_VAT),
+        "note": ("Calculated from NL day-ahead prices (Energy-Charts; CC BY 4.0 Bundesnetzagentur | SMARD.de). Energy tax and supplier markup are "
+                 "stated assumptions; grid fees and fixed costs are excluded. Information only, not advice."),
+    }
+
+
+def build_nl_energy_cost_summary() -> Dict:
+    """FREE daily summary of the paid NL energy-cost feed: same public source, no x402 needed.
+    Only the current price, the cheapest 3h window today and a few headline task costs."""
+    full = build_nl_energy_cost()
+    # profile_costs returns a list; keep the headline fields only, small and stable for agents
+    keep = [{"key": p.get("key"), "label": p.get("label"), "kwh": p.get("kwh"),
+             "start_now": p.get("start_now"), "cheapest": p.get("cheapest"),
+             "saving_vs_now_eur": p.get("saving_vs_now_eur")}
+            for p in (full.get("profiles") or []) if isinstance(p, dict)]
+    return {
+        "feed": "nl_energy_cost_summary", "free": True,
+        "now_local": full.get("now_local"), "tomorrow_published": full.get("tomorrow_published"),
+        "headline_tasks": keep,
+        "paid_full_feed": "/v1/nl-energy-cost",
+        "note": full.get("note"),
+    }
+# EU ENERGY, EU WEATHER WARNINGS, NS TRAINS, NETHERLANDS TODAY (3.9.0)
+# EU day-ahead prices: Energy-Charts API (Fraunhofer ISE; data CC BY 4.0, Bundesnetzagentur | SMARD.de).
+# Weather warnings: MeteoAlarm legacy Atom feeds (CC BY 4.0 equivalent, attribution meteoalarm.org).
+# Trains: NS public API, only when NS_API_KEY is set on the NAS (free key from apiportal.ns.nl).
+# ─────────────────────────────────────────────────────────────
+ENERGY_CHARTS = os.getenv("ENERGY_CHARTS_API", "https://api.energy-charts.info/price")
+EU_ZONES = [z.strip() for z in os.getenv(
+    "EU_ENERGY_ZONES", "NL,BE,DE-LU,FR,AT,CH,PL,CZ,DK1,DK2,NO2,SE3,SE4,FI,ES,PT,IT-North,HU,SI,EE").split(",") if z.strip()]
+METEOALARM = "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-{}"
+WARN_COUNTRIES = [c.strip() for c in os.getenv(
+    "WARN_COUNTRIES", "netherlands,belgium,germany,france,austria,switzerland,poland,denmark,"
+                      "spain,italy,united-kingdom,sweden,norway,finland,portugal,czechia").split(",") if c.strip()]
+NS_API_KEY = os.getenv("NS_API_KEY", "")
+NS_DISRUPTIONS = os.getenv("NS_DISRUPTIONS_URL", "https://gateway.apiportal.ns.nl/disruptions/v3")
+
+
+def zone_summary(unix: List[int], prices: List[Any], now_ts: int) -> Optional[Dict[str, Any]]:
+    """Per bidding zone: now, today stats, cheapest 3h block ahead (15-min or hourly input, EUR/MWh in, EUR/kWh out)."""
+    pts = [(int(t), float(p)) for t, p in zip(unix or [], prices or []) if p is not None]
+    if not pts:
+        return None
+    pts.sort()
+    step = (pts[1][0] - pts[0][0]) if len(pts) > 1 else 3600
+    cur = next((p for t, p in pts if t <= now_ts < t + step), None)
+    vals = [p for _, p in pts]
+    ahead = [(t, p) for t, p in pts if t + step > now_ts]
+    n = max(1, int(3 * 3600 / step))
+    best = None
+    for i in range(0, len(ahead) - n + 1):
+        avg = sum(p for _, p in ahead[i:i + n]) / n
+        if best is None or avg < best[1]:
+            best = (ahead[i][0], avg)
+    return {"now_eur_kwh": round(cur / 1000, 5) if cur is not None else None,
+            "avg_eur_kwh": round(sum(vals) / len(vals) / 1000, 5),
+            "min_eur_kwh": round(min(vals) / 1000, 5), "max_eur_kwh": round(max(vals) / 1000, 5),
+            "negative_slots": sum(1 for v in vals if v < 0), "resolution_min": int(step / 60),
+            "cheapest_3h_start_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(best[0])) if best else None,
+            "cheapest_3h_avg_eur_kwh": round(best[1] / 1000, 5) if best else None}
+
+
+# Energy-Charts rate-limits hard (HTTP 429 after a few calls a minute, tested 2026-11-29), and day-ahead prices
+# change only once a day. So a slow background refresher fetches one zone every EU_ZONE_GAP_SEC and keeps each
+# zone for EU_ZONE_MAX_AGE_SEC; the paid feed only reads that cache.
+EU_ZONE_GAP_SEC = int(os.getenv("EU_ZONE_GAP_SEC", "60"))
+EU_ZONE_MAX_AGE_SEC = int(os.getenv("EU_ZONE_MAX_AGE_SEC", str(3 * 3600)))
+_EU_ZONES: Dict[str, Dict[str, Any]] = {}   # zone -> {"ts", "unix", "price"}
+_EU_ERRORS: Dict[str, str] = {}
+
+
+def eu_zone_refresh_one(fetch=None, now: Optional[float] = None) -> Optional[str]:
+    """Refresh the stalest zone that is older than the max age. Returns the zone refreshed (or None)."""
+    fetch = fetch or (lambda z: _http_get_json(ENERGY_CHARTS + "?" + urllib.parse.urlencode({"bzn": z}), timeout=10))
+    now = now if now is not None else time.time()
+    due = sorted((_EU_ZONES.get(z, {}).get("ts", 0), z) for z in EU_ZONES)
+    ts, z = due[0]
+    if now - ts < EU_ZONE_MAX_AGE_SEC:
+        return None
+    try:
+        raw = fetch(z) or {}
+        if raw.get("unix_seconds") and raw.get("price"):
+            _EU_ZONES[z] = {"ts": now, "unix": raw["unix_seconds"], "price": raw["price"],
+                            "license": str(raw.get("license_info") or "")[:200]}
+            _EU_ERRORS.pop(z, None)
+        else:
+            _EU_ZONES.setdefault(z, {})["ts"] = now - EU_ZONE_MAX_AGE_SEC + 600  # retry in 10 min
+    except Exception as exc:  # noqa: BLE001
+        _EU_ERRORS[z] = str(exc)[:80]
+        _EU_ZONES.setdefault(z, {})["ts"] = now - EU_ZONE_MAX_AGE_SEC + 300  # back off 5 min
+    return z
+
+
+def _eu_refresher_loop() -> None:
+    time.sleep(20)
+    while True:
+        try:
+            eu_zone_refresh_one()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(EU_ZONE_GAP_SEC)
+
+
+def eu_license_ok(text: str) -> bool:
+    """Only resell zones whose source states an open licence that allows commercial reuse (CC BY / CC0)."""
+    t = (text or "").upper().replace("-", " ")
+    return "CC BY" in t or "CC0" in t or "CREATIVECOMMONS.ORG/LICENSES/BY" in t.replace(" ", "")
+
+
+def build_eu_energy() -> Dict:
+    now_ts = int(time.time())
+    zones: Dict[str, Any] = {}
+    excluded: List[str] = []
+    for z in EU_ZONES:
+        c = _EU_ZONES.get(z) or {}
+        if c.get("unix") and not eu_license_ok(c.get("license", "")):
+            excluded.append(z)
+            continue
+        if c.get("unix"):
+            sm = zone_summary(c["unix"], c["price"], now_ts)
+            if sm:
+                sm["fetched_utc"] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(c["ts"]))
+                zones[z] = sm
+    if not zones:
+        raise RuntimeError("EU prices are still loading after a restart; retry in a few minutes")
+    now_rank = sorted([(v["now_eur_kwh"], k) for k, v in zones.items() if v["now_eur_kwh"] is not None])
+    return {"feed": "eu_energy", "unit": "EUR per kWh, wholesale day-ahead, excl. taxes",
+            "zones": zones, "zones_loaded": len(zones), "zones_total": len(EU_ZONES),
+            "cheapest_now": [k for _, k in now_rank[:3]], "priciest_now": [k for _, k in now_rank[-3:][::-1]],
+            "spread_now_eur_kwh": round(now_rank[-1][0] - now_rank[0][0], 5) if len(now_rank) > 1 else None,
+            "source_errors": dict(_EU_ERRORS),
+            "excluded_no_open_licence": excluded,
+            "licences": sorted({(_EU_ZONES.get(z) or {}).get("license", "") for z in zones}),
+            "attribution": "Energy-Charts (Fraunhofer ISE); data CC BY 4.0 Bundesnetzagentur | SMARD.de",
+            "note": "Day-ahead wholesale per bidding zone. Consumers pay taxes and supplier markups on top."}
+
+
+# Free, no-cut, wallet-direct directories (agent402.tools/sell: $0 listing, 0% cut, no signup; Cinderwright: URL-only).
+# One POST of our public origin, once per release; result kept in DATA_DIR so restarts don't repeat it.
+DIRECTORY_REGISTER = [u for u in os.getenv(
+    "DIRECTORY_REGISTER", "https://agent402.tools/api/index/register,https://api.ideafactorylab.org/submit").split(",") if u]
+
+
+def _register_directories_once() -> None:
+    time.sleep(120)  # let the public URL answer first; the directory probes it
+    if not PUBLIC_BASE_URL or not PUBLIC_BASE_URL.startswith("https://"):
+        return
+    mark = os.path.join(DATA_DIR, "directory-register.json")
+    try:
+        done = json.load(open(mark, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        done = {}
+    for url in DIRECTORY_REGISTER:
+        if done.get(url, {}).get("version") == VERSION:
+            continue
+        try:
+            body, _ = _http_post(url, {"origin": PUBLIC_BASE_URL, "url": PUBLIC_BASE_URL}, timeout=20)
+            done[url] = {"version": VERSION, "at": int(time.time()), "reply": str(body)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            done[url] = {"version": None, "at": int(time.time()), "error": str(exc)[:200]}
+    try:
+        with open(mark, "w", encoding="utf-8") as fh:
+            json.dump(done, fh)
+    except OSError:
+        pass
+
+
+def start_eu_refresher() -> None:
+    if ARCHIVE_ON:
+        threading.Thread(target=_register_directories_once, name="dir-register", daemon=True).start()
+    if ARCHIVE_ON:  # same rule: never in the updater's test instance
+        threading.Thread(target=_eu_refresher_loop, name="eu-energy", daemon=True).start()
+
+
+_CAP = "{urn:oasis:names:tc:emergency:cap:1.2}"
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def parse_meteoalarm(xml_text: Any, now_ts: int) -> List[Dict[str, Any]]:
+    """Stream-parse a MeteoAlarm legacy Atom feed (Germany's is ~3 MB). Skips expired and cancelled warnings and
+    the duplicate entries the feed repeats per geocode. Accepts str, bytes or a file-like object."""
+    import io
+    if isinstance(xml_text, str):
+        src = io.BytesIO(xml_text.encode("utf-8"))
+    elif isinstance(xml_text, bytes):
+        src = io.BytesIO(xml_text)
+    else:
+        src = xml_text
+    out, seen = [], set()
+    for _ev, e in ET.iterparse(src, events=("end",)):
+        if e.tag != _ATOM + "entry":
+            continue
+
+        def g(tag: str) -> str:
+            el = e.find(_CAP + tag)
+            return (el.text or "").strip() if el is not None and el.text else ""
+        title = (e.findtext(_ATOM + "title") or "").strip()
+        exp, ident, area = g("expires"), g("identifier"), g("areaDesc")
+        event, sev, onset, mtype = g("event"), g("severity"), g("onset"), g("message_type")
+        e.clear()  # free memory: read every field above first
+        key = (ident or title, area)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            exp_ts = _iso_ts(exp) if exp else None
+        except ValueError:
+            exp_ts = None
+        if (exp_ts is not None and exp_ts < now_ts) or mtype.lower() == "cancel":
+            continue
+        colour = next((c for c in ("Red", "Orange", "Yellow", "Green") if title.startswith(c)), None)
+        out.append({"area": area, "event": event, "level": colour, "severity": sev,
+                    "onset_utc": onset[:16] + "Z" if onset else None,
+                    "expires_utc": exp[:16] + "Z" if exp else None})
+    return out
+
+
+def build_eu_warnings() -> Dict:
+    now_ts = int(time.time())
+    countries: Dict[str, Any] = {}
+    errors: Dict[str, str] = {}
+    for c in WARN_COUNTRIES:
+        try:
+            req = urllib.request.Request(METEOALARM.format(c), headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                ws = parse_meteoalarm(resp, now_ts)
+            rank = {"Red": 3, "Orange": 2, "Yellow": 1}
+            top = max((rank.get(w["level"] or "", 0) for w in ws), default=0)
+            countries[c] = {"active_warnings": len(ws), "highest_level": {3: "red", 2: "orange", 1: "yellow"}.get(top, "none"),
+                            "events": sorted({w["event"] for w in ws if w["event"]})[:10],
+                            "warnings": sorted(ws, key=lambda w: -rank.get(w["level"] or "", 0))[:15]}
+        except Exception as exc:  # noqa: BLE001
+            errors[c] = str(exc)[:80]
+        time.sleep(0.3)
+    if not countries:
+        raise RuntimeError("no warnings feeds: {}".format(errors))
+    return {"feed": "eu_warnings", "countries": countries, "source_errors": errors,
+            "attribution": "MeteoAlarm (meteoalarm.org), national weather services; CC BY 4.0 terms",
+            "note": "Active official weather warnings per country (yellow/orange/red). Times in UTC."}
+
+
+def ns_disruption_rows(raw: Any) -> List[Dict[str, Any]]:
+    items = raw if isinstance(raw, list) else (raw or {}).get("payload") or (raw or {}).get("disruptions") or []
+    out = []
+    for d in items:
+        if not isinstance(d, dict) or d.get("isActive") is False:
+            continue
+        stations = []
+        for ps in d.get("publicationSections") or []:
+            for st in ((ps.get("section") or {}).get("stations") or []):
+                nm = st.get("name") or st.get("stationCode")
+                if nm and nm not in stations:
+                    stations.append(nm)
+        out.append({"type": d.get("type"), "title": d.get("title"),
+                    "start": d.get("start"), "end": d.get("end"),
+                    "impact": (d.get("impact") or {}).get("value") if isinstance(d.get("impact"), dict) else d.get("impact"),
+                    "expected_duration": (d.get("expectedDuration") or {}).get("description")
+                    if isinstance(d.get("expectedDuration"), dict) else None,
+                    "stations": stations[:8]})
+    return out
+
+
+def fetch_ns_disruptions() -> Optional[List[Dict[str, Any]]]:
+    if not NS_API_KEY:
+        return None
+    raw = _http_get_json(NS_DISRUPTIONS + "?isActive=true", timeout=10,
+                         headers={"Ocp-Apim-Subscription-Key": NS_API_KEY})
+    return ns_disruption_rows(raw)
+
+
+def build_ns_trains() -> Dict:
+    rows = fetch_ns_disruptions()
+    if rows is None:
+        raise RuntimeError("NS key not configured on this server yet")
+    kinds: Dict[str, int] = {}
+    for r in rows:
+        kinds[r["type"] or "UNKNOWN"] = kinds.get(r["type"] or "UNKNOWN", 0) + 1
+    return {"feed": "ns_trains", "active": len(rows), "by_type": kinds, "disruptions": rows[:40],
+            "attribution": "NS (Nederlandse Spoorwegen) public API",
+            "note": "Active Dutch rail disruptions, maintenance and calamities (DISRUPTION / MAINTENANCE / CALAMITY)."}
+
+
+def build_nl_today() -> Dict:
+    out: Dict[str, Any] = {"feed": "nl_today", "errors": {}}
+    try:
+        e, _ = _cached("nl_energy", 900, build_nl_energy)
+        out["energy"] = {"now": e.get("now"), "today": e.get("today"),
+                         "cheapest_windows": e.get("cheapest_windows"), "tomorrow_published": e.get("tomorrow_published")}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["energy"] = str(exc)[:100]
+    try:
+        req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            ws = parse_meteoalarm(resp, int(time.time()))
+        out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15]}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["weather"] = str(exc)[:100]
+    try:
+        rows = fetch_ns_disruptions()
+        out["trains"] = {"active": len(rows), "disruptions": rows[:20]} if rows is not None else {"status": "not configured yet"}
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["trains"] = str(exc)[:100]
+    if len(out["errors"]) >= 3:
+        raise RuntimeError("all NL sources failed: {}".format(out["errors"]))
+    out["note"] = ("One call for a Dutch day: power prices and cheapest hours, official weather warnings (KNMI via "
+                   "MeteoAlarm) and NS rail disruptions. Sources: Energy-Charts (CC BY 4.0 SMARD), MeteoAlarm (CC BY 4.0), NS API.")
+    return out
+
+
+# ─────────────────────────────────────────────────────────────
+# PAYMENTS (3.9.0): "can I pay or transfer now?" Only sources whose robots.txt allows automated reads
+# (checked 2026-11-29): Mollie and SumUp status, ECB euro reference rates, and the TARGET2/SEPA closing-day
+# rule. Klarna, Wise, Pay.nl and MultiSafepay disallow bots, so they are left out. No open iDEAL status source.
+# ─────────────────────────────────────────────────────────────
+PAY_STATUS_SOURCES = [
+    {"name": "Mollie", "url": "https://status.mollie.com/api/v2/summary.json", "kind": "mollie"},
+    {"name": "SumUp", "url": "https://status.sumup.com/api/v2/summary.json", "kind": "statuspage"},
+]
+ECB_FX = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+
+
+def _easter(y: int) -> Tuple[int, int]:
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m_ = (a + 11 * h + 22 * l) // 451
+    mo = (h + l - 7 * m_ + 114) // 31
+    return mo, ((h + l - 7 * m_ + 114) % 31) + 1
+
+
+def target2_closed_days(y: int) -> List[str]:
+    """TARGET2 (euro payments, SEPA settlement) closes on weekends and these days."""
+    import datetime as _dt
+    em, ed = _easter(y)
+    easter = _dt.date(y, em, ed)
+    days = [_dt.date(y, 1, 1), easter - _dt.timedelta(days=2), easter + _dt.timedelta(days=1),
+            _dt.date(y, 5, 1), _dt.date(y, 12, 25), _dt.date(y, 12, 26)]
+    return [d.isoformat() for d in sorted(days)]
+
+
+def next_settlement_days(now_ts: int, n: int = 3) -> Dict[str, Any]:
+    import datetime as _dt
+    today = _dt.datetime.utcfromtimestamp(now_ts).date()
+    closed = set(target2_closed_days(today.year) + target2_closed_days(today.year + 1))
+
+    def is_open(d: Any) -> bool:
+        return d.weekday() < 5 and d.isoformat() not in closed
+    nxt, d = [], today + _dt.timedelta(days=1)
+    while len(nxt) < n:
+        if is_open(d):
+            nxt.append(d.isoformat())
+        d += _dt.timedelta(days=1)
+    upcoming_closed = sorted(x for x in closed if x >= today.isoformat())[:4]
+    return {"today_is_settlement_day": is_open(today), "next_settlement_days": nxt,
+            "upcoming_target2_holidays": upcoming_closed,
+            "note": "SEPA Instant runs 24/7; regular SEPA credit transfers settle on TARGET2 days only."}
+
+
+def parse_status(kind: str, raw: Dict) -> Dict[str, Any]:
+    if kind == "mollie":
+        st = str(((raw or {}).get("page") or {}).get("status") or "").upper()
+        return {"ok": st == "UP", "status": st.lower() or "unknown", "incidents": []}
+    st = (raw or {}).get("status") or {}
+    ind = st.get("indicator") or "unknown"
+    inc = [{"name": i.get("name"), "status": i.get("status"), "impact": i.get("impact"),
+            "since": i.get("created_at")} for i in (raw or {}).get("incidents") or []][:5]
+    return {"ok": ind == "none", "status": st.get("description") or ind, "indicator": ind, "incidents": inc}
+
+
+def parse_ecb_fx(xml_text: str) -> Dict[str, Any]:
+    root = ET.fromstring(xml_text)
+    date, rates = None, {}
+    for el in root.iter():
+        if el.tag.endswith("Cube"):
+            if el.get("time"):
+                date = el.get("time")
+            if el.get("currency") and el.get("rate"):
+                rates[el.get("currency")] = float(el.get("rate"))
+    return {"date": date, "base": "EUR", "rates": rates}
+
+
+def build_payments() -> Dict:
+    now_ts = int(time.time())
+    out: Dict[str, Any] = {"feed": "payments", "providers": {}, "errors": {}}
+    for src in PAY_STATUS_SOURCES:
+        try:
+            out["providers"][src["name"]] = parse_status(src["kind"], _http_get_json(src["url"], timeout=10))
+        except Exception as exc:  # noqa: BLE001
+            out["errors"][src["name"]] = str(exc)[:100]
+    try:
+        req = urllib.request.Request(ECB_FX, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            out["fx_eur"] = parse_ecb_fx(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:  # noqa: BLE001
+        out["errors"]["ecb"] = str(exc)[:100]
+    out["settlement"] = next_settlement_days(now_ts)
+    bad = [k for k, v in out["providers"].items() if not v.get("ok")]
+    out["summary"] = ("all checked providers report normal" if out["providers"] and not bad
+                      else ("issues at: " + ", ".join(bad)) if bad else "provider status unavailable")
+    out["note"] = ("Payment provider status (Mollie, SumUp), ECB euro reference rates and euro settlement days. "
+                   "Provider pages that disallow automated reads are not included.")
+    return out
+
+
+ECB_FX_HIST = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
+ECB_FX_ATTRIBUTION = "Source: European Central Bank euro foreign exchange reference rates (reuse permitted with source acknowledgement)."
+_CCY_RE = re.compile(r"^[A-Z]{3}$")
+
+
+def parse_ecb_hist(xml_text: str) -> List[Tuple[str, Dict[str, float]]]:
+    """ECB 90-day history -> [(date, {ccy: rate per 1 EUR})], newest first, EUR added as 1.0."""
+    root = ET.fromstring(xml_text)
+    days = []
+    for el in root.iter():
+        if el.tag.endswith("Cube") and el.get("time"):
+            rates = {"EUR": 1.0}
+            for c in el:
+                if c.get("currency") and c.get("rate"):
+                    rates[c.get("currency")] = float(c.get("rate"))
+            days.append((el.get("time"), rates))
+    days.sort(key=lambda d: d[0], reverse=True)
+    return days
+
+
+def _build_fx_hist() -> Dict:
+    req = urllib.request.Request(ECB_FX_HIST, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        days = parse_ecb_hist(resp.read().decode("utf-8", "replace"))
+    if not days:
+        raise RuntimeError("ECB history empty")
+    return {"days": days}
+
+
+def validate_fx_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    """Optional: no query = all ECB rates vs EUR. ?from=USD&to=JPY (either side defaults to EUR), optional amount."""
+    if not query:
+        return {}, ""
+    out: Dict[str, str] = {}
+    for k, v in query.items():
+        if k not in ("from", "to", "amount"):
+            return None, "Unknown parameter '{}'. Optional: from, to (ISO codes like USD, JPY) and amount".format(k[:40])
+        if len(v) != 1 or not v[0].strip():
+            return None, "Parameter '{}' must be given once, with a value".format(k)
+        out[k] = v[0].strip()
+    for k in ("from", "to"):
+        if k in out:
+            out[k] = out[k].upper()
+            if not _CCY_RE.match(out[k]):
+                return None, "{} must be a 3-letter ISO currency code like USD, GBP or JPY".format(k)
+    if "from" not in out and "to" not in out:
+        return None, "Give from and/or to (the missing side defaults to EUR)"
+    out.setdefault("from", "EUR")
+    out.setdefault("to", "EUR")
+    if out["from"] == out["to"]:
+        return None, "from and to must differ"
+    if "amount" in out:
+        try:
+            a = float(out["amount"])
+        except ValueError:
+            return None, "amount must be a number"
+        if not (0 < a < 1e15) or a != a:
+            return None, "amount must be a positive number"
+        out["amount"] = repr(a)
+    return out, ""
+
+
+def _fx_pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
+    return round((new / old - 1) * 100, 3) if new and old else None
+
+
+def build_fx_query(params: Dict[str, str]) -> Dict:
+    hist, _ = _cached("ecb_fx_hist", 1800, _build_fx_hist)
+    days = hist["days"]
+    if not params:
+        date, latest = days[0]
+        prev = days[1][1] if len(days) > 1 else {}
+        return {"feed": "fx", "base": "EUR", "date": date,
+                "rates": {c: {"rate": r, "change_1d_pct": _fx_pct(r, prev.get(c))}
+                          for c, r in sorted(latest.items()) if c != "EUR"},
+                "currencies": len(latest) - 1,
+                "usage": "Add ?from=USD&to=JPY (&amount=100) for one pair with 1d/7d/30d change and 90-day range.",
+                "attribution": ECB_FX_ATTRIBUTION}
+    f, t = params["from"], params["to"]
+    known = sorted(days[0][1])
+    for c in (f, t):
+        if c not in days[0][1]:
+            raise ValueError("Unknown currency {}. ECB publishes: {}".format(c, ", ".join(known)))
+
+    def cross(rates: Dict[str, float]) -> Optional[float]:
+        return rates[t] / rates[f] if f in rates and t in rates else None
+    series = [(d, cross(r)) for d, r in days]
+    series = [(d, v) for d, v in series if v]
+    date, rate = series[0]
+
+    def ago(n: int) -> Optional[float]:
+        return series[n][1] if len(series) > n else None
+    vals = [v for _, v in series]
+    lo, hi = min(vals), max(vals)
+    out = {"feed": "fx", "from": f, "to": t, "date": date, "rate": round(rate, 6),
+           "inverse": round(1 / rate, 6),
+           "change_1d_pct": _fx_pct(rate, ago(1)), "change_7d_pct": _fx_pct(rate, ago(5)),
+           "change_30d_pct": _fx_pct(rate, ago(21)),
+           "range_90d": {"low": round(lo, 6), "high": round(hi, 6), "days": len(vals),
+                         "position_pct": round((rate - lo) / (hi - lo) * 100, 1) if hi > lo else None},
+           "note": "ECB reference rate, set around 16:00 CET on TARGET2 days; cross rates computed via EUR. "
+                   "Changes count ECB publishing days (7d = 5, 30d = 21).",
+           "attribution": ECB_FX_ATTRIBUTION}
+    if "amount" in params:
+        a = float(params["amount"])
+        out["amount"] = a
+        out["converted"] = round(a * rate, 6)
+    return out
+
+
+def build_global_market() -> Dict:
+    """Total mcap, volume, dominance (incl. stablecoin dominance)."""
+    raw = _cg_get("/global", timeout=8)
+    data = raw.get("data") or {}
+    dom = data.get("market_cap_percentage") or {}
+    stable_dom = sum(_f(dom.get(k)) or 0 for k in ("usdt", "usdc", "dai", "usde"))
+    return {
+        "feed": "global_market",
+        "source": "coingecko",
+        "active_cryptocurrencies": data.get("active_cryptocurrencies"),
+        "markets": data.get("markets"),
+        "total_market_cap_usd": (data.get("total_market_cap") or {}).get("usd"),
+        "total_volume_24h_usd": (data.get("total_volume") or {}).get("usd"),
+        "market_cap_percentage": dom,
+        "btc_dominance_pct": round(_f(dom.get("btc")) or 0, 2),
+        "eth_dominance_pct": round(_f(dom.get("eth")) or 0, 2),
+        "stablecoin_dominance_pct": round(stable_dom, 2),  # rising = risk-off / cash on sidelines
+        "market_cap_change_24h_pct": data.get("market_cap_change_percentage_24h_usd"),
+        "updated_at": data.get("updated_at"),
+        "note": "BTC + stablecoin dominance and total mcap are classic regime inputs.",
+    }
+
+
+def _evm_gas(rpc_url: str) -> Dict:
+    block = int(_rpc(rpc_url, "eth_blockNumber", []) or "0x0", 16)
+    gas_gwei = round(int(_rpc(rpc_url, "eth_gasPrice", []) or "0x0", 16) / 1e9, 4)
+    out: Dict[str, Any] = {"latest_block": block, "gas_price_gwei": gas_gwei}
+    try:
+        fh = _rpc(rpc_url, "eth_feeHistory", ["0x5", "latest", [10, 50, 90]]) or {}
+        base_fees = fh.get("baseFeePerGas") or []
+        rewards = fh.get("reward") or []
+        if base_fees:
+            out["next_base_fee_gwei"] = round(int(base_fees[-1], 16) / 1e9, 4)
+        if rewards:
+            for i, label in enumerate(("low", "medium", "high")):
+                col = [int(r[i], 16) for r in rewards if len(r) > i]
+                if col:
+                    out["priority_fee_{}_gwei".format(label)] = round(statistics.median(col) / 1e9, 4)
+        ratios = fh.get("gasUsedRatio") or []
+        if ratios:
+            out["avg_block_utilization"] = round(sum(ratios) / len(ratios), 3)
+    except Exception:
+        pass
+    return out
+
+
+def _evm_gas_any(urls: List[str]) -> Dict:
+    """First RPC that answers wins; raises with every error if none does."""
+    errs = []
+    for u in urls:
+        try:
+            out = _evm_gas(u)
+            if out.get("latest_block"):
+                return out
+            errs.append("{}: empty answer".format(u))
+        except Exception as e:  # try the next public RPC
+            errs.append("{}: {}".format(u, e))
+    raise RuntimeError("; ".join(errs) or "no Ethereum RPC configured")
+
+
+def build_gas_pulse() -> Dict:
+    """Ethereum (EIP-1559 detail) + Base + Sui gas for execution agents."""
+    res, errs = _parallel({
+        "evm": lambda: _evm_gas_any(EVM_RPCS),
+        "base": lambda: _evm_gas(BASE_RPC),
+        "sui": lambda: _rpc(SUI_RPC, "suix_getReferenceGasPrice", []),
+    }, workers=3)
+    if "evm" not in res:
+        raise RuntimeError("Ethereum RPC failed: {}".format(errs.get("evm")))
+    return {
+        "feed": "gas_pulse",
+        "evm": res["evm"],
+        "base": res.get("base"),
+        "sui": {"reference_gas_price_mist": res.get("sui")},
+        "errors": errs or None,
+    }
+
+
+def build_btc_network() -> Dict:
+    """Bitcoin fee market, mempool backlog, difficulty adjustment, hashrate."""
+    res, errs = _parallel({
+        "fees": lambda: _http_get_json(MEMPOOL_API + "/v1/fees/recommended"),
+        "mempool": lambda: _http_get_json(MEMPOOL_API + "/mempool"),
+        "difficulty": lambda: _http_get_json(MEMPOOL_API + "/v1/difficulty-adjustment"),
+        "hashrate": lambda: _http_get_json(MEMPOOL_API + "/v1/mining/hashrate/3d"),
+    }, workers=4)
+    if "fees" not in res:
+        raise RuntimeError("mempool.space fees failed: {}".format(errs.get("fees")))
+
+    fees, mp = res["fees"], res.get("mempool") or {}
+    diff, hr = res.get("difficulty") or {}, res.get("hashrate") or {}
+    vsize = _f(mp.get("vsize"))
+    total_fee = _f(mp.get("total_fee"))
+    hashrate = _f(hr.get("currentHashrate"))
+    return {
+        "feed": "btc_network",
+        "source": "mempool.space",
+        "fees_sat_vb": {
+            "fastest": fees.get("fastestFee"),
+            "half_hour": fees.get("halfHourFee"),
+            "hour": fees.get("hourFee"),
+            "economy": fees.get("economyFee"),
+            "minimum": fees.get("minimumFee"),
+        },
+        "mempool": {
+            "tx_count": mp.get("count"),
+            "vsize_vb": vsize,
+            "blocks_to_clear": round(vsize / 1_000_000, 1) if vsize else None,
+            "total_fees_btc": round(total_fee / 1e8, 4) if total_fee else None,
+        },
+        "difficulty": {
+            "epoch_progress_pct": diff.get("progressPercent"),
+            "estimated_change_pct": diff.get("difficultyChange"),
+            "remaining_blocks": diff.get("remainingBlocks"),
+            "estimated_retarget_ms": diff.get("estimatedRetargetDate"),
+        },
+        "hashrate_ehs": round(hashrate / 1e18, 2) if hashrate else None,
+        "errors": errs or None,
+    }
+
+
+def build_trending() -> Dict:
+    """What retail is searching for right now — narrative / attention signal."""
+    raw = _cg_get("/search/trending", timeout=8)
+    coins = []
+    for c in (raw.get("coins") or [])[:15]:
+        it = c.get("item") or {}
+        d = it.get("data") or {}
+        coins.append({
+            "id": it.get("id"),
+            "symbol": (it.get("symbol") or "").upper(),
+            "name": it.get("name"),
+            "market_cap_rank": it.get("market_cap_rank"),
+            "price_usd": _f(d.get("price")),
+            "change_24h_pct": _f((d.get("price_change_percentage_24h") or {}).get("usd")),
+            "market_cap": d.get("market_cap"),
+            "volume_24h": d.get("total_volume"),
+        })
+    categories = []
+    for cat in (raw.get("categories") or [])[:8]:
+        d = cat.get("data") or {}
+        categories.append({
+            "name": cat.get("name"),
+            "market_cap_change_1h_pct": _f(cat.get("market_cap_1h_change")),
+            "market_cap_change_24h_pct": _f((d.get("market_cap_change_percentage_24h") or {}).get("usd")),
+        })
+    return {
+        "feed": "trending",
+        "source": "coingecko",
+        "coins": coins,
+        "categories": categories,
+        "note": "Most-searched coins and hottest categories. Attention often leads flows.",
+    }
+
+
+# ─────────────────────────────────────────────────────────────
+# PREMIUM FEEDS (cross-venue / multi-call / derived)
+# ─────────────────────────────────────────────────────────────
+
+def _venue_binance() -> Dict[str, Dict]:
+    raw = _http_get_json("https://fapi.binance.com/fapi/v1/premiumIndex", timeout=8)
+    intervals = _binance_funding_intervals()
+    wanted = {b + "USDT": b for b in MAJORS}
+    out = {}
+    for item in raw:
+        base = wanted.get(item.get("symbol"))
+        if not base:
+            continue
+        rate = _f(item.get("lastFundingRate")) or 0.0
+        h = intervals.get(item["symbol"], 8)
+        out[base] = {
+            "funding_rate": rate,
+            "interval_h": h,
+            "annualized_pct": _annualize(rate, h),
+            "mark_price": _f(item.get("markPrice")),
+        }
+    return out
+
+
+def _venue_bybit() -> Dict[str, Dict]:
+    raw = _http_get_json("https://api.bybit.com/v5/market/tickers?category=linear", timeout=8)
+    wanted = {b + "USDT": b for b in MAJORS}
+    out = {}
+    for item in (raw.get("result") or {}).get("list") or []:
+        base = wanted.get(item.get("symbol"))
+        if not base:
+            continue
+        rate = _f(item.get("fundingRate")) or 0.0
+        h = int(_f(item.get("fundingIntervalHour")) or 8)
+        out[base] = {
+            "funding_rate": rate,
+            "interval_h": h,
+            "annualized_pct": _annualize(rate, h),
+            "mark_price": _f(item.get("markPrice")),
+            "open_interest_usd": _f(item.get("openInterestValue")),
+            "volume_24h_usd": _f(item.get("turnover24h")),
+        }
+    return out
+
+
+def _venue_hyperliquid() -> Dict[str, Dict]:
+    raw = _http_post_json("https://api.hyperliquid.xyz/info", {"type": "metaAndAssetCtxs"}, timeout=8)
+    universe = (raw[0] or {}).get("universe") or []
+    ctxs = raw[1] or []
+    wanted = set(MAJORS)
+    out = {}
+    for meta, ctx in zip(universe, ctxs):
+        base = meta.get("name")
+        if base not in wanted:
+            continue
+        rate = _f(ctx.get("funding")) or 0.0
+        mark = _f(ctx.get("markPx"))
+        oi = _f(ctx.get("openInterest"))
+        out[base] = {
+            "funding_rate": rate,
+            "interval_h": 1,
+            "annualized_pct": _annualize(rate, 1),
+            "mark_price": mark,
+            "open_interest_usd": round(oi * mark, 0) if oi is not None and mark else None,
+            "volume_24h_usd": _f(ctx.get("dayNtlVlm")),
+        }
+    return out
+
+
+def build_funding_arb() -> Dict:
+    """Same asset, three venues: where is funding cheapest / richest right now?"""
+    venues, errors = _parallel({
+        "binance": _venue_binance,
+        "bybit": _venue_bybit,
+        "hyperliquid": _venue_hyperliquid,
+    }, workers=3)
+    if not venues:
+        raise RuntimeError("All funding venues failed: {}".format(errors))
+
+    assets: Dict[str, Dict] = {}
+    for base in MAJORS:
+        per_venue = {v: d[base] for v, d in venues.items() if base in d}
+        if not per_venue:
+            continue
+        entry: Dict[str, Any] = {"venues": per_venue}
+        ois = [x.get("open_interest_usd") for x in per_venue.values() if x.get("open_interest_usd")]
+        entry["open_interest_usd_tracked"] = round(sum(ois), 0) if ois else None
+        anns = {v: x["annualized_pct"] for v, x in per_venue.items()}
+        entry["avg_annualized_pct"] = round(sum(anns.values()) / len(anns), 2)
+        if len(anns) >= 2:
+            lo_v = min(anns, key=anns.get)
+            hi_v = max(anns, key=anns.get)
+            entry["spread_annualized_pct"] = round(anns[hi_v] - anns[lo_v], 2)
+            entry["long_on"] = lo_v    # pay / receive the least as a long
+            entry["short_on"] = hi_v   # collect the most as a short
+        assets[base] = entry
+
+    opps = sorted(
+        [
+            {"asset": a, "spread_annualized_pct": e["spread_annualized_pct"],
+             "long_on": e["long_on"], "short_on": e["short_on"]}
+            for a, e in assets.items() if "spread_annualized_pct" in e
+        ],
+        key=lambda x: x["spread_annualized_pct"],
+        reverse=True,
+    )
+    return {
+        "feed": "funding_arb",
+        "sources": sorted(venues.keys()),
+        "venue_errors": errors or None,
+        "assets": assets,
+        "top_opportunities": opps[:5],
+        "note": ("Gross annualized funding spread between venues, normalized for each venue's interval "
+                 "(Hyperliquid = 1h). Excludes fees, slippage, margin cost and funding changes."),
+    }
+
+
+def _binance_positioning(base: str) -> Dict:
+    sym = base + "USDT"
+    root = "https://fapi.binance.com/futures/data"
+
+    def last(path: str, limit: int = 1) -> List[Dict]:
+        rows = _http_get_json("{}/{}?symbol={}&period=1h&limit={}".format(root, path, sym, limit), timeout=6)
+        return sorted(rows or [], key=lambda r: int(r.get("timestamp") or 0))
+
+    g = last("globalLongShortAccountRatio")
+    t = last("topLongShortPositionRatio")
+    tk = last("takerlongshortRatio")
+    oi = last("openInterestHist", limit=25)
+
+    out: Dict[str, Any] = {}
+    if g:
+        out["global_long_short_ratio"] = _f(g[-1].get("longShortRatio"))
+        out["global_long_pct"] = round((_f(g[-1].get("longAccount")) or 0) * 100, 2)
+    if t:
+        out["top_trader_long_short_ratio"] = _f(t[-1].get("longShortRatio"))
+    if tk:
+        r = _f(tk[-1].get("buySellRatio"))
+        out["taker_buy_sell_ratio_1h"] = r
+        if r is not None:
+            out["taker_bias"] = "buy" if r > 1.05 else "sell" if r < 0.95 else "neutral"
+    if len(oi) >= 2:
+        v_now, v_old = _f(oi[-1].get("sumOpenInterestValue")), _f(oi[0].get("sumOpenInterestValue"))
+        c_now, c_old = _f(oi[-1].get("sumOpenInterest")), _f(oi[0].get("sumOpenInterest"))
+        out["open_interest_usd"] = round(v_now, 0) if v_now else None
+        out["oi_change_24h_pct"] = _pct_change(v_now, v_old)
+        contracts_chg = _pct_change(c_now, c_old)
+        out["oi_contracts_change_24h_pct"] = contracts_chg  # strips out price effect
+        if contracts_chg is not None:
+            out["oi_signal"] = (
+                "leverage_building" if contracts_chg > 3
+                else "deleveraging" if contracts_chg < -3
+                else "stable"
+            )
+    # Retail vs smart-money divergence: retail long-heavy while top traders are not
+    g_r, t_r = out.get("global_long_short_ratio"), out.get("top_trader_long_short_ratio")
+    if g_r and t_r:
+        out["retail_vs_top_divergence"] = round(g_r - t_r, 3)
+    return out
+
+
+def build_positioning() -> Dict:
+    """Who is long, who is short, and is leverage building — Binance futures."""
+    res, errs = _parallel({b: (lambda b=b: _binance_positioning(b)) for b in POSITIONING_MAJORS}, workers=6)
+    if not res:
+        raise RuntimeError("Positioning fetch failed: {}".format(errs))
+    return {
+        "feed": "positioning",
+        "source": "binance_futures",
+        "period": "1h",
+        "assets": res,
+        "errors": errs or None,
+        "note": ("Long/short ratios (all accounts vs top traders), taker flow, 24h OI change. "
+                 "oi_contracts_change strips price moves so it reflects new leverage."),
+    }
+
+
+def build_stablecoins() -> Dict:
+    """Stablecoin supply = dry powder entering/leaving crypto. Plus depeg alerts."""
+    raw = _http_get_json("https://stablecoins.llama.fi/stablecoins?includePrices=true", timeout=12)
+    rows = []
+    tot = {"now": 0.0, "d": 0.0, "w": 0.0, "m": 0.0}
+    for a in raw.get("peggedAssets") or []:
+        if a.get("pegType") != "peggedUSD":
+            continue
+        cur = _f((a.get("circulating") or {}).get("peggedUSD")) or 0.0
+        d = _f((a.get("circulatingPrevDay") or {}).get("peggedUSD"))
+        w = _f((a.get("circulatingPrevWeek") or {}).get("peggedUSD"))
+        m = _f((a.get("circulatingPrevMonth") or {}).get("peggedUSD"))
+        d, w, m = (cur if d is None else d), (cur if w is None else w), (cur if m is None else m)
+        tot["now"] += cur
+        tot["d"] += d
+        tot["w"] += w
+        tot["m"] += m
+        rows.append({
+            "symbol": a.get("symbol"),
+            "name": a.get("name"),
+            "mechanism": a.get("pegMechanism"),
+            "supply_usd": round(cur, 0),
+            "change_1d_pct": _pct_change(cur, d),
+            "change_7d_pct": _pct_change(cur, w),
+            "change_30d_pct": _pct_change(cur, m),
+            "price": _f(a.get("price")),
+        })
+    del raw
+
+    rows.sort(key=lambda r: r["supply_usd"], reverse=True)
+    depegs = [
+        {"symbol": r["symbol"], "price": r["price"], "supply_usd": r["supply_usd"],
+         "deviation_pct": round((r["price"] - 1) * 100, 3)}
+        for r in rows
+        if r["supply_usd"] >= 100_000_000 and r["price"] is not None and abs(r["price"] - 1) > 0.005
+    ]
+    return {
+        "feed": "stablecoins",
+        "source": "defillama",
+        "total_supply_usd": round(tot["now"], 0),
+        "change_1d_usd": round(tot["now"] - tot["d"], 0),
+        "change_7d_usd": round(tot["now"] - tot["w"], 0),
+        "change_7d_pct": _pct_change(tot["now"], tot["w"], 3),
+        "change_30d_pct": _pct_change(tot["now"], tot["m"], 3),
+        "top": rows[:12],
+        "depeg_alerts": depegs,
+        "note": "Growing stablecoin supply = fresh liquidity. Depeg alert = >0.5% off peg with >$100M supply.",
+    }
+
+
+def _llama_overview(kind: str, data_type: str) -> Dict:
+    return _http_get_json(
+        "https://api.llama.fi/overview/{}?excludeTotalDataChart=true"
+        "&excludeTotalDataChartBreakdown=true&dataType={}".format(kind, data_type),
+        timeout=12,
+    )
+
+
+def build_dex_volume() -> Dict:
+    """Onchain trading activity — total DEX volume + leaders."""
+    raw = _llama_overview("dexs", "dailyVolume")
+    protos = [p for p in raw.get("protocols") or [] if _f(p.get("total24h"))]
+    protos.sort(key=lambda p: _f(p.get("total24h")) or 0, reverse=True)
+    total24 = _f(raw.get("total24h")) or 0
+    top = [{
+        "name": p.get("displayName") or p.get("name"),
+        "volume_24h_usd": round(_f(p.get("total24h")) or 0, 0),
+        "share_pct": round((_f(p.get("total24h")) or 0) / total24 * 100, 2) if total24 else None,
+        "change_1d_pct": _f(p.get("change_1d")),
+        "change_7d_pct": _f(p.get("change_7d")),
+        "chains": (p.get("chains") or [])[:4],
+    } for p in protos[:12]]
+    return {
+        "feed": "dex_volume",
+        "source": "defillama",
+        "total_24h_usd": round(total24, 0),
+        "total_7d_usd": _f(raw.get("total7d")),
+        "change_1d_pct": _f(raw.get("change_1d")),
+        "change_7d_pct": _f(raw.get("change_7d")),
+        "change_30d_pct": _f(raw.get("change_1m")),
+        "top_protocols": top,
+    }
+
+
+def build_fees_revenue() -> Dict:
+    """Which protocols actually make money — fundamentals for token agents."""
+    res, errs = _parallel({
+        "fees": lambda: _llama_overview("fees", "dailyFees"),
+        "revenue": lambda: _llama_overview("fees", "dailyRevenue"),
+    }, workers=2)
+    if "fees" not in res:
+        raise RuntimeError("DefiLlama fees failed: {}".format(errs.get("fees")))
+    rev_by_name = {
+        p.get("name"): _f(p.get("total24h"))
+        for p in (res.get("revenue") or {}).get("protocols") or []
+    }
+    protos = [p for p in res["fees"].get("protocols") or [] if _f(p.get("total24h"))]
+    protos.sort(key=lambda p: _f(p.get("total24h")) or 0, reverse=True)
+    top = []
+    for p in protos[:15]:
+        fees24 = _f(p.get("total24h")) or 0
+        rev24 = rev_by_name.get(p.get("name"))
+        top.append({
+            "name": p.get("displayName") or p.get("name"),
+            "category": p.get("category"),
+            "fees_24h_usd": round(fees24, 0),
+            "revenue_24h_usd": round(rev24, 0) if rev24 is not None else None,
+            "take_rate_pct": round(rev24 / fees24 * 100, 1) if rev24 is not None and fees24 else None,
+            "fees_7d_usd": _f(p.get("total7d")),
+            "change_7d_pct": _f(p.get("change_7d")),
+        })
+    return {
+        "feed": "fees_revenue",
+        "source": "defillama",
+        "total_fees_24h_usd": _f(res["fees"].get("total24h")),
+        "total_revenue_24h_usd": _f((res.get("revenue") or {}).get("total24h")),
+        "top_protocols": top,
+        "errors": errs or None,
+        "note": "Fees = paid by users. Revenue = kept by protocol/holders. take_rate = revenue / fees.",
+    }
+
+
+def build_yields() -> Dict:
+    """Best stablecoin yields in pools with real size, with spike detection (heavy feed)."""
+    raw = _http_get_json("https://yields.llama.fi/pools", timeout=25)
+    pools = raw.get("data") or []
+    del raw
+
+    stable, large = [], []
+    for p in pools:
+        tvl = _f(p.get("tvlUsd")) or 0
+        apy = _f(p.get("apy"))
+        if tvl < 10_000_000 or apy is None or apy <= 0 or apy > 200:
+            continue
+        mean30 = _f(p.get("apyMean30d"))
+        row = {
+            "pool_id": p.get("pool"),
+            "project": p.get("project"),
+            "chain": p.get("chain"),
+            "symbol": p.get("symbol"),
+            "tvl_usd": round(tvl, 0),
+            "apy": round(apy, 2),
+            "apy_base": _f(p.get("apyBase")),
+            "apy_reward": _f(p.get("apyReward")),
+            "apy_mean_30d": round(mean30, 2) if mean30 is not None else None,
+            "apy_change_7d": _f(p.get("apyPct7D")),
+            "il_risk": p.get("ilRisk"),
+            # Spike = current APY > 2x its 30d mean; often temporary incentives
+            "spike": bool(mean30 and apy > 2 * mean30),
+        }
+        if p.get("stablecoin"):
+            stable.append(row)
+        large.append(row)
+    del pools
+
+    stable.sort(key=lambda r: r["apy"], reverse=True)
+    large.sort(key=lambda r: r["tvl_usd"], reverse=True)
+    sustained = [r for r in stable if not r["spike"]]
+    return {
+        "feed": "yields",
+        "source": "defillama",
+        "filters": "tvl >= $10M, 0 < apy <= 200%",
+        "top_stablecoin_yields": stable[:15],
+        "top_sustained_stablecoin_yields": sustained[:10],
+        "largest_pools": large[:10],
+        "note": "spike=true means APY is >2x its 30-day mean (often temporary rewards). Not risk-rated.",
+    }
+
+
+# ─────────────────────────────────────────────────────────────
+# 3.41.0 /v1/yields parameters (person "Build the updates", 2026-12-08):
+#  ?protocol=aave|compound&chain=base|arbitrum|ethereum : lending safety answer for USDC, read on-chain via free public
+#    RPC (no DefiLlama): supply APR/APY, utilization, available liquidity, supply-cap headroom, a 7-day "safe to park"
+#    label with confidence and evidence. $0.01.
+#  ?pool=ETH-USDC[&chain=] : pool entry check: expected 7-day impermanent loss from 30-day price volatility
+#    (E[IL] ~ sigma^2 * T / 8 for a 50/50 constant-product pool), fee APR vs reward APR, TVL, label. $0.02.
+#    Pool APRs come from the cached /v1/yields pool list (DefiLlama, under consent review); IL is our own math on
+#    Binance daily closes.
+# Morpho is not offered yet: its vault/market addresses could not be verified from here.
+# ─────────────────────────────────────────────────────────────
+LEND_RPCS = {
+    "ethereum": [u for u in dict.fromkeys([EVM_RPC, "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://1rpc.io/eth"]) if u],
+    "base": [u for u in dict.fromkeys([BASE_RPC, "https://base-rpc.publicnode.com", "https://base.drpc.org"]) if u],
+    "arbitrum": [u for u in dict.fromkeys([os.getenv("ARB_RPC_URL", "https://arb1.arbitrum.io/rpc"),
+                                           "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org"]) if u],
+}
+LEND_USDC = {"ethereum": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "base": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+             "arbitrum": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"}
+AAVE_POOL = {"ethereum": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2", "base": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
+             "arbitrum": "0x794a61358D6845594F94dc1DB02A252b5b4814aD"}
+COMET_USDC = {"ethereum": "0xc3d688B66703497DAA19211EEdff47f25384cdc3", "base": "0xb125E6687d4313864e53df431d5425969c15Eb2F",
+              "arbitrum": "0x9c4ec768c28520B50860ea7a15bd7213a9fF58bf"}
+LEND_PROTOCOLS = ("aave", "compound")
+SECONDS_PER_YEAR = 31536000
+_SEL = {"getReserveData": "35ea6a75", "totalSupply": "18160ddd", "balanceOf": "70a08231",
+        "getUtilization": "7eb71131", "getSupplyRate": "d955759d", "totalBorrow": "8285ef40"}
+POOL_STABLES = {"USDC", "USDT", "DAI", "USDS", "USDE", "FDUSD", "PYUSD", "USDC.E", "LUSD", "GHO", "FRAX", "CRVUSD"}
+POOL_ALIASES = {"WETH": "ETH", "STETH": "ETH", "WSTETH": "ETH", "CBETH": "ETH", "WEETH": "ETH", "WBTC": "BTC",
+                "CBBTC": "BTC", "TBTC": "BTC"}
+
+
+def _eth_call(chain: str, to: str, data: str) -> str:
+    last: Optional[Exception] = None
+    for url in LEND_RPCS[chain]:
+        try:
+            out = _rpc(url, "eth_call", [{"to": to, "data": data}, "latest"], timeout=8)
+            if isinstance(out, str) and out.startswith("0x") and len(out) > 2:
+                return out[2:]
+            last = RuntimeError("empty eth_call result")
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise RuntimeError("{} RPC failed: {}".format(chain, str(last)[:120]))
+
+
+def _addr_arg(a: str) -> str:
+    return a.lower().replace("0x", "").rjust(64, "0")
+
+
+def _words(hexdata: str) -> List[int]:
+    return [int(hexdata[i:i + 64], 16) for i in range(0, len(hexdata) - 63, 64)]
+
+
+def lend_label(util: float, avail_usd: float, cap_headroom_pct: Optional[float]) -> Tuple[str, str]:
+    """safe_to_park | caution | withdrawal_risk, with the reason. Thresholds from the research write-up."""
+    if util > 0.95:
+        return "withdrawal_risk", "utilization above 95%: withdrawals can be blocked until borrowers repay"
+    reasons = []
+    if util > 0.85:
+        reasons.append("utilization {:.0f}% (85-95% = caution: rates and exit liquidity can swing)".format(util * 100))
+    if avail_usd < 1_000_000:
+        reasons.append("less than $1M available to withdraw")
+    if cap_headroom_pct is not None and cap_headroom_pct < 5:
+        reasons.append("supply cap almost full ({:.1f}% headroom): new deposits may be refused".format(cap_headroom_pct))
+    if reasons:
+        return "caution", "; ".join(reasons)
+    return "safe_to_park", "utilization below 85%, over $1M withdrawable" + (
+        ", supply cap headroom {:.0f}%".format(cap_headroom_pct) if cap_headroom_pct is not None else "")
+
+
+def aave_usdc(chain: str) -> Dict[str, Any]:
+    usdc = LEND_USDC[chain]
+    w = _words(_eth_call(chain, AAVE_POOL[chain], "0x" + _SEL["getReserveData"] + _addr_arg(usdc)))
+    if len(w) < 9:
+        raise RuntimeError("unexpected getReserveData shape")
+    config, liq_rate, atoken = w[0], w[2], "0x" + hex(w[8])[2:].rjust(40, "0")
+    decimals = (config >> 48) & 0xFF or 6
+    cap_tokens = (config >> 116) & ((1 << 36) - 1)
+    supply = _words(_eth_call(chain, atoken, "0x" + _SEL["totalSupply"]))[0] / 10 ** decimals
+    avail = _words(_eth_call(chain, usdc, "0x" + _SEL["balanceOf"] + _addr_arg(atoken)))[0] / 10 ** decimals
+    apr = liq_rate / 1e27
+    util = max(0.0, min(1.0, (supply - avail) / supply)) if supply > 0 else 0.0
+    head = round(100 * (1 - supply / cap_tokens), 2) if cap_tokens else None
+    return {"protocol": "aave-v3", "chain": chain, "asset": "USDC", "supply_apr_pct": round(apr * 100, 3),
+            "supply_apy_pct": round(100 * ((1 + apr / SECONDS_PER_YEAR) ** SECONDS_PER_YEAR - 1), 3),
+            "utilization_pct": round(util * 100, 2), "total_supplied_usd": round(supply), "available_usd": round(avail),
+            "supply_cap_usd": cap_tokens or None, "cap_headroom_pct": head,
+            "contracts": {"pool": AAVE_POOL[chain], "atoken": atoken}}
+
+
+def compound_usdc(chain: str) -> Dict[str, Any]:
+    comet, usdc = COMET_USDC[chain], LEND_USDC[chain]
+    u_raw = _words(_eth_call(chain, comet, "0x" + _SEL["getUtilization"]))[0]
+    rate = _words(_eth_call(chain, comet, "0x" + _SEL["getSupplyRate"] + hex(u_raw)[2:].rjust(64, "0")))[0]
+    supply = _words(_eth_call(chain, comet, "0x" + _SEL["totalSupply"]))[0] / 1e6
+    avail = _words(_eth_call(chain, usdc, "0x" + _SEL["balanceOf"] + _addr_arg(comet)))[0] / 1e6
+    apr = rate / 1e18 * SECONDS_PER_YEAR
+    return {"protocol": "compound-v3", "chain": chain, "asset": "USDC", "supply_apr_pct": round(apr * 100, 3),
+            "supply_apy_pct": round(100 * ((1 + apr / SECONDS_PER_YEAR) ** SECONDS_PER_YEAR - 1), 3),
+            "utilization_pct": round(u_raw / 1e16, 2), "total_supplied_usd": round(supply), "available_usd": round(avail),
+            "supply_cap_usd": None, "cap_headroom_pct": None, "contracts": {"comet": comet}}
+
+
+def build_lending_safety(protocol: str, chain: str) -> Dict[str, Any]:
+    r = (aave_usdc if protocol == "aave" else compound_usdc)(chain)
+    util = r["utilization_pct"] / 100
+    label, why = lend_label(util, r["available_usd"], r["cap_headroom_pct"])
+    sane = 0 <= r["supply_apr_pct"] < 50 and r["total_supplied_usd"] > 0
+    conf = 0.85 if sane else 0.4
+    if label == "caution":
+        conf -= 0.1
+    return {"feed": "yields", "query": {"protocol": protocol, "chain": chain}, "answer": {
+                "label": label, "confidence": round(conf, 2), "horizon": "7 days", "reason": why,
+                "supply_apy_pct": r["supply_apy_pct"]},
+            "evidence": r, "source": "on-chain read via public RPC (eth_call, latest block)",
+            "method": "utilization = (supplied - USDC held by the pool) / supplied; >95% withdrawal_risk, 85-95% or "
+                      "<$1M withdrawable or <5% cap headroom = caution. Not financial advice; smart-contract risk not rated."}
+
+
+def _closes(sym: str) -> List[float]:
+    if sym in POOL_STABLES:
+        return []
+    k = _http_get_json("https://api.binance.com/api/v3/klines?symbol={}USDT&interval=1d&limit=31".format(sym), timeout=10)
+    return [float(x[4]) for x in k if isinstance(x, list) and len(x) > 4]
+
+
+def expected_il_pct(sigma_daily: float, days: float = 7) -> float:
+    """E[IL] ~ sigma^2 * T / 8 for a 50/50 constant-product pool (sigma of the price ratio, T in days)."""
+    return round(100 * sigma_daily ** 2 * days / 8, 3)
+
+
+def ratio_sigma(a: List[float], b: List[float]) -> float:
+    if not a and not b:
+        return 0.0
+    n = min(len(a) if a else len(b), len(b) if b else len(a))
+    a = a[-n:] if a else [1.0] * n
+    b = b[-n:] if b else [1.0] * n
+    r = [math.log((a[i] / b[i]) / (a[i - 1] / b[i - 1])) for i in range(1, n)]
+    return statistics.pstdev(r) if len(r) > 2 else 0.0
+
+
+def _norm_sym(x: str) -> str:
+    x = x.upper()
+    return POOL_ALIASES.get(x, x)
+
+
+def build_pool_check(pool: str, chain: str = "") -> Dict[str, Any]:
+    a, b = [_norm_sym(t) for t in pool.split("-", 1)]
+    sig = ratio_sigma(_closes(a), _closes(b))
+    il7 = expected_il_pct(sig)
+    rows = []
+    try:
+        y = _cached("yields", 900, build_yields)[0]
+        seen = set()
+        for r in (y.get("largest_pools") or []) + (y.get("top_stablecoin_yields") or []) + (y.get("all_pools") or []):
+            toks = {_norm_sym(t) for t in str(r.get("symbol") or "").replace("/", "-").split("-")}
+            if {a, b} <= toks and (not chain or str(r.get("chain") or "").lower() == chain) and r.get("pool_id") not in seen:
+                seen.add(r.get("pool_id"))
+                rows.append(r)
+    except Exception:  # noqa: BLE001
+        pass
+    rows.sort(key=lambda r: r.get("tvl_usd") or 0, reverse=True)
+    best = rows[0] if rows else None
+    out: Dict[str, Any] = {"feed": "yields", "query": {"pool": "{}-{}".format(a, b), "chain": chain or None},
+                           "expected_il_7d_pct": il7, "price_ratio_vol_daily_pct": round(sig * 100, 3),
+                           "il_method": "E[IL] ~ sigma^2 x 7 / 8 (50/50 constant product), sigma = std of daily log "
+                                        "change of the price ratio over 30 days (Binance closes; stablecoins = $1)"}
+    if not best:
+        label, why, conf = ("unknown", "No pool with this pair and $10M+ TVL in the yields list; only the IL estimate "
+                            "is given.", 0.3)
+    else:
+        fee = best.get("apy_base") or 0.0
+        rew = best.get("apy_reward") or 0.0
+        fee7 = fee * 7 / 365
+        out["pool"] = {k: best.get(k) for k in ("project", "chain", "symbol", "tvl_usd", "apy", "apy_base",
+                                                "apy_reward", "apy_mean_30d", "spike")}
+        out["fees_7d_pct"] = round(fee7, 3)
+        out["reward_share_pct"] = round(100 * rew / (fee + rew), 1) if (fee + rew) > 0 else None
+        if fee7 < il7:
+            label, why = "avoid", "expected 7-day IL ({:.2f}%) exceeds 7-day fee income ({:.2f}%)".format(il7, fee7)
+        elif best.get("spike") or (out["reward_share_pct"] or 0) > 50:
+            label, why = "caution", "fees cover expected IL, but most yield is rewards or a temporary spike"
+        elif fee7 > 1.5 * il7:
+            label, why = "enter_ok", "7-day fees ({:.2f}%) clearly exceed expected IL ({:.2f}%)".format(fee7, il7)
+        else:
+            label, why = "caution", "fees only just cover expected IL"
+        conf = 0.6 if len(rows) == 1 else 0.55
+    out["answer"] = {"label": label, "confidence": conf, "horizon": "7 days", "reason": why}
+    out["sources"] = "IL: Binance daily closes; pool APRs: yields pool list (DefiLlama, consent requested)"
+    out["note"] = "Estimate, not financial advice; excludes smart-contract and depeg risk; concentrated-liquidity " \
+                  "ranges have higher IL than this 50/50 estimate."
+    return out
+
+
+def validate_yields_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    q = {k: (v[0] if v else "").strip().lower() for k, v in query.items()}
+    extra = set(q) - {"protocol", "chain", "pool"}
+    if extra:
+        return None, "Unknown parameter(s): " + ", ".join(sorted(extra)) + ". Use ?protocol=aave&chain=base or ?pool=ETH-USDC"
+    if not q:
+        return {}, ""
+    chain = q.get("chain", "")
+    if chain and chain not in LEND_RPCS:
+        return None, "chain must be base, arbitrum or ethereum"
+    if "protocol" in q:
+        if "pool" in q:
+            return None, "Use either protocol or pool, not both"
+        if q["protocol"] == "morpho":
+            return None, "morpho is not available yet; use aave or compound"
+        if q["protocol"] not in LEND_PROTOCOLS:
+            return None, "protocol must be aave or compound"
+        return {"protocol": q["protocol"], "chain": chain or "base"}, ""
+    if "pool" in q:
+        if not re.fullmatch(r"[a-z0-9.]{2,10}-[a-z0-9.]{2,10}", q["pool"]):
+            return None, "pool must look like ETH-USDC"
+        out = {"pool": q["pool"].upper()}
+        if chain:
+            out["chain"] = chain
+        return out, ""
+    return None, "Use ?protocol=aave&chain=base or ?pool=ETH-USDC (chain optional)"
+
+
+def build_yields_query(params: Dict[str, str]) -> Dict:
+    if not params:
+        return _cached("yields", 900, build_yields)[0]
+    if "protocol" in params:
+        return build_lending_safety(params["protocol"], params["chain"])
+    return build_pool_check(params["pool"], params.get("chain", ""))
+
+
+def yields_price(params: Dict[str, str]) -> str:
+    if not params:
+        return str(PRICE_OVERRIDE.get("/v1/yields", 5000))
+    return "20000" if "pool" in params else "10000"
+
+
+# ─────────────────────────────────────────────────────────────
+# BUNDLE: market regime (composite of other feeds, shares their cache)
+# ─────────────────────────────────────────────────────────────
+
+_REGIME_INPUTS = ["fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins",
+                  "crowding", "funding_arb", "lighter_depth"]
+REGIME_HORIZON = {"horizon": "24-72h", "valid_for_sec": 3600, "recheck_after_sec": 900,
+                  "why": "Inputs are 24h changes, 1h positioning and 7d stablecoin flows: a read for the next 1 to 3 days, not intraday."}
+
+
+def _regime_inputs() -> Tuple[Dict[str, Dict], Dict[str, int], Dict[str, str]]:
+    def get(key: str) -> Tuple[Dict, Dict]:
+        f = FEEDS_BY_KEY[key]
+        return _cached(key, f["ttl"], f["builder"])
+
+    res, errs = _parallel({k: (lambda k=k: get(k)) for k in _REGIME_INPUTS}, workers=8)
+    if len(res) < 2:
+        raise RuntimeError("Not enough inputs for regime: {}".format(errs))
+    return {k: v[0] for k, v in res.items()}, {k: v[1]["age_sec"] for k, v in res.items()}, errs
+
+
+def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, str],
+                  coin: Optional[str] = None) -> Dict:
+    """Pure rules: direction score from 5 components, then overrides for liquidity stress and crowding.
+    Every component carries its value, its reading, what it points to, the feed it came from and its age."""
+    comps: Dict[str, float] = {}
+    flags: List[str] = []
+    inputs: Dict[str, Any] = {}
+    evidence: List[Dict[str, Any]] = []
+
+    def ev(name: str, feed: str, value: Any, reading: str, points: str) -> None:
+        evidence.append({"component": name, "value": value, "reading": reading, "points_to": points,
+                         "source_feed": "/v1/" + feed.replace("_", "-"), "age_sec": ages.get(feed)})
+
+    def side(x: float, lo: float = 0.15) -> str:
+        return "risk_on" if x >= lo else "risk_off" if x <= -lo else "neutral"
+
+    fg = data.get("fear_greed")
+    if fg:
+        comps["sentiment"] = round(_clamp((fg["value"] - 50) / 50.0), 3)
+        inputs["fear_greed"] = fg["value"]
+        if fg["value"] <= 20:
+            flags.append("extreme_fear_contrarian_watch")
+        elif fg["value"] >= 80:
+            flags.append("extreme_greed_froth")
+        ev("sentiment", "fear_greed", fg["value"], "Fear & Greed {} ({})".format(fg["value"], fg.get("classification")),
+           side(comps["sentiment"]))
+
+    ms = data.get("market_signal")
+    if ms:
+        mom_sym = coin if coin and coin in (ms.get("assets") or {}) else "BTC"
+        a = ms["assets"].get(mom_sym) or {}
+        if a.get("change_24h_pct") is not None:
+            name = "btc_momentum" if mom_sym == "BTC" else "coin_momentum"
+            comps[name] = round(_clamp(a["change_24h_pct"] / 5.0), 3)
+            inputs["{}_change_24h_pct".format(mom_sym.lower())] = a["change_24h_pct"]
+            ev(name, "market_signal", a["change_24h_pct"], "{} {:+.2f}% in 24h".format(mom_sym, a["change_24h_pct"]),
+               side(comps[name]))
+        b = ms.get("breadth") or {}
+        n = (b.get("up_24h") or 0) + (b.get("down_24h") or 0)
+        if n:
+            comps["breadth"] = round((b["up_24h"] - b["down_24h"]) / float(n), 3)
+            inputs["breadth_up_down"] = "{}/{}".format(b["up_24h"], b["down_24h"])
+            ev("breadth", "market_signal", inputs["breadth_up_down"],
+               "{} of {} large coins up in 24h".format(b["up_24h"], n), side(comps["breadth"]))
+
+    gm = data.get("global_market")
+    if gm and gm.get("market_cap_change_24h_pct") is not None:
+        comps["total_mcap"] = round(_clamp(gm["market_cap_change_24h_pct"] / 5.0), 3)
+        inputs["total_mcap_change_24h_pct"] = round(gm["market_cap_change_24h_pct"], 2)
+        inputs["btc_dominance_pct"] = gm.get("btc_dominance_pct")
+        ev("total_mcap", "global_market", inputs["total_mcap_change_24h_pct"],
+           "Total crypto market cap {:+.2f}% in 24h".format(gm["market_cap_change_24h_pct"]), side(comps["total_mcap"]))
+
+    sc = data.get("stablecoins")
+    stress: List[str] = []
+    if sc and sc.get("change_7d_pct") is not None:
+        comps["liquidity"] = round(_clamp(sc["change_7d_pct"] / 1.0), 3)
+        inputs["stablecoin_supply_change_7d_pct"] = sc["change_7d_pct"]
+        dep = sc.get("depeg_alerts") or []
+        if dep:
+            flags.append("stablecoin_depeg")
+            stress.append("stablecoin depeg: " + ", ".join(str(d.get("symbol")) for d in dep[:3]))
+        if sc["change_7d_pct"] <= -1.0:
+            stress.append("stablecoin supply {:+.2f}% in 7d".format(sc["change_7d_pct"]))
+        ev("stablecoins", "stablecoins", sc["change_7d_pct"],
+           "Stablecoin supply {:+.2f}% in 7d{}".format(sc["change_7d_pct"], ", depeg alert" if dep else ""),
+           "liquidity_stress" if dep or sc["change_7d_pct"] <= -1.0 else side(comps["liquidity"]))
+
+    fr = data.get("funding_rates")
+    leverage_heat = None
+    if fr:
+        majors = [fr["rates"][s]["annualized_pct"] for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") if s in fr["rates"]]
+        if majors:
+            avg = sum(majors) / len(majors)
+            leverage_heat = round(_clamp(avg / 30.0), 3)
+            inputs["majors_avg_funding_annualized_pct"] = round(avg, 2)
+            if avg > 20:
+                flags.append("crowded_longs")
+            elif avg < -5:
+                flags.append("crowded_shorts_squeeze_risk")
+
+    crowd_score = None
+    cr = data.get("crowding")
+    if cr:
+        ca = (cr.get("assets") or {}).get(coin) if coin else None
+        crowd_score = (ca or {}).get("score") if coin else (cr.get("summary") or {}).get("mean_score")
+        if crowd_score is not None:
+            lab = (ca or {}).get("label") if ca else ("crowded_long" if crowd_score >= 60 else "crowded_short"
+                                                       if crowd_score <= -60 else "balanced_or_lean")
+            ev("crowding", "crowding", crowd_score, "{} crowding score {} ({})".format(coin or "Mean", crowd_score, lab),
+               "crowded_long" if crowd_score >= 60 else "crowded_short" if crowd_score <= -60 else "neutral")
+
+    fa = data.get("funding_arb")
+    if fa:
+        fa_sym = coin or "BTC"
+        e = (fa.get("assets") or {}).get(fa_sym)
+        if e and e.get("avg_annualized_pct") is not None:
+            v = e["avg_annualized_pct"]
+            ev("funding", "funding_arb", v, "{} funding {:+.1f}% a year across {} venue{}{}".format(
+                fa_sym, v, len(e.get("venues") or {}), "" if len(e.get("venues") or {}) == 1 else "s",
+                ", spread {:.1f}%".format(e["spread_annualized_pct"]) if e.get("spread_annualized_pct") is not None else ""),
+               "crowded_long" if v > 30 else "crowded_short" if v < -10 else "neutral")
+
+    ld = data.get("lighter_depth")
+    if ld:
+        want = [coin] if coin else ["BTC", "ETH"]
+        for m in ld.get("markets") or []:
+            if m.get("symbol") not in want:
+                continue
+            c = (m.get("est_cost_bps_1000_usd") or {}).get("lighter")
+            if c is None:
+                lt = m.get("lighter") or {}
+                c = lt.get("spread_bps")
+            if c is None:
+                continue
+            thin = c >= (25 if coin and coin not in ("BTC", "ETH") else 10)
+            if thin:
+                stress.append("{} est. cost {} bps for $1,000".format(m["symbol"], c))
+            ev("depth", "lighter_depth", c, "{} on Lighter: about {} bps cost for a $1,000 order".format(m["symbol"], c),
+               "liquidity_stress" if thin else "neutral")
+
+    if len(comps) < 2:  # no honest direction read: 502, not charged
+        raise RuntimeError("Not enough direction inputs for regime: {}".format(errs))
+    score = round(sum(comps.values()) / len(comps) * 100, 1)
+    if score >= 30:
+        regime = "risk_on"
+    elif score <= -30:
+        regime = "risk_off"
+    elif abs(score) < 10:
+        regime = "neutral"
+    else:
+        regime = "lean_risk_on" if score > 0 else "lean_risk_off"
+
+    # Decision label: liquidity stress > crowding > direction.
+    if len(stress) >= 1 and ("stablecoin_depeg" in flags or len(stress) >= 2):
+        label, why = "liquidity_stress", "; ".join(stress)
+    elif crowd_score is not None and crowd_score >= 60:
+        label, why = "crowded_long", "crowding score {} (>= 60): longs pay up, squeeze-down risk".format(crowd_score)
+    elif crowd_score is not None and crowd_score <= -60:
+        label, why = "crowded_short", "crowding score {} (<= -60): short-squeeze risk".format(crowd_score)
+    elif score >= 20:
+        label, why = "risk_on", "direction score {} (>= 20)".format(score)
+    elif score <= -20:
+        label, why = "risk_off", "direction score {} (<= -20)".format(score)
+    else:
+        label, why = "neutral", "direction score {} between -20 and 20, no stress or crowding".format(score)
+
+    # Confidence: agreement of the direction components x input coverage x strength. 0..1, rules only.
+    vals = list(comps.values())
+    sign = 1 if score > 0 else -1 if score < 0 else 0
+    agree = (sum(1 for v in vals if v * sign > 0.05) / len(vals)) if vals and sign else 0.5
+    coverage = len(data) / float(len(_REGIME_INPUTS))
+    if label in ("risk_on", "risk_off"):
+        conf = agree * coverage * min(1.0, 0.5 + abs(score) / 100.0)
+    elif label == "neutral":
+        conf = (1 - abs(score) / 20.0) * coverage * 0.8
+    elif label == "liquidity_stress":
+        conf = min(1.0, 0.5 + 0.2 * len(stress)) * coverage
+    else:
+        conf = min(1.0, 0.5 + (abs(crowd_score) - 60) / 80.0) * coverage
+    conf = round(max(0.05, min(0.95, conf)), 2)
+    confidence_band = "high" if conf >= 0.7 else "medium" if conf >= 0.45 else "low"
+
+    action_hint = {"risk_on": "Conditions support adding risk; size within your own limits.",
+                   "risk_off": "Conditions favour cutting or hedging risk.",
+                   "neutral": "No edge from the regime; let your own signal decide.",
+                   "liquidity_stress": "Reduce size and use limit orders; liquidity is thin or leaving.",
+                   "crowded_long": "Avoid chasing longs; tighten stops, watch for a flush.",
+                   "crowded_short": "Avoid new shorts; watch for a squeeze up."}[label]
+
+    out = {
+        "feed": "regime",
+        "decision": {"label": label, "confidence": conf, "confidence_band": confidence_band, "reason": why,
+                     "action_hint": action_hint, "scope": coin or "crypto_market",
+                     "labels": ["risk_on", "risk_off", "neutral", "liquidity_stress", "crowded_long", "crowded_short"]},
+        "horizon": REGIME_HORIZON,
+        "evidence": evidence,
+        "risk_on_score": score,
+        "regime": regime,
+        "components": comps,
+        "leverage_heat": leverage_heat,
+        "flags": flags,
+        "inputs": inputs,
+        "inputs_age_sec": ages,
+        "input_errors": errs or None,
+        "method": ("Direction score = mean of sentiment, momentum, breadth, total mcap and stablecoin flow (each -1..+1) x 100. "
+                   "Label priority: liquidity_stress (depeg, or 2+ of: stablecoin supply <= -1% in 7d, thin Lighter book) > "
+                   "crowded_long/short (crowding score >= 60 / <= -60) > risk_on/off (score >= 20 / <= -20) > neutral. "
+                   "Confidence = component agreement x input coverage x strength, capped 0.05..0.95."),
+        "note": "Rule-based, descriptive and not backtested as a trading signal. Not advice.",
+    }
+    if coin:
+        out["query"] = {"coin": coin}
+    return out
+
+
+def build_regime() -> Dict:
+    """One call -> a decision label (risk-on, risk-off, liquidity stress, crowded long/short) with evidence."""
+    data, ages, errs = _regime_inputs()
+    return regime_decide(data, ages, errs)
+
+
+def build_regime_query(params: Dict[str, str]) -> Dict:
+    data, ages, errs = _regime_inputs()
+    if not params:
+        return regime_decide(data, ages, errs)
+    coin = params["coin"]
+    known = set((data.get("crowding") or {}).get("assets") or {}) | set((data.get("funding_arb") or {}).get("assets") or {}) \
+        | set((data.get("market_signal") or {}).get("assets") or {})
+    if coin not in known:
+        raise ValueError("No regime data for {} right now; try BTC, ETH, SOL, XRP, DOGE or SUI".format(coin))
+    return regime_decide(data, ages, errs, coin)
+
+
+# ── Lighter (zk perp DEX): funding vs CEXs and market stats, incl. US stock/ETF perps ──
+def build_lighter_funding() -> Dict:
+    raw = _lighter_get("/funding-rates", timeout=10)
+    by: Dict[str, Dict[str, float]] = {}
+    for r in raw.get("funding_rates") or []:
+        rate = _f(r.get("rate"))
+        if rate is None or not r.get("symbol"):
+            continue
+        by.setdefault(r["symbol"], {})[r.get("exchange", "?")] = rate
+    rows = []
+    for sym, venues in by.items():
+        ann = {v: round(x * 3 * 365 * 100, 2) for v, x in venues.items()}  # rates are per 8h on every venue
+        row = {"symbol": sym, "annualized_pct": ann}
+        if len(ann) >= 2:
+            lo, hi = min(ann, key=ann.get), max(ann, key=ann.get)
+            row.update({"spread_annualized_pct": round(ann[hi] - ann[lo], 2),
+                        "cheapest_long_on": lo, "richest_short_on": hi})
+        rows.append(row)
+    rows.sort(key=lambda r: -(r.get("spread_annualized_pct") or 0))
+    top = [r for r in rows if "lighter" in r["annualized_pct"] and r.get("spread_annualized_pct") is not None]
+    return {"feed": "lighter_funding", "basis": "8h funding rates, annualized x1095",
+            "venues": ["lighter", "binance", "bybit", "hyperliquid"], "markets": len(rows),
+            "top_spreads": top[:15], "all": rows}
+
+
+def build_lighter_markets() -> Dict:
+    raw = _lighter_get("/orderBookDetails?filter=perp", timeout=12)
+    rows = []
+    for m in raw.get("order_book_details") or []:
+        if m.get("status") != "active":
+            continue
+        imf = _f(m.get("min_initial_margin_fraction"))
+        rows.append({
+            "symbol": m.get("symbol"), "market_id": m.get("market_id"),
+            "mark_price": _f(m.get("mark_price")), "index_price": _f(m.get("index_price")),
+            "change_24h_pct": _f(m.get("daily_price_change")),
+            "high_24h": _f(m.get("daily_price_high")), "low_24h": _f(m.get("daily_price_low")),
+            "volume_24h_usd": _f(m.get("daily_quote_token_volume")),
+            "trades_24h": m.get("daily_trades_count"),
+            "open_interest_usd": _f(m.get("open_interest_usd")),
+            "max_leverage": round(10000 / imf, 1) if imf else None,
+            "taker_fee_pct": _f(m.get("taker_fee")), "maker_fee_pct": _f(m.get("maker_fee")),
+        })
+    rows.sort(key=lambda r: -(r.get("volume_24h_usd") or 0))
+    return {"feed": "lighter_markets", "venue": "Lighter (zk-rollup perp DEX)", "markets": len(rows),
+            "total_volume_24h_usd": round(sum(r["volume_24h_usd"] or 0 for r in rows)),
+            "total_open_interest_usd": round(sum(r["open_interest_usd"] or 0 for r in rows)),
+            "all": rows}
+
+
+# ── Execution quality: order-book depth and slippage (Lighter + Hyperliquid) ──
+DEPTH_NOTIONALS = (100, 500, 1000, 5000)
+DEPTH_MARKETS = int(os.getenv("DEPTH_MARKETS", "10"))
+DEPTH_LEVELS = 100  # orders per side requested from Lighter (about 50 KB per market)
+
+
+def walk_book(levels: List[Tuple[float, float]], notional: float) -> Optional[Dict[str, float]]:
+    """Market-order fill against sorted levels [(price, base_size)]. Returns the average fill price and
+    slippage vs the best price in bps, or None if the visible book cannot fill the order."""
+    if not levels or notional <= 0:
+        return None
+    best = levels[0][0]
+    spent, qty = 0.0, 0.0
+    for price, size in levels:
+        if price <= 0 or size <= 0:
+            continue
+        take = min(size, (notional - spent) / price)
+        spent += take * price
+        qty += take
+        if spent >= notional - 1e-9:
+            avg = spent / qty
+            return {"avg_price": avg, "slippage_bps": round(abs(avg - best) / best * 1e4, 2)}
+    return None
+
+
+def _depth_within(levels: List[Tuple[float, float]], mid: float, bps: float, side: str) -> Optional[float]:
+    """USD resting within bps of mid, or None when the visible book does not reach that far (truncated)."""
+    far = levels[-1][0]
+    reach = (far - mid) / mid * 1e4 if side == "ask" else (mid - far) / mid * 1e4
+    if reach < bps:
+        return None
+    lim = mid * (1 + bps / 1e4) if side == "ask" else mid * (1 - bps / 1e4)
+    tot = 0.0
+    for price, size in levels:
+        if (side == "ask" and price > lim) or (side == "bid" and price < lim):
+            break
+        tot += price * size
+    return round(tot)
+
+
+def book_metrics(bids: List[Tuple[float, float]], asks: List[Tuple[float, float]]) -> Optional[Dict[str, Any]]:
+    """bids high->low, asks low->high, as (price, base_size)."""
+    if not bids or not asks:
+        return None
+    bb, ba = bids[0][0], asks[0][0]
+    mid = (bb + ba) / 2
+    out: Dict[str, Any] = {
+        "best_bid": bb, "best_ask": ba,
+        "spread_bps": round((ba - bb) / mid * 1e4, 2),
+        "depth_usd_within_10bps": {"bid": _depth_within(bids, mid, 10, "bid"), "ask": _depth_within(asks, mid, 10, "ask")},
+        "depth_usd_within_50bps": {"bid": _depth_within(bids, mid, 50, "bid"), "ask": _depth_within(asks, mid, 50, "ask")},
+        "visible_levels": {"bid": len(bids), "ask": len(asks)},
+        "visible_range_bps": {"bid": round((mid - bids[-1][0]) / mid * 1e4, 1), "ask": round((asks[-1][0] - mid) / mid * 1e4, 1)},
+        "slippage_bps": {},
+    }
+    for n in DEPTH_NOTIONALS:
+        buy, sell = walk_book(asks, n), walk_book(bids, n)
+        out["slippage_bps"][str(n)] = {"buy": buy["slippage_bps"] if buy else None,
+                                       "sell": sell["slippage_bps"] if sell else None}
+    return out
+
+
+def _lighter_book(market_id: int) -> Optional[Dict[str, Any]]:
+    raw = _lighter_get("/orderBookOrders?market_id={}&limit={}".format(market_id, DEPTH_LEVELS), timeout=8)
+
+    def agg(rows: List[Dict], reverse: bool) -> List[Tuple[float, float]]:
+        by: Dict[float, float] = {}
+        for r in rows or []:  # owner ids and order ids are dropped on purpose; only price levels are used
+            px, sz = _f(r.get("price")), _f(r.get("remaining_base_amount"))
+            if px and sz and sz > 0:
+                by[px] = by.get(px, 0.0) + sz
+        return sorted(by.items(), reverse=reverse)
+
+    return book_metrics(agg(raw.get("bids"), True), agg(raw.get("asks"), False))
+
+
+def _hl_book(coin: str) -> Optional[Dict[str, Any]]:
+    raw = _http_post_json("https://api.hyperliquid.xyz/info", {"type": "l2Book", "coin": coin}, timeout=8)
+    lv = raw.get("levels") or []
+    if len(lv) != 2:
+        return None
+    conv = lambda rows: [(_f(r.get("px")) or 0.0, _f(r.get("sz")) or 0.0) for r in rows]
+    return book_metrics(conv(lv[0]), conv(lv[1]))
+
+
+def build_lighter_depth() -> Dict:
+    raw = _lighter_get("/orderBookDetails?filter=perp", timeout=10)
+    mk = [m for m in (raw.get("order_book_details") or []) if m.get("status") == "active"]
+    mk.sort(key=lambda m: -(_f(m.get("daily_quote_token_volume")) or 0))
+    top = mk[:DEPTH_MARKETS]
+    jobs: Dict[str, Callable[[], Any]] = {}
+    for m in top:
+        jobs["L:" + m["symbol"]] = (lambda mid=m["market_id"]: _lighter_book(mid))
+        if m["symbol"] in ("BTC", "ETH", "SOL", "HYPE", "ZEC", "LIT", "XRP", "DOGE", "SUI", "AVAX", "LINK"):
+            jobs["H:" + m["symbol"]] = (lambda c=m["symbol"]: _hl_book(c))
+    res, errs = _parallel(jobs, workers=5)
+    rows = []
+    for m in top:
+        sym = m["symbol"]
+        lt, hl = res.get("L:" + sym), res.get("H:" + sym)
+        row: Dict[str, Any] = {"symbol": sym, "volume_24h_usd": round(_f(m.get("daily_quote_token_volume")) or 0),
+                               "open_interest_usd": round(_f(m.get("open_interest_usd")) or 0),
+                               "lighter": lt, "hyperliquid": hl}
+        if lt and hl:
+            def total(b):
+                x = (b["slippage_bps"]["1000"]["buy"], b["slippage_bps"]["1000"]["sell"])
+                return None if None in x else round((x[0] + x[1]) / 2 + b["spread_bps"] / 2, 2)
+            cl, ch = total(lt), total(hl)
+            if cl is not None and ch is not None:
+                row["cheaper_for_1000_usd_roundtrip_half"] = "lighter" if cl <= ch else "hyperliquid"
+                row["est_cost_bps_1000_usd"] = {"lighter": cl, "hyperliquid": ch}
+        rows.append(row)
+    if not any(r["lighter"] for r in rows):
+        raise RuntimeError("Lighter order books unavailable: {}".format(errs))
+    return {"feed": "lighter_depth", "venues": ["lighter", "hyperliquid"], "notionals_usd": list(DEPTH_NOTIONALS),
+            "markets": rows, "errors": errs or None,
+            "note": ("Slippage_bps = average fill vs best price for a market order of that size, from the visible book "
+                     "(Lighter: top %d orders per side; Hyperliquid: top 20 levels). Slippage is measured against the best price on the "
+                     "side you trade; add half the spread to get it versus the mid price. null = the visible book cannot fill "
+                     "that size; depth_usd_within_* = null when the visible book does not reach that far (see visible_range_bps). Indicative only, not a guaranteed execution price. Hyperliquid is shown only where the "
+                     "same coin trades there." % DEPTH_LEVELS)}
+
+
+# ── Crowding score: one number per asset from funding, retail/top positioning and OI build ──
+def _clampf(x: float, lo: float = -1.0, hi: float = 1.0) -> float:
+    return max(lo, min(hi, x))
+
+
+def crowding_score(funding_ann_pcts: List[float], global_ls: Optional[float], top_ls: Optional[float],
+                   oi_contracts_chg_24h: Optional[float]) -> Dict[str, Any]:
+    """Descriptive indicator, -100 (crowded short) .. +100 (crowded long). Weights are fixed and visible; the
+    score is NOT a backtested prediction. Missing inputs are listed, never filled in."""
+    missing: List[str] = []
+    parts: Dict[str, float] = {}
+    if funding_ann_pcts:
+        parts["funding"] = _clampf(sum(funding_ann_pcts) / len(funding_ann_pcts) / 60.0)
+    else:
+        missing.append("funding")
+    if global_ls and global_ls > 0:
+        parts["retail_long_short"] = _clampf(math.log(global_ls) / math.log(2.0))
+    else:
+        missing.append("global_long_short_ratio")
+    if top_ls and top_ls > 0:
+        parts["top_trader_long_short"] = _clampf(math.log(top_ls) / math.log(2.0))
+    else:
+        missing.append("top_trader_long_short_ratio")
+    w = {"funding": 0.5, "retail_long_short": 0.3, "top_trader_long_short": 0.2}
+    if not parts:
+        return {"score": None, "label": "insufficient_data", "components": {}, "missing": missing}
+    base = sum(parts[k] * w[k] for k in parts) / sum(w[k] for k in parts)
+    oi_boost = 0.0
+    if oi_contracts_chg_24h is not None:
+        oi_boost = _clampf(oi_contracts_chg_24h / 10.0, 0.0, 1.0)  # rising leverage amplifies either side
+    else:
+        missing.append("oi_contracts_change_24h")
+    score = round(_clampf(base * (1 + 0.25 * oi_boost)) * 100, 1)
+    label = ("crowded_long" if score >= 60 else "crowded_short" if score <= -60
+             else "lean_long" if score >= 25 else "lean_short" if score <= -25 else "balanced")
+    return {"score": score, "label": label, "components": {k: round(v, 3) for k, v in parts.items()},
+            "oi_amplifier": round(oi_boost, 3), "missing": missing}
+
+
+def build_crowding() -> Dict:
+    pos, _ = _cached("positioning", 120, build_positioning)
+    fund, _ = _cached("funding_rates", 60, build_funding_rates)
+    try:
+        lf, _ = _cached("lighter_funding", 120, build_lighter_funding)
+        lf_by = {r["symbol"]: r["annualized_pct"] for r in lf.get("all", [])}
+    except Exception:
+        lf_by = {}
+    assets: Dict[str, Any] = {}
+    for base, p in (pos.get("assets") or {}).items():
+        fr: List[float] = []
+        srcs: List[str] = []
+        b = (fund.get("rates") or {}).get(base + "USDT")
+        if b and b.get("annualized_pct") is not None:
+            fr.append(b["annualized_pct"]); srcs.append("binance")
+        for venue, val in (lf_by.get(base) or {}).items():
+            if venue != "binance" and val is not None:
+                fr.append(val); srcs.append(venue)
+        res = crowding_score(fr, p.get("global_long_short_ratio"), p.get("top_trader_long_short_ratio"),
+                             p.get("oi_contracts_change_24h_pct"))
+        res["inputs"] = {"funding_annualized_pct_mean": round(sum(fr) / len(fr), 2) if fr else None,
+                         "funding_venues": srcs,
+                         "global_long_short_ratio": p.get("global_long_short_ratio"),
+                         "top_trader_long_short_ratio": p.get("top_trader_long_short_ratio"),
+                         "oi_contracts_change_24h_pct": p.get("oi_contracts_change_24h_pct"),
+                         "taker_bias": p.get("taker_bias")}
+        assets[base] = res
+    if not assets:
+        raise RuntimeError("no assets for crowding")
+    scored = [a["score"] for a in assets.values() if a["score"] is not None]
+    return {"feed": "crowding", "assets": assets,
+            "summary": {"mean_score": round(sum(scored) / len(scored), 1) if scored else None,
+                        "highest_score_asset": max(assets, key=lambda k: assets[k]["score"] if assets[k]["score"] is not None else -999),
+                        "lowest_score_asset": min(assets, key=lambda k: assets[k]["score"] if assets[k]["score"] is not None else 999)},
+            "method": ("score = 100 x clamp(0.5 x funding/60% + 0.3 x log2(retail long/short) + 0.2 x log2(top-trader "
+                       "long/short), -1, 1) x (1 + 0.25 x OI-build) , weights renormalised over available inputs. "
+                       "Positive = longs crowded. A descriptive indicator from Binance positioning plus Binance, Lighter, "
+                       "Bybit and Hyperliquid funding; it is not a backtested trading signal."),
+            "sources": ["binance_futures", "lighter", "bybit", "hyperliquid"]}
+
+
+# ── Free source-health probe: which upstreams work from this NAS right now ──
+_PROBES: Dict[str, Callable[[], Any]] = {
+    "binance_funding": lambda: _http_get_json("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT", timeout=6),
+    "binance_positioning": lambda: _http_get_json("https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1", timeout=6),
+    "lighter_funding": lambda: _lighter_get("/funding-rates", timeout=6),
+    "lighter_orderbook": lambda: _lighter_get("/orderBookOrders?market_id=1&limit=5", timeout=6),
+    "hyperliquid": lambda: _http_post_json("https://api.hyperliquid.xyz/info", {"type": "l2Book", "coin": "BTC"}, timeout=6),
+    "coingecko": lambda: _cg_get("/ping", timeout=6),
+    "defillama": lambda: _http_get_json("https://api.llama.fi/tvl/aave", timeout=8),
+    "fear_greed": lambda: _http_get_json("https://api.alternative.me/fng/?limit=1", timeout=6),
+    "mempool": lambda: _http_get_json(MEMPOOL_API + "/v1/fees/recommended", timeout=6),
+    "base_rpc": lambda: _rpc(BASE_RPC, "eth_blockNumber", [], timeout=6),
+    "first_epss": lambda: parse_epss(_http_get_json(VULN_EPSS_URL + "?cve=CVE-2021-44228", timeout=8)),
+    "osv": lambda: _http_post(VULN_OSV_URL + "/query", {"package": {"name": "lodash", "ecosystem": "npm"},
+                                                        "version": "4.17.20"}, timeout=8)[0]["vulns"],
+    "github_advisories": lambda: parse_gh_advisories(_http_get_json(
+        VULN_GH_ADVISORIES + "?type=reviewed&per_page=1", timeout=8, headers=_GH_HEADERS)),
+}
+
+
+def build_source_health() -> Dict:
+    out: Dict[str, Any] = {}
+
+    def timed(name: str, fn: Callable[[], Any]) -> Callable[[], Any]:
+        def run() -> Dict[str, Any]:
+            t = time.time()
+            try:
+                fn()
+                return {"ok": True, "ms": int((time.time() - t) * 1000)}
+            except Exception as exc:
+                return {"ok": False, "ms": int((time.time() - t) * 1000), "error": str(exc)[:120]}
+        return run
+
+    res, _ = _parallel({k: timed(k, f) for k, f in _PROBES.items()}, workers=5)
+    out.update(res)
+    ok = sum(1 for v in out.values() if v.get("ok"))
+    return {"checked_at": int(time.time()), "ok": ok, "total": len(_PROBES), "sources": out,
+            "note": "Free endpoint, cached 5 minutes. Shows which upstream data sources this server can reach right now."}
+
+
+# ─────────────────────────────────────────────────────────────
+# FEED REGISTRY (single source of truth for routing, 402s and every discovery surface)
+# Descriptions: <= 500 chars (facilitators reject longer), describe the data and when to use it.
+# Examples: small but real-shaped; they go into the Bazaar listing so agents know what they buy.
+# ─────────────────────────────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────
+# VULNERABILITY FEEDS (3.13.0): /v1/cve-risk and /v1/package-risk.
+# Sources and licences (checked 2026-11-30): CISA KEV = CC0 (cisagov/kev-data); EPSS by FIRST = free to the
+# public, attribution requested (https://www.first.org/epss); GitHub Advisory Database via OSV = CC BY 4.0
+# (only GHSA-* records are used; other OSV sources have other licences and are left out).
+# Parameters are validated BEFORE payment: a bad query gets a free HTTP 400.
+# ─────────────────────────────────────────────────────────────
+VULN_KEV_URLS = [
+    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+    "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json",
+]
+VULN_EPSS_URL = "https://api.first.org/data/v1/epss"
+VULN_OSV_URL = "https://api.osv.dev/v1"
+VULN_ATTRIBUTION = [
+    "CISA Known Exploited Vulnerabilities catalog (CC0)",
+    "EPSS by FIRST, https://www.first.org/epss",
+    "GitHub Advisory Database (CC BY 4.0) via OSV.dev",
+]
+_QCACHE: Dict[str, Tuple[float, Any]] = {}
+_QCACHE_LOCK = threading.Lock()
+QCACHE_MAX = 300
+
+
+def _qcached(key: str, ttl_sec: int, fn: Callable[[], Any]) -> Tuple[Any, Dict[str, Any]]:
+    """Small separate cache for per-query answers, so thousands of different queries can never evict the main feeds."""
+    now = time.time()
+    with _QCACHE_LOCK:
+        hit = _QCACHE.get(key)
+    if hit and now - hit[0] < ttl_sec:
+        return hit[1], {"age_sec": int(now - hit[0]), "stale": False}
+    val = fn()
+    with _QCACHE_LOCK:
+        _QCACHE[key] = (now, val)
+        while len(_QCACHE) > QCACHE_MAX:
+            _QCACHE.pop(min(_QCACHE.items(), key=lambda x: x[1][0])[0], None)
+    return val, {"age_sec": 0, "stale": False}
+
+
+_CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
+_PKG_NAME_RE = re.compile(r"^[A-Za-z0-9@/._:+\-]{1,214}$")
+_PKG_VERSION_RE = re.compile(r"^[A-Za-z0-9._+~:\-]{1,64}$")
+VULN_ECOSYSTEMS = {"npm": "npm", "pypi": "PyPI", "go": "Go", "maven": "Maven", "nuget": "NuGet",
+                   "rubygems": "RubyGems", "crates.io": "crates.io", "packagist": "Packagist"}
+_SEV_RANK = {"CRITICAL": 4, "HIGH": 3, "MODERATE": 2, "MEDIUM": 2, "LOW": 1}
+_PRIO_RANK = {"clean": 0, "monitor": 1, "patch_soon": 2, "patch_now": 3}
+VULN_MAX_RECORDS = 20
+
+
+def _only_params(query: Dict[str, List[str]], allowed: List[str]) -> Tuple[Optional[Dict[str, str]], str]:
+    out: Dict[str, str] = {}
+    for k, v in query.items():
+        if k not in allowed:
+            return None, "Unknown parameter '{}'. Allowed: {}".format(k[:40], ", ".join(allowed))
+        if len(v) != 1:
+            return None, "Parameter '{}' given more than once".format(k)
+        out[k] = v[0].strip()
+    for k in allowed:
+        if not out.get(k):
+            return None, "Missing parameter '{}'".format(k)
+    return out, ""
+
+
+_DEFI_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,60}$")
+_DEFI_CHAIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._\-]{1,40}$")
+_LLAMA_SPECIAL = {"staking", "pool2", "borrowed", "vesting", "treasury", "offers", "doublecounted", "liquidstaking", "dcandlsoverlap"}
+
+
+def validate_defi_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    """Optional: no query = the full DeFi snapshot. ?protocol=<slug> or ?chain=<name> (one of them)."""
+    if not query:
+        return {}, ""
+    out: Dict[str, str] = {}
+    for k, v in query.items():
+        if k not in ("protocol", "chain"):
+            return None, "Unknown parameter '{}'. Optional: protocol (e.g. aave) or chain (e.g. Base)".format(k[:40])
+        if len(v) != 1 or not v[0].strip():
+            return None, "Parameter '{}' must be given once, with a value".format(k)
+        out[k] = v[0].strip()
+    if len(out) > 1:
+        return None, "Use either protocol or chain, not both"
+    if "protocol" in out:
+        slug = out["protocol"].lower()
+        if not _DEFI_SLUG_RE.match(slug):
+            return None, "protocol must be a DefiLlama slug like aave, lido or uniswap-v3"
+        return {"protocol": slug}, ""
+    if not _DEFI_CHAIN_RE.match(out["chain"]):
+        return None, "chain must be a chain name like Ethereum, Base or Solana"
+    return {"chain": out["chain"]}, ""
+
+
+def _llama_chain_tvls(p: Dict) -> Dict[str, float]:
+    out = {}
+    for k, v in (p.get("chainTvls") or {}).items():
+        if "-" in k or k.lower() in _LLAMA_SPECIAL:
+            continue
+        f = _f(v)
+        if f and f > 0:
+            out[k] = f
+    return out
+
+
+def _build_llama_slim() -> Dict:
+    """Compact copy of DefiLlama /protocols for per-protocol and per-chain answers (the raw list is large)."""
+    raw = _http_get_json("https://api.llama.fi/protocols", timeout=12)
+    rows = []
+    for p in raw:
+        tvl = _f(p.get("tvl")) or 0.0
+        if tvl <= 0 or p.get("category") == "CEX":  # same rule as the main feed: exchanges are not DeFi
+            continue
+        rows.append({"slug": p.get("slug"), "name": p.get("name"), "category": p.get("category"), "tvl": tvl,
+                     "c1": _f(p.get("change_1d")), "c7": _f(p.get("change_7d")), "chains": _llama_chain_tvls(p)})
+    del raw
+    rows.sort(key=lambda r: -r["tvl"])
+    return {"protocols": rows}
+
+
+def build_defi_query(params: Dict[str, str]) -> Dict:
+    if not params:
+        return build_defi_tvl()
+    slim, _ = _cached("llama_protocols_slim", 900, _build_llama_slim)
+    prots = slim["protocols"]
+    try:
+        regime = (_cached("defi_tvl", 180, build_defi_tvl)[0].get("total") or {}).get("regime")
+    except Exception:  # noqa: BLE001 - the market label is a bonus, never a reason to fail
+        regime = None
+    if "protocol" in params:
+        q = params["protocol"]
+        hit = next((p for p in prots if (p["slug"] or "").lower() == q), None) or \
+            next((p for p in prots if (p["name"] or "").lower() == q), None)
+        if not hit:
+            close = [p["slug"] for p in prots if (p["slug"] or "").startswith(q[:4])][:5]
+            raise ValueError("unknown protocol '{}'; try one of: {}".format(q, ", ".join(close) or "aave, lido, uniswap-v3"))
+        ctot = sum(hit["chains"].values()) or hit["tvl"]
+        chains = sorted(hit["chains"].items(), key=lambda kv: -kv[1])[:15]
+        return {"feed": "defi_tvl", "query": {"protocol": q},
+                "protocol": {"name": hit["name"], "slug": hit["slug"], "category": hit["category"],
+                             "tvl_usd": round(hit["tvl"], 0), "change_1d_pct": hit["c1"], "change_7d_pct": hit["c7"],
+                             "rank_by_tvl": prots.index(hit) + 1,
+                             "chains": [{"chain": c, "tvl_usd": round(v, 0), "share_pct": round(v / ctot * 100, 2)}
+                                        for c, v in chains]},
+                "defi_market_regime": regime,
+                "note": "From DefiLlama /protocols. Rank counts all protocols with TVL above 0. Data only, not advice."}
+    want = params["chain"].lower()
+    names = {}
+    for p in prots:
+        for c in p["chains"]:
+            names.setdefault(c.lower(), c)
+    chain = names.get(want)
+    if not chain:
+        big = sorted(names.values(), key=lambda c: -sum(p["chains"].get(c, 0) for p in prots[:200]))[:8]
+        raise ValueError("unknown chain '{}'; try one of: {}".format(params["chain"], ", ".join(big)))
+    on = sorted(((p, p["chains"][chain]) for p in prots if chain in p["chains"]), key=lambda t: -t[1])
+    total = sum(v for _, v in on)
+    cats: Dict[str, float] = {}
+    for p, v in on:
+        cats[p["category"] or "Other"] = cats.get(p["category"] or "Other", 0.0) + v
+    return {"feed": "defi_tvl", "query": {"chain": chain},
+            "chain": {"name": chain, "protocols_listed": len(on), "sum_protocol_tvl_usd": round(total, 0)},
+            "top_protocols": [{"name": p["name"], "slug": p["slug"], "category": p["category"],
+                               "tvl_on_chain_usd": round(v, 0), "share_pct": round(v / total * 100, 2) if total else None,
+                               "change_7d_pct": p["c7"]} for p, v in on[:20]],
+            "top_categories": [{"category": c, "tvl_on_chain_usd": round(v, 0)}
+                               for c, v in sorted(cats.items(), key=lambda kv: -kv[1])[:8]],
+            "defi_market_regime": regime,
+            "note": "Sum of DefiLlama protocol TVL on this chain (staking/pool2/borrowed excluded); can differ from "
+                    "the chain total. Change is the protocol's total 7d change. Data only, not advice."}
+
+
+def validate_cve_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    p, err = _only_params(query, ["cve"])
+    if p is None:
+        return None, err
+    cve = p["cve"].upper()
+    if not _CVE_RE.match(cve):
+        return None, "cve must look like CVE-2021-44228"
+    return {"cve": cve}, ""
+
+
+def validate_package_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    p, err = _only_params(query, ["ecosystem", "name", "version"])
+    if p is None:
+        return None, err
+    eco = VULN_ECOSYSTEMS.get(p["ecosystem"].lower())
+    if not eco:
+        return None, "ecosystem must be one of: " + ", ".join(sorted(VULN_ECOSYSTEMS))
+    if not _PKG_NAME_RE.match(p["name"]):
+        return None, "name has invalid characters or is longer than 214"
+    if not _PKG_VERSION_RE.match(p["version"]):
+        return None, "version has invalid characters or is longer than 64"
+    return {"ecosystem": eco, "name": p["name"], "version": p["version"]}, ""
+
+
+def parse_kev(raw: Any) -> Dict[str, Dict[str, Any]]:
+    rows = raw.get("vulnerabilities") if isinstance(raw, dict) else None
+    if not isinstance(rows, list) or len(rows) < 500:  # real catalog has 1,800+; refuse a truncated file
+        raise RuntimeError("KEV catalog looks incomplete")
+    out: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        cid = str(r.get("cveID") or "").upper()
+        if cid:
+            out[cid] = {
+                "name": r.get("vulnerabilityName"), "vendor": r.get("vendorProject"), "product": r.get("product"),
+                "date_added": r.get("dateAdded"), "due_date": r.get("dueDate"),
+                "required_action": r.get("requiredAction"),
+                "known_ransomware_use": r.get("knownRansomwareCampaignUse"),
+            }
+    return out
+
+
+def _load_kev() -> Dict[str, Dict[str, Any]]:
+    last: Optional[Exception] = None
+    for url in VULN_KEV_URLS:
+        try:
+            return parse_kev(_http_get_json(url, timeout=20))
+        except Exception as exc:  # noqa: BLE001 - try the next mirror
+            last = exc
+    raise RuntimeError("KEV catalog unavailable: {}".format(str(last)[:120]))
+
+
+_KEV_LAST: Dict[str, Any] = {}
+
+
+def _kev_or_last() -> Dict[str, Any]:
+    try:
+        _KEV_LAST["kev"] = _load_kev()
+    except Exception:
+        if "kev" not in _KEV_LAST:
+            raise
+    return {"kev": _KEV_LAST["kev"]}  # an older catalog beats no answer: KEV changes a few times a week
+
+
+def kev_catalog() -> Dict[str, Dict[str, Any]]:
+    data, _ = _qcached("vuln_kev_catalog", 6 * 3600, _kev_or_last)
+    return data["kev"]
+
+
+def parse_epss(raw: Any) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    rows = raw.get("data") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        raise RuntimeError("EPSS answer has no data list")
+    for r in rows:
+        cid = str(r.get("cve") or "").upper()
+        score, pct = _f(r.get("epss")), _f(r.get("percentile"))
+        if cid and score is not None:
+            out[cid] = {"score": round(score, 5), "percentile": round(pct, 4) if pct is not None else None,
+                        "date": r.get("date")}
+    return out
+
+
+def epss_for(cves: List[str]) -> Dict[str, Dict[str, Any]]:
+    cves = sorted(set(cves))[:60]
+    if not cves:
+        return {}
+    key = "vuln_epss:" + hashlib.sha1(",".join(cves).encode()).hexdigest()[:16]
+    data, _ = _qcached(key, 6 * 3600, lambda: {"epss": parse_epss(
+        _http_get_json(VULN_EPSS_URL + "?" + urllib.parse.urlencode({"cve": ",".join(cves)}), timeout=15))})
+    return data["epss"]
+
+
+def cve_priority(in_kev: bool, epss: Optional[float], severity: Optional[str]) -> Tuple[str, str]:
+    if in_kev:
+        return "patch_now", "listed as actively exploited in CISA KEV"
+    if epss is not None and epss >= 0.1:
+        return "patch_soon", "EPSS exploit probability {:.0f}% in the next 30 days".format(epss * 100)
+    if (severity or "").upper() == "CRITICAL":
+        return "patch_soon", "critical severity"
+    return "monitor", "not in KEV, low exploit probability"
+
+
+def build_cve_risk(p: Dict[str, str]) -> Dict[str, Any]:
+    cve = p["cve"]
+    kev = kev_catalog().get(cve)
+    ep = epss_for([cve]).get(cve)
+    prio, why = cve_priority(kev is not None, ep["score"] if ep else None, None)
+    return {
+        "feed": "cve_risk", "cve": cve, "priority": prio, "why": why,
+        "known_exploited": kev is not None, "kev": kev, "epss": ep,
+        "notes": ["priority uses KEV and EPSS only; severity is not scored for a bare CVE",
+                  "epss is null when FIRST has no score yet (new or unknown CVE)"],
+        "attribution": VULN_ATTRIBUTION,
+    }
+
+
+def parse_ghsa_record(rec: Dict[str, Any], ecosystem: str, name: str) -> Dict[str, Any]:
+    cves = sorted({a.upper() for a in (rec.get("aliases") or []) if isinstance(a, str) and _CVE_RE.match(a.upper())})
+    sev = str((rec.get("database_specific") or {}).get("severity") or "").upper() or None
+    fixed: List[str] = []
+    for aff in rec.get("affected") or []:
+        pk = aff.get("package") or {}
+        if str(pk.get("ecosystem")) != ecosystem or str(pk.get("name", "")).lower() != name.lower():
+            continue
+        for rng in aff.get("ranges") or []:
+            for ev in rng.get("events") or []:
+                if ev.get("fixed") and ev["fixed"] not in fixed:
+                    fixed.append(str(ev["fixed"]))
+    return {"id": rec.get("id"), "summary": (rec.get("summary") or "")[:200], "severity": sev, "cves": cves,
+            "fixed_in": fixed[:4], "published": rec.get("published"), "modified": rec.get("modified")}
+
+
+def _osv_vulns(ecosystem: str, name: str, version: str) -> List[Dict[str, Any]]:
+    body: Dict[str, Any] = {"package": {"name": name, "ecosystem": ecosystem}, "version": version}
+    recs: List[Dict[str, Any]] = []
+    for _ in range(3):  # paging
+        res, _h = _http_post(VULN_OSV_URL + "/query", body, timeout=15)
+        if not isinstance(res, dict) or "vulns" not in res and res.get("code"):
+            raise RuntimeError("OSV error: {}".format(str((res or {}).get("message"))[:120]))
+        recs += [v for v in (res.get("vulns") or []) if isinstance(v, dict)]
+        tok = res.get("next_page_token")
+        if not tok or len(recs) > 200:
+            break
+        body = dict(body, page_token=tok)
+    ghsa = [v for v in recs if str(v.get("id", "")).startswith("GHSA-")][:VULN_MAX_RECORDS]
+    full: List[Dict[str, Any]] = []
+    for v in ghsa:  # query answers may be slim: fetch the full record when needed
+        if v.get("affected") is None or v.get("aliases") is None:
+            try:
+                v = _http_get_json(VULN_OSV_URL + "/vulns/" + urllib.parse.quote(str(v["id"])), timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+        full.append(v)
+    return full
+
+
+def summarize_package(vulns: List[Dict[str, Any]], kev: Dict[str, Any], epss: Dict[str, Any]) -> Dict[str, Any]:
+    items = []
+    worst = "clean"
+    for v in vulns:
+        in_kev = any(c in kev for c in v["cves"])
+        best = max([epss[c]["score"] for c in v["cves"] if c in epss] or [None], key=lambda x: -1 if x is None else x)
+        prio, why = cve_priority(in_kev, best, v["severity"])
+        if _PRIO_RANK[prio] > _PRIO_RANK[worst]:
+            worst = prio
+        items.append(dict(v, priority=prio, why=why, known_exploited=in_kev, epss_max=best))
+    items.sort(key=lambda x: (-_PRIO_RANK[x["priority"]], -(_SEV_RANK.get(x["severity"] or "", 0)),
+                              -(x["epss_max"] or 0)))
+    return {"verdict": worst, "advisories": items}
+
+
+def build_package_risk(p: Dict[str, str]) -> Dict[str, Any]:
+    vulns = [parse_ghsa_record(v, p["ecosystem"], p["name"]) for v in _osv_vulns(p["ecosystem"], p["name"], p["version"])]
+    kev = kev_catalog()
+    cves = [c for v in vulns for c in v["cves"]]
+    epss = epss_for(cves) if cves else {}
+    s = summarize_package(vulns, kev, epss)
+    fixes = sorted({f for v in s["advisories"] for f in v["fixed_in"]})
+    return {
+        "feed": "package_risk", "package": {"ecosystem": p["ecosystem"], "name": p["name"], "version": p["version"]},
+        "verdict": s["verdict"], "advisory_count": len(s["advisories"]),
+        "known_exploited_count": sum(1 for v in s["advisories"] if v["known_exploited"]),
+        "fixed_versions_seen": fixes[:8], "advisories": s["advisories"],
+        "notes": ["only GitHub-reviewed advisories (GHSA) are used; 'clean' means none exists for this exact version, "
+                  "not that the package is safe",
+                  "verdict: patch_now = a CVE is in CISA KEV; patch_soon = EPSS >= 10% or critical severity; "
+                  "monitor = other advisories",
+                  "up to {} advisories are returned".format(VULN_MAX_RECORDS)],
+        "attribution": VULN_ATTRIBUTION,
+    }
+
+
+VULN_GH_ADVISORIES = "https://api.github.com/advisories"
+_GH_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+def _gh_patched(v: Dict[str, Any]) -> Optional[str]:
+    fp = v.get("first_patched_version")
+    if isinstance(fp, dict):  # older API shape
+        fp = fp.get("identifier")
+    return str(fp) if fp else None
+
+
+def parse_gh_advisories(rows: Any) -> List[Dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise RuntimeError("GitHub advisories answer is not a list")
+    out = []
+    for a in rows:
+        if not isinstance(a, dict) or not str(a.get("ghsa_id", "")).startswith("GHSA-"):
+            continue
+        cve = str(a.get("cve_id") or "").upper()
+        pk = []
+        for v in a.get("vulnerabilities") or []:
+            p = (v or {}).get("package") or {}
+            pk.append({"ecosystem": p.get("ecosystem"), "name": p.get("name"),
+                       "vulnerable": v.get("vulnerable_version_range"), "patched": _gh_patched(v)})
+        out.append({"id": a["ghsa_id"], "cve": cve if _CVE_RE.match(cve) else None,
+                    "severity": str(a.get("severity") or "").upper() or None,
+                    "summary": (a.get("summary") or "")[:200], "published": a.get("published_at"),
+                    "packages": pk[:5], "url": a.get("html_url")})
+    return out
+
+
+def _gh_recent(since_date: str) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for sev in ("critical", "high"):
+        q = urllib.parse.urlencode({"type": "reviewed", "severity": sev, "published": ">=" + since_date,
+                                    "per_page": 50, "sort": "published", "direction": "desc"})
+        rows += parse_gh_advisories(_http_get_json(VULN_GH_ADVISORIES + "?" + q, timeout=15, headers=_GH_HEADERS))
+    return rows
+
+
+def security_changes_summary(kev: Dict[str, Dict[str, Any]], advisories: List[Dict[str, Any]],
+                             epss: Dict[str, Dict[str, Any]], now_ts: int, kev_days: int = 7) -> Dict[str, Any]:
+    cutoff = time.strftime("%Y-%m-%d", time.gmtime(now_ts - kev_days * 86400))
+    added = [dict(v, cve=c, epss=epss.get(c)) for c, v in kev.items() if str(v.get("date_added") or "") >= cutoff]
+    added.sort(key=lambda x: (x.get("date_added") or "", x["cve"]), reverse=True)
+    adv = []
+    for a in advisories:
+        e = epss.get(a["cve"]) if a["cve"] else None
+        in_kev = bool(a["cve"] and a["cve"] in kev)
+        prio, why = cve_priority(in_kev, e["score"] if e else None, a["severity"])
+        adv.append(dict(a, epss=e, known_exploited=in_kev, priority=prio, why=why))
+    adv.sort(key=lambda x: (-_PRIO_RANK[x["priority"]], -_SEV_RANK.get(x["severity"] or "", 0),
+                            -((x["epss"] or {}).get("score") or 0)))
+    return {"kev_added": added[:50], "kev_added_count": len(added),
+            "new_advisories": adv[:60], "new_advisory_count": len(adv),
+            "ecosystems": sorted({p["ecosystem"] for a in adv for p in a["packages"] if p.get("ecosystem")})}
+
+
+def build_security_changes() -> Dict[str, Any]:
+    now = int(time.time())
+    kev = kev_catalog()
+    adv = _gh_recent(time.strftime("%Y-%m-%d", time.gmtime(now - 2 * 86400)))
+    cutoff = time.strftime("%Y-%m-%d", time.gmtime(now - 7 * 86400))
+    cves = [c for c, v in kev.items() if str(v.get("date_added") or "") >= cutoff] + [a["cve"] for a in adv if a["cve"]]
+    epss = epss_for(cves) if cves else {}
+    s = security_changes_summary(kev, adv, epss, now)
+    return dict({"feed": "security_changes", "window": {"kev_days": 7, "advisory_days": 2}}, **s,
+                notes=["one call instead of diffing the KEV catalog and 300,000 EPSS rows yourself",
+                       "new_advisories = GitHub-reviewed critical and high advisories published in the last 2 days",
+                       "priority: patch_now = in CISA KEV; patch_soon = EPSS >= 10% or critical; else monitor"],
+                attribution=VULN_ATTRIBUTION)
+
+
+DEP_MAX = 50
+DEP_MAX_HYDRATE = 60
+
+
+def validate_dependency_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    p, err = _only_params(query, ["packages"])
+    if p is None:
+        return None, err
+    items = [x.strip() for x in p["packages"].split(",") if x.strip()]
+    if not items or len(items) > DEP_MAX:
+        return None, "packages must list 1 to {} entries as ecosystem:name@version, comma separated".format(DEP_MAX)
+    seen, out = set(), []
+    for it in items:
+        if ":" not in it or "@" not in it[1:]:
+            return None, "bad entry '{}': use ecosystem:name@version, e.g. npm:lodash@4.17.20".format(it[:60])
+        eco_raw, rest = it.split(":", 1)
+        name, ver = rest.rsplit("@", 1)
+        q, e = validate_package_params({"ecosystem": [eco_raw], "name": [name], "version": [ver]})
+        if q is None:
+            return None, "bad entry '{}': {}".format(it[:60], e)
+        k = "{}:{}@{}".format(q["ecosystem"], q["name"], q["version"])
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+    return {"packages": ",".join(sorted(out))}, ""
+
+
+def _split_dep(k: str) -> Dict[str, str]:
+    eco, rest = k.split(":", 1)
+    name, ver = rest.rsplit("@", 1)
+    return {"ecosystem": eco, "name": name, "version": ver}
+
+
+def _osv_batch(pkgs: List[Dict[str, str]]) -> List[List[str]]:
+    """GHSA ids per package from OSV querybatch (ids only; first page per package)."""
+    body = {"queries": [{"package": {"name": p["name"], "ecosystem": p["ecosystem"]}, "version": p["version"]}
+                        for p in pkgs]}
+    res, _h = _http_post(VULN_OSV_URL + "/querybatch", body, timeout=20)
+    rows = res.get("results") if isinstance(res, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(pkgs):
+        raise RuntimeError("OSV batch answer has the wrong shape")
+    return [[str(v.get("id")) for v in (r or {}).get("vulns") or [] if str(v.get("id", "")).startswith("GHSA-")]
+            for r in rows]
+
+
+def build_dependency_risk(p: Dict[str, str]) -> Dict[str, Any]:
+    pkgs = [_split_dep(k) for k in p["packages"].split(",")]
+    ids_per = _osv_batch(pkgs)
+    want = sorted({i for ids in ids_per for i in ids})
+    truncated = len(want) > DEP_MAX_HYDRATE
+    fetch = {i: (lambda i=i: _http_get_json(VULN_OSV_URL + "/vulns/" + urllib.parse.quote(i), timeout=10))
+             for i in want[:DEP_MAX_HYDRATE]}
+    recs, errs = _parallel(fetch, workers=6)
+    if want and not recs:
+        raise RuntimeError("OSV advisory details unavailable")
+    kev = kev_catalog()
+    parsed = {}
+    results = []
+    for pk, ids in zip(pkgs, ids_per):
+        vulns = [parse_ghsa_record(recs[i], pk["ecosystem"], pk["name"]) for i in ids if i in recs]
+        parsed[(pk["ecosystem"], pk["name"], pk["version"])] = vulns
+    cves = sorted({c for vs in parsed.values() for v in vs for c in v["cves"]})
+    epss = epss_for(cves) if cves else {}
+    for pk, ids in zip(pkgs, ids_per):
+        s = summarize_package(parsed[(pk["ecosystem"], pk["name"], pk["version"])], kev, epss)
+        fixes = sorted({f for v in s["advisories"] for f in v["fixed_in"]})
+        results.append({"package": pk, "verdict": s["verdict"], "advisory_count": len(ids),
+                        "known_exploited_count": sum(1 for v in s["advisories"] if v["known_exploited"]),
+                        "fixed_versions_seen": fixes[:6],
+                        "top": [{k: v[k] for k in ("id", "severity", "cves", "priority", "why", "fixed_in")}
+                                for v in s["advisories"][:3]]})
+    results.sort(key=lambda r: (-_PRIO_RANK[r["verdict"]], -r["advisory_count"]))
+    counts = {k: sum(1 for r in results if r["verdict"] == k) for k in ("patch_now", "patch_soon", "monitor", "clean")}
+    worst = results[0]["verdict"] if results else "clean"
+    return {"feed": "dependency_risk", "overall": worst, "counts": counts, "packages_checked": len(results),
+            "results": results, "complete": not truncated and not errs,
+            "notes": ["only GitHub-reviewed advisories (GHSA); 'clean' = none for that exact version, not proof of safety",
+                      "top lists the 3 most urgent advisories per package; use /v1/package-risk for all of them",
+                      "complete=false when more than {} distinct advisories had to be fetched or some failed".format(
+                          DEP_MAX_HYDRATE)],
+            "attribution": VULN_ATTRIBUTION}
+
+
+# ─────────────────────────────────────────────────────────────
+# /v1/ask (3.25.0): one fixed-format question -> the right feed -> one compact answer with source,
+# licence and freshness. Rules only (no language model). Grammar: "<topic> <args>", e.g. "fx USD JPY 100",
+# "tvl aave", "chain Base", "cve CVE-2021-44228", "package npm lodash 4.17.20", "funding BTC",
+# "fear-greed", "energy nl". Shortcuts: "USD/JPY", "USD to JPY", a bare CVE id.
+# ─────────────────────────────────────────────────────────────
+ASK_TOPICS = {
+    "fx": "fx <FROM> <TO> [amount]", "tvl": "tvl <protocol slug>", "chain": "chain <name>",
+    "cve": "cve <CVE id>", "package": "package <ecosystem> <name> <version>", "funding": "funding <coin>",
+    "fear-greed": "fear-greed", "energy": "energy <nl or zone, e.g. DE-LU>",
+    "weather": "weather <country, e.g. NL>", "price": "price <coin>",
+}
+_ASK_ALIASES = {"rate": "fx", "forex": "fx", "currency": "fx", "exchange": "fx", "protocol": "tvl", "defi": "tvl",
+                "vuln": "cve", "pkg": "package", "fng": "fear-greed", "sentiment": "fear-greed",
+                "electricity": "energy", "power": "energy",
+                "warnings": "weather", "alerts": "weather", "crypto": "price", "momentum": "price"}
+_ASK_FX_RE = re.compile(r"^([A-Za-z]{3})\s*(?:/|-| to | in |>)\s*([A-Za-z]{3})(?:\s+([0-9.]+))?$")
+
+
+def _ask_usage() -> str:
+    return "Use q=<topic> <args>. Topics: " + "; ".join(ASK_TOPICS.values())
+
+
+def ask_parse(q: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Question text -> {"topic", "path", "params"} or (None, reason). Pure rules, runs before any charge."""
+    q = " ".join(q.strip().split())[:200]
+    if not q:
+        return None, _ask_usage()
+    m = _ASK_FX_RE.match(q)
+    if m:
+        q = "fx {} {} {}".format(m.group(1), m.group(2), m.group(3) or "").strip()
+    if _CVE_RE.match(q.upper()):
+        q = "cve " + q
+    parts = q.split(" ")
+    topic = _ASK_ALIASES.get(parts[0].lower(), parts[0].lower())
+    args = parts[1:]
+
+    def via(path: str, query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, Any]], str]:
+        params, err = FEEDS_BY_PATH[path]["validate"](query)
+        if params is None:
+            return None, "{} (format: {})".format(err, ASK_TOPICS[topic])
+        return {"topic": topic, "path": path, "params": params}, ""
+
+    if topic == "fx":
+        if len(args) not in (2, 3):
+            return None, "format: " + ASK_TOPICS["fx"]
+        qd = {"from": [args[0]], "to": [args[1]]}
+        if len(args) == 3:
+            qd["amount"] = [args[2]]
+        return via("/v1/fx", qd)
+    if topic == "tvl":
+        if len(args) != 1:
+            return None, "format: " + ASK_TOPICS["tvl"]
+        return via("/v1/defi", {"protocol": [args[0]]})
+    if topic == "chain":
+        if not args:
+            return None, "format: " + ASK_TOPICS["chain"]
+        return via("/v1/defi", {"chain": [" ".join(args)]})
+    if topic == "cve":
+        if len(args) != 1:
+            return None, "format: " + ASK_TOPICS["cve"]
+        return via("/v1/cve-risk", {"cve": [args[0]]})
+    if topic == "package":
+        if len(args) != 3:
+            return None, "format: " + ASK_TOPICS["package"]
+        return via("/v1/package-risk", {"ecosystem": [args[0]], "name": [args[1]], "version": [args[2]]})
+    if topic == "funding":
+        if len(args) != 1 or not re.match(r"^[A-Za-z0-9]{2,10}$", args[0]):
+            return None, "format: " + ASK_TOPICS["funding"]
+        coin = args[0].upper()
+        if coin.endswith("USDT"):
+            coin = coin[:-4]
+        if coin not in MAJORS:
+            return None, "funding covers: " + ", ".join(MAJORS)
+        return {"topic": topic, "path": "/v1/funding", "params": {"coin": coin}}, ""
+    if topic == "fear-greed":
+        return {"topic": topic, "path": "/v1/fear-greed", "params": {}}, ""
+    if topic == "energy":
+        if not args or args[0].lower() in ("nl", "netherlands"):
+            return {"topic": topic, "path": "/v1/nl-energy", "params": {}}, ""
+        r, e = via("/v1/eu-energy", {"zone": [args[0]]})
+        if r:
+            r["topic"] = "energy_eu"
+        return r, e
+    if topic == "weather":
+        if len(args) != 1:
+            return None, "format: " + ASK_TOPICS["weather"]
+        return via("/v1/eu-warnings", {"country": [args[0]]})
+    if topic == "price":
+        if len(args) != 1:
+            return None, "format: " + ASK_TOPICS["price"]
+        return via("/v1/signal", {"coin": [args[0]]})
+    return None, "Unknown topic '{}'. {}".format(parts[0][:30], _ask_usage())
+
+
+ASK_MISSES_PATH = os.path.join(DATA_DIR, "ask-misses.jsonl")
+_ASK_MISSES: Dict[str, Dict[str, int]] = {}   # day -> {pattern: count}
+_ASK_MISS_LOCK = threading.Lock()
+ASK_MISS_MAX_PER_DAY = 500
+
+
+def ask_miss_pattern(q: str, reason: str) -> str:
+    """Short, non-personal label for a question /v1/ask could not answer: kind plus topic word only."""
+    words = " ".join(str(q).split()).lower().split(" ")
+    word = re.sub(r"[^a-z0-9\-]", "", words[0])[:20] or "empty"
+    topic = _ASK_ALIASES.get(word, word)
+    if reason.startswith("Unknown topic"):
+        return "unknown_topic:" + word
+    if reason.startswith("lookup:"):
+        return "lookup_failed:" + topic
+    if topic == "funding" and len(words) > 1:
+        return "unsupported:funding:" + re.sub(r"[^a-z0-9]", "", words[1])[:10]
+    if topic == "energy" and len(words) > 1:
+        return "unsupported:energy:" + re.sub(r"[^a-z]", "", words[1])[:12]
+    return "bad_format:" + topic
+
+
+def record_ask_miss(q: str, reason: str) -> None:
+    if not str(q).strip():
+        return  # a bare /v1/ask hit is a crawler price check, not an unanswered question
+    pat = ask_miss_pattern(q, reason)
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    with _ASK_MISS_LOCK:
+        d = _ASK_MISSES.setdefault(day, {})
+        if sum(d.values()) >= ASK_MISS_MAX_PER_DAY:
+            return
+        d[pat] = d.get(pat, 0) + 1
+        for old in sorted(_ASK_MISSES)[:-30]:
+            del _ASK_MISSES[old]
+        try:
+            with open(ASK_MISSES_PATH, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"day": day, "p": pat}, separators=(",", ":")) + "\n")
+        except OSError:
+            pass
+
+
+def _load_ask_misses() -> None:
+    try:
+        with open(ASK_MISSES_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                d = _ASK_MISSES.setdefault(str(r.get("day")), {})
+                d[str(r.get("p"))] = d.get(str(r.get("p")), 0) + 1
+        for old in sorted(_ASK_MISSES)[:-30]:
+            del _ASK_MISSES[old]
+    except OSError:
+        pass
+
+
+def ask_misses_summary(days: int = 7) -> Dict[str, Any]:
+    with _ASK_MISS_LOCK:
+        tot: Dict[str, int] = {}
+        for day in sorted(_ASK_MISSES)[-days:]:
+            for pat, n in _ASK_MISSES[day].items():
+                tot[pat] = tot.get(pat, 0) + n
+    return {"days": days, "top": dict(sorted(tot.items(), key=lambda kv: -kv[1])[:30]),
+            "note": ("Questions /v1/ask (and the MCP ask tool) could not answer, as kind:topic patterns only. "
+                     "unknown_topic = wanted a topic we lack; unsupported = a value we do not cover; "
+                     "lookup_failed = the source had no answer. Input for the daily request triage.")}
+
+
+def validate_ask_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    p, err = _only_params(query, ["q"])
+    if p is None:
+        return None, err + ". " + _ask_usage()
+    route, err = ask_parse(p["q"])
+    if route is None:
+        record_ask_miss(p["q"], err)
+        return None, err
+    return {"q": " ".join(p["q"].split())[:200]}, ""
+
+
+def _ask_fetch(route: Dict[str, Any]) -> Tuple[Dict, Dict]:
+    feed = FEEDS_BY_PATH[route["path"]]
+    params = route["params"]
+    if params and feed.get("qbuilder"):  # same cache key as the paid feed, so both share one upstream call
+        ckey = feed["key"] + ":" + hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+        return _qcached(ckey, feed["ttl"], lambda: feed["qbuilder"](params))
+    return _cached(feed["key"], feed["ttl"], feed["builder"])
+
+
+def _ask_answer(topic: str, params: Dict[str, Any], d: Dict) -> Tuple[str, Dict[str, Any]]:
+    if topic == "fx":
+        line = "1 {} = {} {} (ECB {}); 7d {}%".format(d["from"], d["rate"], d["to"], d["date"], d.get("change_7d_pct"))
+        if "converted" in d:
+            line = "{} {} = {} {}; ".format(d["amount"], d["from"], d["converted"], d["to"]) + line
+        return line, {k: d.get(k) for k in ("rate", "inverse", "change_1d_pct", "change_7d_pct", "change_30d_pct",
+                                            "range_90d", "amount", "converted") if d.get(k) is not None}
+    if topic == "tvl":
+        p = d["protocol"]
+        return ("{} TVL ${:,.0f}, rank {}, 1d {}%, 7d {}%".format(p["name"], p["tvl_usd"], p["rank_by_tvl"],
+                                                                  p["change_1d_pct"], p["change_7d_pct"]),
+                {"protocol": {k: p[k] for k in ("name", "slug", "category", "tvl_usd", "rank_by_tvl",
+                                                 "change_1d_pct", "change_7d_pct")},
+                 "top_chains": p["chains"][:5], "defi_market_regime": d.get("defi_market_regime")})
+    if topic == "chain":
+        c = d["chain"]
+        top = d["top_protocols"][:5]
+        return ("{}: {} protocols, ${:,.0f} TVL; top {}".format(c["name"], c["protocols_listed"],
+                                                                c["sum_protocol_tvl_usd"], top[0]["name"] if top else "-"),
+                {"chain": c, "top_protocols": top, "top_categories": d.get("top_categories", [])[:3]})
+    if topic == "cve":
+        return ("{}: priority {}, known exploited {}".format(d["cve"], d["priority"], "yes" if d["known_exploited"] else "no"),
+                {"priority": d["priority"], "why": d["why"], "known_exploited": d["known_exploited"],
+                 "epss": d.get("epss"), "kev_date_added": (d.get("kev") or {}).get("date_added")})
+    if topic == "package":
+        pk = d["package"]
+        return ("{} {}@{}: {} ({} advisories)".format(pk["ecosystem"], pk["name"], pk["version"], d["verdict"],
+                                                       d["advisory_count"]),
+                {"verdict": d["verdict"], "advisory_count": d["advisory_count"],
+                 "top": [{k: a.get(k) for k in ("id", "severity", "priority", "fixed_in", "known_exploited")}
+                         for a in (d.get("advisories") or [])[:3]]})
+    if topic == "funding":
+        r = (d.get("rates") or {}).get(params["coin"] + "USDT")
+        if not r:
+            raise ValueError("No funding rate for {} right now".format(params["coin"]))
+        return ("{} funding {}% per {}h ({}% a year), basis {} bps".format(
+                    params["coin"], r["funding_rate_pct"], r["funding_interval_h"], r["annualized_pct"], r["basis_bps"]),
+                {k: r[k] for k in ("funding_rate_pct", "funding_interval_h", "annualized_pct", "basis_bps",
+                                   "next_funding_time")})
+    if topic == "fear-greed":
+        return ("Fear & Greed {} ({}), 1d change {}, 7d avg {}".format(d["value"], d["classification"],
+                                                                     d.get("change_1d"), d.get("avg_7d")),
+                {k: d.get(k) for k in ("value", "classification", "regime", "change_1d", "avg_7d")})
+    if topic == "energy":
+        now = d.get("now") or {}
+        win = (d.get("cheapest_windows") or [None])[0]
+        return ("NL power now EUR {}/kWh wholesale ({} vs today)".format(now.get("eur_kwh"), now.get("vs_today")),
+                {"now": now, "cheapest_window": win, "today": d.get("today")})
+    if topic == "energy_eu":
+        z = d.get("zones") or {}
+        k = sorted(z)[0]
+        return ("{} power now EUR {}/kWh wholesale; cheapest zones now: {}".format(
+                    k, z[k].get("now_eur_kwh"), ", ".join((d.get("europe_context") or {}).get("cheapest_now") or [])),
+                {"zones": z, "europe_context": d.get("europe_context")})
+    if topic == "weather":
+        return ("{}: {} active warnings, highest {}".format(d["country"], d.get("active_warnings"), d.get("highest_level")),
+                dict({k: d.get(k) for k in ("active_warnings", "highest_level", "events")}, top=(d.get("warnings") or [])[:3]))
+    if topic == "price":
+        (sym, a), = (d.get("assets") or {}).items()
+        return ("{} ${} ; 24h {}%, 7d {}%".format(sym, a.get("usd"), a.get("change_24h_pct"), a.get("change_7d_pct")),
+                {"symbol": sym, **{k: a.get(k) for k in ("usd", "change_24h_pct", "change_7d_pct", "pct_from_ath",
+                                                         "range_position_24h", "volume_to_mcap")}})
+    raise ValueError("no answer rule for " + topic)
+
+
+def ask_price(params: Dict[str, str]) -> str:
+    """Per-question price (person's rule 2026-12-04): /v1/ask never sells below its direct cost. When it answers
+    from one of our paid feeds, that feed's price counts as cost, plus the facilitator fee with margin."""
+    base = int(FEEDS_BY_PATH["/v1/ask"]["price"])
+    route, _ = ask_parse(params.get("q", ""))
+    if route is None:
+        return str(base)
+    under = FEEDS_BY_PATH[route["path"]]
+    floor_usd = int(under["price"]) / 1e6 + feed_cost_floor(FEEDS_BY_PATH["/v1/ask"])
+    return str(max(base, int(math.ceil(round(floor_usd * 1e6, 3)))))
+
+
+def build_ask(params: Dict[str, str]) -> Dict:
+    route, err = ask_parse(params["q"])
+    if route is None:
+        raise ValueError(err)
+    try:
+        data, meta = _ask_fetch(route)
+        line, facts = _ask_answer(route["topic"], route["params"], data)
+    except ValueError as exc:  # e.g. unknown currency or protocol: not charged, and logged as demand
+        record_ask_miss(params["q"], "lookup: " + str(exc))
+        raise
+    feed = FEEDS_BY_PATH[route["path"]]
+    prov = _provenance_block(feed["key"]) or {}
+    q = urllib.parse.urlencode(route["params"]) if feed.get("qbuilder") and route["params"] else ""
+    return {"feed": "ask", "question": params["q"], "answer": line, "facts": facts,
+            "routed_to": {"feed": route["path"], "params": route["params"],
+                          "full_data_url": _resource_url(feed) + ("?" + q if q else "")},
+            "source": prov.get("sources") or data.get("source") or data.get("attribution"),
+            "licence": prov.get("licence") or "check upstream terms before commercial redistribution",
+            "attribution": prov.get("attribution") or data.get("attribution"),
+            "freshness": {"data_age_sec": meta.get("age_sec"), "as_of": data.get("date") or data.get("updated_at")},
+            "note": "Rule-based router, no language model. Data only, not advice."}
+
+
+# 3.27.0: "answer for X" options on the energy and weather feeds (the change that grew /v1/defi buyers).
+_ISO2_WARN = {"NL": "netherlands", "BE": "belgium", "DE": "germany", "FR": "france", "AT": "austria",
+              "CH": "switzerland", "PL": "poland", "DK": "denmark", "ES": "spain", "IT": "italy",
+              "GB": "united-kingdom", "UK": "united-kingdom", "SE": "sweden", "NO": "norway", "FI": "finland",
+              "PT": "portugal", "CZ": "czechia"}
+
+
+def _zones_for(code: str) -> List[str]:
+    c = code.strip().upper()
+    exact = [z for z in EU_ZONES if z.upper() == c]
+    return exact or [z for z in EU_ZONES if z.upper().startswith(c)]
+
+
+def validate_eu_energy_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    """Optional ?zone=DE-LU (bidding zone) or a country code such as DE, NO or SE (all its zones)."""
+    if not query:
+        return {}, ""
+    if set(query) != {"zone"} or len(query["zone"]) != 1 or not query["zone"][0].strip():
+        return None, "Optional: zone, e.g. NL, DE-LU, FR or NO2. Zones: " + ", ".join(EU_ZONES)
+    z = query["zone"][0].strip()[:12]
+    if not _zones_for(z):
+        return None, "Unknown zone '{}'. Zones: {}".format(z, ", ".join(EU_ZONES))
+    return {"zone": z.upper()}, ""
+
+
+def zone_slots_ahead(unix: Optional[List[int]], prices: Optional[List[Any]], now_ts: int,
+                     max_hours: int = 48) -> List[Dict[str, Any]]:
+    """Day-ahead price per slot from the current slot on, EUR/kWh, in the {start, end, value} shape that evcc's
+    custom tariff and Home Assistant templates read directly."""
+    pts = sorted((int(t), float(p)) for t, p in zip(unix or [], prices or []) if p is not None)
+    if not pts:
+        return []
+    step = (pts[1][0] - pts[0][0]) if len(pts) > 1 else 3600
+    fmt = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))  # noqa: E731
+    return [{"start": fmt(t), "end": fmt(t + step), "value": round(p / 1000, 5)}
+            for t, p in pts if t + step > now_ts and t < now_ts + max_hours * 3600]
+
+
+def build_eu_energy_query(params: Dict[str, str]) -> Dict:
+    full, _ = _cached("eu_energy", 900, build_eu_energy)
+    if not params:
+        return full
+    want = _zones_for(params["zone"])
+    zones = {k: v for k, v in (full.get("zones") or {}).items() if k in want}
+    if not zones:
+        raise ValueError("No price data for {} right now".format(params["zone"]))
+    now_ts = int(time.time())
+    for z in zones:
+        zones[z] = dict(zones[z], slots_ahead=zone_slots_ahead((_EU_ZONES.get(z) or {}).get("unix"),
+                                                              (_EU_ZONES.get(z) or {}).get("price"), now_ts))
+    return {"feed": "eu_energy", "query": params, "unit": full.get("unit"), "zones": zones,
+            "europe_context": {"cheapest_now": full.get("cheapest_now"), "priciest_now": full.get("priciest_now"),
+                               "spread_now_eur_kwh": full.get("spread_now_eur_kwh")},
+            "attribution": full.get("attribution"), "note": full.get("note")}
+
+
+def validate_eu_warnings_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    """Optional ?country=NL (ISO code) or a name such as germany."""
+    if not query:
+        return {}, ""
+    if set(query) != {"country"} or len(query["country"]) != 1 or not query["country"][0].strip():
+        return None, "Optional: country, e.g. NL, DE, FR or germany. Countries: " + ", ".join(WARN_COUNTRIES)
+    c = query["country"][0].strip()
+    name = _ISO2_WARN.get(c.upper(), c.lower().replace(" ", "-")[:20])
+    if name not in WARN_COUNTRIES:
+        return None, "Unknown country '{}'. Countries: {}".format(c[:20], ", ".join(WARN_COUNTRIES))
+    return {"country": name}, ""
+
+
+def build_eu_warnings_query(params: Dict[str, str]) -> Dict:
+    full, _ = _cached("eu_warnings", 1800, build_eu_warnings)
+    if not params:
+        return full
+    c = params["country"]
+    if c not in (full.get("countries") or {}):
+        raise ValueError("Warnings for {} unavailable right now".format(c))
+    return {"feed": "eu_warnings", "query": params, "country": c, **full["countries"][c],
+            "attribution": full.get("attribution"), "note": full.get("note")}
+
+
+# 3.28.0: ?coin= on every per-coin crypto feed. Filters the cached full answer, so no extra upstream calls.
+_COIN_RE = re.compile(r"^[A-Za-z0-9]{2,15}$")
+_COIN_FIELDS = ("symbol", "asset", "coin", "base")
+
+
+def _norm_coin(x: Any) -> str:
+    u = str(x or "").upper()
+    for suf in ("USDT", "-PERP", "USD", "PERP"):
+        if u.endswith(suf) and len(u) > len(suf):
+            return u[:-len(suf)]
+    return u
+
+
+def validate_coin_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    """Optional ?coin=BTC (ticker; BTCUSDT also accepted)."""
+    if not query:
+        return {}, ""
+    if set(query) != {"coin"} or len(query["coin"]) != 1 or not _COIN_RE.match(query["coin"][0].strip()):
+        return None, "Optional: coin, a ticker such as BTC, ETH or SOL"
+    return {"coin": _norm_coin(query["coin"][0].strip())}, ""
+
+
+def filter_by_coin(full: Dict[str, Any], coin: str) -> Dict[str, Any]:
+    """Keep only the requested coin in symbol-keyed dicts and symbol-tagged lists; keep scalars as context."""
+    out: Dict[str, Any] = {"query": {"coin": coin}}
+    hit = False
+    for k, v in full.items():
+        if isinstance(v, dict) and v and all(isinstance(x, dict) for x in v.values()) \
+                and all(_COIN_RE.match(str(kk).replace("-", "")) for kk in v):
+            sub = {kk: vv for kk, vv in v.items() if _norm_coin(kk) == coin}
+            if sub:
+                out[k], hit = sub, True
+            continue
+        if isinstance(v, list) and v and all(isinstance(x, dict) for x in v) \
+                and any(f in v[0] for f in _COIN_FIELDS):
+            sub = [x for x in v if any(_norm_coin(x.get(f)) == coin for f in _COIN_FIELDS if f in x)]
+            if sub:
+                out[k], hit = sub, True
+            continue
+        out[k] = v
+    if not hit:
+        raise ValueError("No data for {} in this feed right now".format(coin))
+    return out
+
+
+# ─────────────────────────────────────────────────────────────
+# HOME READINGS (3.32.0, beta): opt-in homes (Home Assistant add-on) send signed, coarse 15-minute readings
+# (solar W per kWp, grid voltage, outside temperature) per bidding zone. No location below zone level, no
+# identity: a contributor is only an Ed25519 public key; we store a short hash of it. Sold as an aggregate.
+# ─────────────────────────────────────────────────────────────
+HOME_READINGS_PATH = os.path.join(DATA_DIR, "home-readings.jsonl")
+HOME_ZONES = {"NL": (52.2, 5.5), "BE": (50.6, 4.6), "DE-LU": (51.2, 10.4), "FR": (46.6, 2.4), "AT": (47.6, 14.1),
+              "DK1": (56.2, 9.0), "DK2": (55.6, 12.0)}  # zone -> centroid for the daylight check
+HOME_LIMITS = {"solar_w_per_kwp": (0.0, 1100.0), "voltage_v": (190.0, 260.0), "temp_c": (-30.0, 45.0)}
+HOME_BUCKET = 900
+HOME_MAX_PER_IP_DAY = int(os.getenv("HOME_MAX_PER_IP_DAY", "400"))   # ~4 homes behind one IP
+HOME_MAX_PER_DAY = int(os.getenv("HOME_MAX_PER_DAY", "50000"))
+_HOME_LOCK = threading.Lock()
+_HOME: Dict[str, Dict[int, Dict[str, Dict[str, float]]]] = {}   # zone -> bucket -> pk-hash -> readings
+_HOME_IP: Dict[str, int] = {}
+_HOME_DAY = {"day": "", "n": 0}
+
+
+def sun_elevation_deg(lat: float, lon: float, ts: float) -> float:
+    """Approximate solar elevation (NOAA-style, +-1 degree), enough to catch solar output reported at night."""
+    d = ts / 86400.0 - 10957.5  # days since J2000
+    g = math.radians((357.529 + 0.98560028 * d) % 360)
+    q = (280.459 + 0.98564736 * d) % 360
+    lam = math.radians(q + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    eps = math.radians(23.439 - 0.00000036 * d)
+    dec = math.asin(math.sin(eps) * math.sin(lam))
+    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))
+    gmst = (18.697374558 + 24.06570982441908 * d) % 24
+    ha = math.radians(gmst * 15 + lon) - ra
+    la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(ha)))
+
+
+def home_signed_bytes(zone: str, bucket: int, readings: Dict[str, float]) -> bytes:
+    return json.dumps({"v": 1, "zone": zone, "bucket": bucket, "readings": readings},
+                      sort_keys=True, separators=(",", ":")).encode()
+
+
+def validate_contribution(body: Any, now: Optional[float] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Checks: shape, zone, bucket within the last hour, value ranges, no solar output in the dark, signature."""
+    now = time.time() if now is None else now
+    if not isinstance(body, dict):
+        return None, "Body must be a JSON object"
+    zone = str(body.get("zone") or "").upper()
+    if zone not in HOME_ZONES:
+        return None, "zone must be one of " + ", ".join(HOME_ZONES)
+    try:
+        bucket = int(body.get("bucket"))
+    except (TypeError, ValueError):
+        return None, "bucket must be a unix time on a 15-minute boundary"
+    if bucket % HOME_BUCKET or not (now - 3600 <= bucket <= now + 60):
+        return None, "bucket must be a 15-minute boundary within the last hour"
+    raw = body.get("readings")
+    if not isinstance(raw, dict) or not raw:
+        return None, "readings must be an object with solar_w_per_kwp, voltage_v and/or temp_c"
+    readings: Dict[str, float] = {}
+    for k, v in raw.items():
+        if k not in HOME_LIMITS:
+            return None, "Unknown reading '{}'".format(str(k)[:30])
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            return None, "{} must be a number".format(k)
+        lo, hi = HOME_LIMITS[k]
+        if not (lo <= fv <= hi) or fv != fv:
+            return None, "{} outside plausible range {}..{}".format(k, lo, hi)
+        readings[k] = round(fv, 1)
+    lat, lon = HOME_ZONES[zone]
+    if readings.get("solar_w_per_kwp", 0) > 25 and sun_elevation_deg(lat, lon, bucket + HOME_BUCKET / 2) < -1:
+        return None, "Solar output reported while the sun is down in this zone"
+    try:
+        pub = bytes.fromhex(str(body.get("pubkey") or ""))
+        sig = base64.b64decode(str(body.get("sig") or ""), validate=True)
+    except ValueError:
+        return None, "pubkey must be hex, sig base64"
+    if len(pub) != 32 or len(sig) != 64 or not ed25519_verify(pub, home_signed_bytes(zone, bucket, readings), sig):
+        return None, "Bad Ed25519 signature over {v,zone,bucket,readings} (sorted keys, no spaces)"
+    return {"zone": zone, "bucket": bucket, "readings": readings,
+            "pk": hashlib.sha256(pub).hexdigest()[:16]}, ""
+
+
+def store_contribution(rec: Dict[str, Any], ip: str) -> Tuple[int, str]:
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _HOME_LOCK:
+        if _HOME_DAY["day"] != today:
+            _HOME_DAY.update(day=today, n=0)
+            _HOME_IP.clear()
+        iph = hashlib.sha256(ip.encode()).hexdigest()[:12]
+        if _HOME_DAY["n"] >= HOME_MAX_PER_DAY or _HOME_IP.get(iph, 0) >= HOME_MAX_PER_IP_DAY:
+            return 429, "Daily limit reached"
+        slot = _HOME.setdefault(rec["zone"], {}).setdefault(rec["bucket"], {})
+        if rec["pk"] in slot:
+            return 409, "Already received for this bucket"
+        slot[rec["pk"]] = rec["readings"]
+        _HOME_DAY["n"] += 1
+        _HOME_IP[iph] = _HOME_IP.get(iph, 0) + 1
+        cutoff = time.time() - 49 * 3600
+        for z in _HOME.values():
+            for b in [b for b in z if b < cutoff]:
+                del z[b]
+        try:
+            with open(HOME_READINGS_PATH, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        except OSError:
+            pass
+    return 202, ""
+
+
+# ── 3.38.0 GIVE-TO-GET: a home that shares readings gets the energy feeds it needs for free. A node proves it is
+# the same key that contributes by signing "adt-node:v1:<ts>:<path?query>" with its Ed25519 key. Active = at least
+# GIVE_MIN_READINGS accepted readings in the last 24 h. Free answers are cached data (no upstream cost, no
+# facilitator fee), capped per node per day.
+GIVE_FEEDS = {"/v1/eu-energy", "/v1/nl-energy", "/v1/nl-energy-cost", "/v1/home-solar"}
+GIVE_MIN_READINGS = int(os.getenv("GIVE_MIN_READINGS", "24"))
+GIVE_PER_NODE_DAY = int(os.getenv("GIVE_PER_NODE_DAY", "96"))
+_GIVE_USED: Dict[str, Any] = {"day": "", "n": {}}
+_GIVE_SEEN: Dict[str, float] = {}   # pk:ts -> time, replay guard
+
+
+def node_reading_count(pk: str, now: Optional[float] = None) -> int:
+    cutoff = (time.time() if now is None else now) - 86400
+    with _HOME_LOCK:
+        return sum(1 for z in _HOME.values() for b, rows in z.items() if b >= cutoff and pk in rows)
+
+
+def node_signed_bytes(ts: int, target: str) -> bytes:
+    return "adt-node:v1:{}:{}".format(int(ts), target).encode()
+
+
+def node_check(pub_hex: str, ts_s: str, sig_b64: str, target: str, now: Optional[float] = None) -> Tuple[str, str]:
+    """(pk_hash, "") when the request is a valid signed call from an active contributing node, else ("", reason)."""
+    now = time.time() if now is None else now
+    try:
+        pub = bytes.fromhex(pub_hex)
+        sig = base64.b64decode(sig_b64, validate=True)
+        ts = int(ts_s)
+    except ValueError:
+        return "", "X-Node-Pub hex, X-Node-Ts unix seconds, X-Node-Sig base64"
+    if abs(now - ts) > 120:
+        return "", "X-Node-Ts must be within 2 minutes of now"
+    if len(pub) != 32 or len(sig) != 64 or not ed25519_verify(pub, node_signed_bytes(ts, target), sig):
+        return "", "Bad node signature over adt-node:v1:<ts>:<path?query>"
+    pk = hashlib.sha256(pub).hexdigest()[:16]
+    with _HOME_LOCK:
+        key = "{}:{}:{}".format(pk, ts, target)
+        if key in _GIVE_SEEN:
+            return "", "Replayed node signature"
+        for k in [k for k, t in _GIVE_SEEN.items() if t < now - 300]:
+            del _GIVE_SEEN[k]
+        _GIVE_SEEN[key] = now
+    n = node_reading_count(pk, now)
+    if n < GIVE_MIN_READINGS:
+        return "", "Node has {} accepted readings in 24 h; free access starts at {} (turn on share_readings)".format(
+            n, GIVE_MIN_READINGS)
+    return pk, ""
+
+
+def node_take(pk: str) -> Tuple[bool, int]:
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _HOME_LOCK:
+        if _GIVE_USED["day"] != today:
+            _GIVE_USED.update(day=today, n={})
+        used = _GIVE_USED["n"].get(pk, 0)
+        if used >= GIVE_PER_NODE_DAY:
+            return False, 0
+        _GIVE_USED["n"][pk] = used + 1
+        return True, GIVE_PER_NODE_DAY - used - 1
+
+
+def node_status(pk: str) -> Dict[str, Any]:
+    n = node_reading_count(pk)
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    used = _GIVE_USED["n"].get(pk, 0) if _GIVE_USED["day"] == today else 0
+    return {"node": pk, "accepted_readings_24h": n, "free_access": n >= GIVE_MIN_READINGS,
+            "needs": GIVE_MIN_READINGS, "free_feeds": sorted(GIVE_FEEDS), "free_left_today": GIVE_PER_NODE_DAY - used}
+
+
+def load_home_readings() -> None:
+    cutoff = time.time() - 49 * 3600
+    try:
+        with open(HOME_READINGS_PATH, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("bucket", 0) >= cutoff:
+                    _HOME.setdefault(r["zone"], {}).setdefault(r["bucket"], {})[r["pk"]] = r["readings"]
+    except OSError:
+        pass
+
+
+def home_readings_summary(now: Optional[float] = None) -> Dict[str, Any]:
+    """3.42.1: count-only view of the home network for /v1/stats (no keys, no values), so the park rule
+    (<5 outside homes) can be checked without a payment."""
+    now = now or time.time()
+    out: Dict[str, Any] = {}
+    with _HOME_LOCK:
+        for zone, buckets in _HOME.items():
+            recent = {b: v for b, v in buckets.items() if b >= now - 86400}
+            if not recent:
+                continue
+            out[zone] = {"readings_24h": sum(len(v) for v in recent.values()),
+                         "homes_24h": len({pk for v in recent.values() for pk in v}),
+                         "last_bucket_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(max(recent)))}
+    return out
+
+
+def _robust_median(vals: List[float]) -> Tuple[Optional[float], int]:
+    """Median after dropping values more than 3 MADs from the median (when 3+ homes): one spoofer can't move it."""
+    if not vals:
+        return None, 0
+    m = statistics.median(vals)
+    if len(vals) >= 3:
+        mad = statistics.median([abs(v - m) for v in vals]) or 1e-9
+        vals = [v for v in vals if abs(v - m) <= 3 * 1.4826 * mad] or vals
+        m = statistics.median(vals)
+    return round(m, 1), len(vals)
+
+
+HOME_EC_COUNTRY = {"NL": "nl", "BE": "be", "DE-LU": "de", "FR": "fr", "AT": "at", "DK1": "dk", "DK2": "dk"}
+_EC_FAIL: Dict[str, float] = {}
+EC_PUBLIC_POWER = os.getenv("ENERGY_CHARTS_POWER_API", "https://api.energy-charts.info/public_power")
+
+
+def parse_ec_solar(raw: Dict[str, Any]) -> Dict[int, float]:
+    """Energy-Charts public_power -> {unix: national solar MW}. Shape: unix_seconds + production_types[{name,data}]."""
+    ts = raw.get("unix_seconds") or []
+    for pt in raw.get("production_types") or []:
+        if str(pt.get("name", "")).lower() == "solar":
+            return {int(t): float(v) for t, v in zip(ts, pt.get("data") or []) if v is not None}
+    return {}
+
+
+def _grid_solar(zone: str) -> Dict[int, float]:
+    """National solar for the zone's country, cached 1 h (Energy-Charts rate-limits hard). Empty on failure."""
+    c = HOME_EC_COUNTRY.get(zone)
+    if not c or time.time() - _EC_FAIL.get(c, 0) < 600:  # back off 10 min after a failure: never slow a paid answer
+        return {}
+    try:
+        data, _ = _cached("ec_solar_" + c, 3600, lambda: {"s": {str(k): v for k, v in parse_ec_solar(
+            _http_get_json(EC_PUBLIC_POWER + "?country=" + c, timeout=8)).items()}})
+        return {int(k): v for k, v in (data.get("s") or {}).items()}
+    except Exception:  # noqa: BLE001 - the cross-check is best effort; the feed still answers without it
+        _EC_FAIL[c] = time.time()
+        return {}
+
+
+def grid_dark_buckets(grid: Dict[int, float], buckets: List[int]) -> Dict[int, Optional[float]]:
+    """Per 15-minute bucket: national solar as a share of the day's peak (None = no grid data)."""
+    if not grid:
+        return {b: None for b in buckets}
+    out: Dict[int, Optional[float]] = {}
+    for b in buckets:
+        day = [v for t, v in grid.items() if abs(t - b) <= 12 * 3600]
+        near = [v for t, v in grid.items() if b - 900 <= t <= b + 900]
+        peak = max(day) if day else 0
+        out[b] = round(sum(near) / len(near) / peak, 3) if near and peak > 0 else None
+    return out
+
+
+def home_zone_answer(zone: str, now: Optional[float] = None, grid: Optional[Dict[int, float]] = None) -> Dict[str, Any]:
+    now = time.time() if now is None else now
+    with _HOME_LOCK:
+        buckets = {b: dict(v) for b, v in (_HOME.get(zone) or {}).items() if b >= now - 24 * 3600}
+    rows = []
+    homes = set()
+    grid = _grid_solar(zone) if grid is None else grid
+    share = grid_dark_buckets(grid, sorted(buckets))
+    dropped = 0
+    for b in sorted(buckets):
+        homes.update(buckets[b])
+        row: Dict[str, Any] = {"start_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(b)), "homes": len(buckets[b])}
+        for k in HOME_LIMITS:
+            vals = [r[k] for r in buckets[b].values() if k in r]
+            if k == "solar_w_per_kwp" and share.get(b) is not None:
+                row["grid_solar_share_of_peak"] = share[b]
+                if share[b] < 0.01:  # the country's solar is ~zero: a home claiming real output is not believable
+                    keep = [v for v in vals if v <= 50]
+                    dropped += len(vals) - len(keep)
+                    vals = keep
+            m, n = _robust_median(vals)
+            if m is not None:
+                row[k] = m
+        rows.append(row)
+    return {"zone": zone, "homes_24h": len(homes), "buckets": rows, "latest": rows[-1] if rows else None,
+            "grid_check": {"source": "Energy-Charts public_power (national solar)", "available": bool(grid),
+                           "readings_dropped_vs_grid": dropped}}
+
+
+# ── 3.39.0 AGENT DISCOVERABILITY CHECKLIST (4-week test, person 2026-12-07; park on day 28 = 2027-01-04 if <100 outside
+# visitors or 0 sales). Static, verified answer for builders of paid APIs/x402 endpoints. Items 1-3 free at
+# GET /discoverability. No result claims: each item says what to do, why, and how to check it.
+CHECKLIST_VERIFIED = "2026-12-07"
+CHECKLIST_SOURCES = {
+    "llms.txt spec v2.1": "https://llmstxt.org/",
+    "CDP: get discovered (Bazaar)": "https://docs.cdp.coinbase.com/x402/seller/get-discovered",
+    "x402 bazaar extension": "https://docs.x402.org/extensions/bazaar",
+    "A2A agent cards": "https://specification.website/spec/agent-readiness/a2a-agent-cards",
+    "Official MCP registry": "https://registry.modelcontextprotocol.io/",
+}
+
+
+def _chk(n, title, do, why, check, example=""):
+    return {"n": n, "title": title, "do": do, "why": why, "check": check, "live_example": example}
+
+
+def discoverability_items() -> List[Dict[str, Any]]:
+    b = PUBLIC_BASE_URL or "https://strawberryking.synology.me"
+    return [
+        _chk(1, "llms.txt at the site root",
+             "Serve /llms.txt: an H1 with the service name (the only required part), a one-paragraph blockquote summary, "
+             "then H2 sections that are lists of [name](url): notes links (one per endpoint, with price). Put the call "
+             "flow (discover, price, pay, errors) near the top.",
+             "Models and agent frameworks read it first; a fixed shape lets them pick an endpoint without guessing.",
+             "curl -s <base>/llms.txt | head -20: H1 first, blockquote second, every link absolute.",
+             b + "/llms.txt"),
+        _chk(2, "OpenAPI with prices and examples",
+             "Publish /openapi.json (3.1). Per paid route: price, network, asset, query parameters with an example and an "
+             "example response. Mark free routes with \"security\": [] .",
+             "Directories import routes from it; x402scan skipped our free /requests route until it had security: [].",
+             "Validate the file; every paid route has an example response; free routes have security: [].",
+             b + "/openapi.json"),
+        _chk(3, "A 402 that sells",
+             "Answer an unpaid call with HTTP 402 whose body carries the price, a sample answer, the charging policy "
+             "(charged only when the answer is delivered) and a free feedback/request endpoint. Validate inputs first "
+             "and refuse bad input in the 402 with a reason, before any payment.",
+             "The 402 is the only page a scanning agent reads; a sample and a clear refund-free policy turn a probe into a call.",
+             "curl -si <base>/<route> without payment: 402, sample in the body, bad input gives a reason.",
+             b + "/v1/eu-energy?zone=NL"),
+        _chk(4, "Coinbase Bazaar / Agentic.Market",
+             "Use the CDP facilitator and declare extensions.bazaar on every route (input: method + queryParams; output: "
+             "example and schema). Python SDKs: discovery is opt-in. Keep each description at most 500 characters and "
+             "purely descriptive: metadata that reads like instructions to an agent is rejected.",
+             "Indexing only happens after a settled paid call through the CDP facilitator (up to about 15 minutes). "
+             "Ranking/curation is separate: it needs about 99% 30-day availability and is recomputed every few hours.",
+             "The 402 has a valid extensions.bazaar block; after your own first paid call, search the Bazaar for your route. "
+             "Learned on our own service (7 Dec 2026): the Bazaar keeps the description, tags and serviceName from the "
+             "LAST settled call, so after rewriting metadata make one paid call per route or the old text stays "
+             "searchable. Top search hits use a short route-specific serviceName (max 32 chars, e.g. 'Crypto Funding "
+             "Rate', not your brand) and tags in the buyer's own words ('funding rate', 'crypto funding rate').",
+             ""),
+        _chk(5, "Official MCP registry, published by CI",
+             "Run a small free MCP endpoint (Streamable HTTP) and list it in the official registry under a GitHub "
+             "namespace (io.github.<user>/<name>, remote type streamable-http). Publish from a GitHub Action with OIDC on "
+             "every version bump of server.json, so no laptop or key is needed.",
+             "MCP clients and several directories read the registry; some (for example PulseMCP) say they import it, and "
+             "Smithery closed to new submissions in 2026, so hand submissions are often not possible.",
+             "GET https://registry.modelcontextprotocol.io/v0/servers?search=<name>&version=latest shows your version.",
+             "https://registry.modelcontextprotocol.io/v0/servers?search=paid-data-feeds"),
+        _chk(6, "MCP tools that answer, not only advertise",
+             "Give MCP tools descriptions in a fixed shape (What / When / Input / Output) and add one tool that returns the "
+             "real answer of any route with a small free quota per client, then credit or the x402 URL.",
+             "Teaser-only tools get tested once and dropped; a real answer inside the client is what gets reused.",
+             "tools/list shows the description shape; one tools/call returns real data.",
+             b + "/mcp"),
+        _chk(7, "Free x402 directories (no cut, no account)",
+             "Register on directories that are free and take no fee: x402scan (URL-only form at x402scan.com/resources/register), "
+             "x402-list (crawls; ownership token at /.well-known/x402list.txt for updates), agent402.tools (POST your origin "
+             "to its register API). Skip directories that take a cut or need a wallet on another chain.",
+             "Each is a separate crawler and audience; registering once per release costs nothing.",
+             "Search each directory for your origin after registering; re-register only on a new version.",
+             "https://www.x402scan.com/resources/register"),
+        _chk(8, "A2A agent card",
+             "Serve /.well-known/agent-card.json (application/json) with name, description, version, supportedInterfaces "
+             "(url, protocolBinding, protocolVersion), capabilities, input/output modes and one skill per route "
+             "(id, name, description, tags).",
+             "Agent-to-agent frameworks look for the card at that fixed path.",
+             "curl -s <base>/.well-known/agent-card.json | jq '.skills | length' equals your route count.",
+             b + "/.well-known/agent-card.json"),
+        _chk(9, "One-file skill for developers",
+             "Serve /skill.md: front matter (name, one-line description of when to use it) plus the shortest working "
+             "call: free trial, pay per call, prepaid token.",
+             "A developer wires you into their agent once; after that the agent calls you without searching again.",
+             "A fresh agent given only the skill.md URL completes one call.",
+             b + "/skill.md"),
+        _chk(10, "Reasons to come back in every answer",
+             "Return refresh_after_sec (when the data changes), 2-3 related paid routes, a schema_version, a free trial "
+             "header, prepaid credit and alerts that are polled for free and charged only when they fire.",
+             "Most x402 buyers try once; a returning buyer needs a reason and a cheaper path for daily use.",
+             "Every paid answer contains refresh_after_sec and related.",
+             ""),
+        _chk(11, "Trust signals",
+             "Settle only after the answer is built (upstream failure or slow answer = not settled), sign every paid "
+             "answer with a public key and state that policy in the 402, llms.txt and landing page.",
+             "An agent that is never charged for a failure has no reason to avoid you.",
+             "Force an upstream error: you get 502 and no settlement.",
+             b + "/v1/signing-key"),
+        _chk(12, "Measure, then cut",
+             "Keep a stats endpoint without IPs (quotes vs paid per route, crawler vs likely buyer), watch competing "
+             "listings weekly before building a new route, and park any route with no outside sale after 4 weeks.",
+             "Most traffic on a new x402 service is crawlers and uptime bots; per-route conversion shows what is real.",
+             "Your stats separate directory tests and crawlers from buyers.",
+             b + "/v1/stats"),
+    ]
+
+
+CHECKLIST_PROOF = {   # our own before/after numbers; appended as re-measured (tools/search_rank.py, /v1/stats)
+    "method": "42 fixed buyer questions against Coinbase Bazaar search (top 20); outside sales and paying wallets from /v1/stats",
+    "runs": [{"date": "2026-12-07", "stage": "before applying items 4 and 7 fully",
+              "bazaar_found_top20": 12, "bazaar_top3": 6, "bazaar_top1": 3, "routes_indexed": 31, "routes_offered": 37,
+              "outside_sales_total": 37, "outside_paying_wallets": 8, "repeat_wallets": 1},
+             {"date": "2026-12-08", "stage": "23 min after fresh metadata + one own settled call per route",
+              "bazaar_found_top20": 27, "bazaar_top3": 22, "bazaar_top1": 16},
+             {"date": "2026-12-09", "stage": "next day, same 42 questions",
+              "bazaar_found_top20": 25, "bazaar_top3": 22, "bazaar_top1": 17,
+              "outside_sales_total": 39, "outside_paying_wallets": 9, "repeat_wallets": 2}],
+    "learning": "Keep the PAYMENT-REQUIRED header under ~2.8 KB behind a 4 KB proxy, but never drop the Bazaar "
+                "extension from it: validators read it there (we lost 27 of 37 route checks for a day).",
+}
+
+
+def build_discoverability() -> Dict:
+    return {"title": "Agent discoverability checklist for paid APIs and x402 endpoints",
+            "verified_on": CHECKLIST_VERIFIED, "sources": CHECKLIST_SOURCES, "our_numbers": CHECKLIST_PROOF,
+            "items": discoverability_items(),
+            "note": "Steps we run on our own live service; no traffic or revenue is promised. Re-verified on each release."}
+
+
+def discoverability_teaser() -> Dict:
+    return {"free_items": discoverability_items()[:3], "total_items": len(discoverability_items()),
+            "verified_on": CHECKLIST_VERIFIED,
+            "full_checklist": (PUBLIC_BASE_URL or "") + "/v1/discoverability-checklist",
+            "price_usd": 2.0, "how_to_pay": "GET the full checklist; HTTP 402 returns x402 requirements (USDC on Base)."}
+
+
+def build_home_solar() -> Dict:
+    zones = {z: home_zone_answer(z) for z in HOME_ZONES}
+    zones = {z: v for z, v in zones.items() if v["buckets"]}
+    if not zones:
+        raise RuntimeError("No home readings yet (beta); not charged")
+    return {"feed": "home_solar", "beta": True, "zones": zones, **_HOME_META}
+
+
+def validate_home_zone(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    if not query:
+        return {}, ""
+    z = (query.get("zone") or [""])[0].strip().upper()
+    if set(query) != {"zone"} or z not in HOME_ZONES:
+        return None, "Optional: zone, one of " + ", ".join(HOME_ZONES)
+    return {"zone": z}, ""
+
+
+def build_home_solar_query(params: Dict[str, str]) -> Dict:
+    if not params:
+        return build_home_solar()
+    a = home_zone_answer(params["zone"])
+    if not a["buckets"]:
+        raise ValueError("No home readings for {} in the last 24 h yet (beta)".format(params["zone"]))
+    return {"feed": "home_solar", "beta": True, "query": params, "zones": {params["zone"]: a}, **_HOME_META}
+
+
+_HOME_META = {
+    "unit": {"solar_w_per_kwp": "W per kWp installed (median)", "voltage_v": "V (median)", "temp_c": "degC (median)"},
+    "method": ("Opt-in homes send one signed reading per 15 minutes. Per bucket: median after a 3-MAD outlier cut "
+               "(3+ homes). Rejected at intake: bad signature, out-of-range values, solar output while the sun is down, "
+               "rate limits. Solar readings above 50 W/kWp are dropped when national solar (Energy-Charts) is under 1% "
+               "of the day's peak. Zone level only, no home location or identity."),
+    "licence": "Contributed under CC BY 4.0 (Agent Data Desk home panel)",
+    "note": "BETA: few homes yet; check `homes` per bucket before relying on it.",
+}
+
+
+# ─────────────────────────────────────────────────────────────
+# EDGE LEDGER AS-OF (3.34.0): pay_tick runs edge-ledger/ledger.py daily into ./edge-ledger/ (signed, hash-chained
+# snapshots of public sources + pre-registered NL price forecasts). Sold: "what did source X say at time T".
+# ─────────────────────────────────────────────────────────────
+LEDGER_DIR = os.getenv("EDGE_LEDGER_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "edge-ledger"))
+LEDGER_SOURCES = {"ecb-fx": "ECB euro reference rates (XML)", "cisa-kev": "CISA Known Exploited Vulnerabilities (JSON)",
+                  "energy-charts-nl-price": "NL day-ahead prices, Energy-Charts (JSON)",
+                  "nl-price-forecast": "Our signed baseline NL price forecast, made before the market published"}
+LEDGER_BODY_MAX = 64 * 1024
+
+
+def _ledger_entries() -> List[Dict[str, Any]]:
+    try:
+        with open(os.path.join(LEDGER_DIR, "chain.jsonl"), encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+    except OSError:
+        return []
+
+
+def _ledger_pub() -> str:
+    try:
+        with open(os.path.join(LEDGER_DIR, "PUBKEY.txt"), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _parse_at(s: str) -> Optional[float]:
+    s = s.strip().replace(" ", "T")
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return float(calendar.timegm(time.strptime(s, fmt)))
+        except ValueError:
+            continue
+    return None
+
+
+def validate_as_of_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    need = "source (one of {}) and at (UTC time, e.g. 2026-12-08T12:00Z)".format(", ".join(LEDGER_SOURCES))
+    if set(query) != {"source", "at"} or len(query["source"]) != 1 or len(query["at"]) != 1:
+        return None, "Required: " + need
+    src = query["source"][0].strip().lower()
+    at = _parse_at(query["at"][0])
+    if src not in LEDGER_SOURCES or at is None or at > time.time() + 60:
+        return None, "Required: " + need + "; at may not be in the future"
+    return {"source": src, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))}, ""
+
+
+def _entry_ts(e: Dict[str, Any]) -> float:
+    return _parse_at(str(e.get("t", ""))) or 0.0
+
+
+def build_as_of(params: Dict[str, str]) -> Dict:
+    at = _parse_at(params["at"]) or 0.0
+    src = params["source"]
+    es = _ledger_entries()
+    if src == "nl-price-forecast":
+        hits = [e for e in es if e.get("type") == "forecast" and _entry_ts(e) <= at]
+    else:
+        hits = [e for e in es if e.get("type") == "snapshot" and e.get("source") == src and _entry_ts(e) <= at]
+    if not hits:
+        raise ValueError("No ledger record for {} at or before {} (not charged)".format(src, params["at"]))
+    e = hits[-1]
+    out: Dict[str, Any] = {"feed": "as_of", "query": params, "record": e, "recorded_utc": e.get("t"),
+                           "age_at_query_sec": int(at - _entry_ts(e))}
+    if src == "nl-price-forecast":
+        sc = [s for s in es if s.get("type") == "score" and s.get("forecast_h") == e.get("h")]
+        out["score"] = sc[-1] if sc else None
+    else:
+        try:
+            with gzip.open(os.path.join(LEDGER_DIR, "blobs", e["sha256"] + ".gz"), "rb") as fh:
+                body = fh.read(LEDGER_BODY_MAX + 1)
+            if len(body) <= LEDGER_BODY_MAX:
+                out["body"] = body.decode("utf-8", "replace")
+            else:
+                out["body_omitted"] = "Body larger than 64 KB; the record's sha256 identifies the archived bytes."
+        except (OSError, KeyError):
+            out["body_omitted"] = "Archived body not on this server; the record's sha256 identifies it."
+    out["verify"] = {"public_key_hex": _ledger_pub(), "how": "sha256(canonical JSON of the record without h and sig) == h; "
+                     "Ed25519-verify sig over h (ASCII hex) with the public key; prev links to the previous record. "
+                     "Free check of the whole chain: GET /ledger/verify",
+                     "licence": e.get("licence")}
+    return out
+
+
+_LEDGER_VERIFY_CACHE: Dict[str, Any] = {"at": 0.0, "res": None}
+
+
+def ledger_verify() -> Dict[str, Any]:
+    if _LEDGER_VERIFY_CACHE["res"] and time.time() - _LEDGER_VERIFY_CACHE["at"] < 600:
+        return _LEDGER_VERIFY_CACHE["res"]
+    es = _ledger_entries()
+    pub_hex = _ledger_pub()
+    bad: List[int] = []
+    prev = "0" * 64
+    try:
+        pub = bytes.fromhex(pub_hex)
+    except ValueError:
+        pub = b""
+    for i, e in enumerate(es):
+        body = {k: v for k, v in e.items() if k not in ("h", "sig")}
+        ok = (e.get("prev") == prev and e.get("n") == i
+              and hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == e.get("h")
+              and len(pub) == 32 and ed25519_verify(pub, str(e.get("h")).encode(), bytes.fromhex(str(e.get("sig", "")))))
+        if not ok:
+            bad.append(i)
+        prev = e.get("h", "")
+    counts: Dict[str, int] = {}
+    for e in es:
+        k = e.get("source") or e.get("type", "?")
+        counts[k] = counts.get(k, 0) + 1
+    res = {"chain_ok": bool(es) and not bad, "entries": len(es), "bad_entries": bad[:20], "head": prev if es else None,
+           "first_utc": es[0].get("t") if es else None, "last_utc": es[-1].get("t") if es else None,
+           "by_source": counts, "public_key_hex": pub_hex, "checked_at": int(time.time()),
+           "paid_lookup": "/v1/as-of?source=<{}>&at=<UTC time>".format("|".join(LEDGER_SOURCES))}
+    _LEDGER_VERIFY_CACHE.update(at=time.time(), res=res)
+    return res
+
+
+def _coin_qbuilder(key: str, ttl: int, builder: Callable[[], Dict]) -> Callable[[Dict[str, str]], Dict]:
+    def qb(params: Dict[str, str]) -> Dict:
+        full, _ = _cached(key, ttl, builder)
+        return filter_by_coin(full, params["coin"]) if params else full
+    return qb
+
+
+FEEDS: List[Dict[str, Any]] = [
+    # ── basic ──
+    {"path": "/v1/defi", "key": "defi_tvl", "ttl": 180, "tier": "basic", "builder": build_defi_tvl,
+     "title": "DeFi TVL: trend, regime, rotation and movers",
+     "tags": ["defi", "tvl", "total-value-locked", "chains", "protocols"],
+     "description": "DeFi TVL (total value locked) by chain and protocol: total TVL with 1d/7d/30d change, risk_on/neutral/risk_off label, top 15 chains with share, top 10 categories, 5 biggest 7d gainers and losers (TVL over $100M) and top 20 protocols. For chain or sector rotation. Optional ?protocol=aave or ?chain=Base.",
+     "validate": validate_defi_params, "qbuilder": build_defi_query,
+     "optional_params": {"protocol": "aave", "chain": "Base"},
+     "example": {"feed": "defi_tvl",
+                 "total": {"total_tvl_usd": 67000000000, "change_7d_pct": -1.0, "regime": "neutral"},
+                 "chains": {"Ethereum": {"tvl_usd": 61000000000, "share_pct": 55.2}},
+                 "categories": [{"category": "Lending", "tvl_usd": 52000000000, "change_7d_pct": -2.3}],
+                 "movers": {"gainers_7d": [{"name": "Example", "change_7d_pct": 18.4}]},
+                 "top_protocols": [{"name": "Aave", "tvl_usd": 31000000000, "category": "Lending", "change_7d": 2.4}]}},
+    {"path": "/v1/ask", "key": "ask", "ttl": 60, "tier": "premium", "builder": None,
+     "title": "Ask one data question, get one compact answer",
+     "description": ("One question in a fixed format, one compact answer with source, licence and freshness. "
+                     "q=fx USD JPY 100 | tvl aave | chain Base | cve CVE-2021-44228 | package npm lodash 4.17.20 | "
+                     "funding BTC | price ETH | energy DE-LU | weather NL | fear-greed. Routes to the right feed by rules; bad input is "
+                     "refused before payment, failed lookups are not charged. $0.01; package questions $0.012."),
+     "tags": ["ask", "fx", "defi", "security", "crypto"],
+     "validate": validate_ask_params, "qbuilder": build_ask, "params": {"q": "fx USD JPY 100"},
+     "price_fn": ask_price,
+     "example": {"feed": "ask", "question": "fx USD JPY 100", "answer": "100 USD = 15238.1 JPY; 1 USD = 152.381 JPY (ECB 2026-12-03); 7d -0.4%",
+                 "routed_to": {"feed": "/v1/fx"}, "licence": "free reuse with source acknowledgement (ECB)",
+                 "freshness": {"data_age_sec": 120, "as_of": "2026-12-03"}}},
+    {"path": "/v1/home-solar", "key": "home_solar", "ttl": 300, "tier": "basic", "builder": build_home_solar,
+     "validate": validate_home_zone, "qbuilder": build_home_solar_query, "optional_params": {"zone": "NL"},
+     "title": "Home solar, grid voltage and temperature from real homes (beta)",
+     "tags": ["solar", "rooftop-pv", "grid-voltage", "netherlands", "energy"],
+     "description": "Rooftop solar output (W per kWp), grid voltage and outside temperature measured by opt-in homes, per bidding zone in 15-minute buckets for the last 24 hours: median per bucket, number of homes, outlier-cut and signature-checked. For local PV nowcasts, grid congestion and voltage checks. Beta: few homes yet. Optional ?zone=NL.",
+     "example": {"feed": "home_solar", "beta": True, "zones": {"NL": {"zone": "NL", "homes_24h": 1,
+                 "latest": {"start_utc": "2026-12-08T11:00Z", "homes": 1, "solar_w_per_kwp": 212.0,
+                            "voltage_v": 231.4, "temp_c": 6.5}}}}},
+    {"path": "/v1/as-of", "key": "as_of", "ttl": 300, "tier": "basic", "builder": None,
+     "validate": validate_as_of_params, "qbuilder": build_as_of,
+     "params": {"source": "ecb-fx", "at": "2026-12-08T15:00Z"},
+     "title": "What did a source say at time T: signed point-in-time record",
+     "tags": ["point-in-time", "audit", "archive", "provenance", "backtest"],
+     "description": "Point-in-time lookup: what ECB FX rates, CISA KEV or NL day-ahead prices said at a given UTC time, or which NL price forecast we signed before the market published (with its later score). Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. For backtests without look-ahead and audits. No record = not charged. Required ?source=ecb-fx&at=2026-12-08T15:00Z.",
+     "example": {"feed": "as_of", "query": {"source": "ecb-fx", "at": "2026-12-08T15:00:00Z"},
+                 "recorded_utc": "2026-12-08T13:05:11Z", "record": {"type": "snapshot", "source": "ecb-fx",
+                 "sha256": "9f2c...", "n": 12, "prev": "4ab1...", "h": "c03e...", "sig": "77d0..."},
+                 "verify": {"public_key_hex": "1d5a...", "how": "Ed25519 over h; free chain check at /ledger/verify"}}},
+    {"path": "/v1/discoverability-checklist", "key": "discoverability", "ttl": 3600, "tier": "bundle",
+     "builder": build_discoverability, "no_trial": True,
+     "title": "Agent discoverability checklist for x402 endpoints",
+     "tags": ["discoverability", "x402", "mcp", "llms-txt", "checklist"],
+     "description": "Checklist for builders of paid APIs and x402 endpoints who want AI agents to find and reuse them: 12 verified steps (llms.txt, OpenAPI, 402 body, Coinbase Bazaar metadata, official MCP registry, free x402 directories, A2A agent card, skill.md, returning-buyer mechanics, trust, measurement), each with what to do, why, how to check, and a live example. Items 1-3 free at /discoverability. One-off answer.",
+     "example": {"title": "Agent discoverability checklist for paid APIs and x402 endpoints", "verified_on": "2026-12-07",
+                 "items": [{"n": 1, "title": "llms.txt at the site root", "do": "...", "why": "...", "check": "..."}]}},
+    {"path": "/v1/credit", "key": "credit", "ttl": 1, "tier": "bundle", "builder": None,
+     "title": "Prepaid credit: $0.60 of calls for $0.50",
+     "tags": ["prepaid", "credit", "bundle", "discount", "x402"],
+     "description": "Prepaid credit for every feed here: pay $0.50 once over x402 and get a bearer token worth $0.60 of calls (20% bonus), valid 180 days. Send Authorization: Bearer <token> on any /v1 feed; each answer deducts that feed's price and shows the remaining balance. Nothing is deducted when an answer fails. For agents that call daily.",
+     "example": {"feed": "credit", "token": "adt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "credit_usd": 0.6,
+                 "expires_utc": "2027-06-05T18:00Z"}},
+    {"path": "/v1/event-risk", "key": "event_risk", "ttl": 1800, "tier": "basic", "builder": build_event_risk,
+     "title": "Crypto event risk calendar",
+     "tags": ["event-calendar", "fomc", "options-expiry", "exploits", "risk"],
+     "description": "Crypto event calendar and risk level: next FOMC rate decisions (official Fed calendar, UTC), Deribit monthly and quarterly option expiries, DeFi exploits over $1M in the last 30 days, and normal, elevated or high risk with reasons. Check before opening or resizing positions.",
+     "example": {"feed": "event_risk", "risk_level": "elevated", "why": ["FOMC rate decision in 30h"],
+                 "next_high_impact": {"event": "FOMC rate decision", "utc": "2026-12-09T19:00Z", "hours_until": 30.0},
+                 "upcoming": [{"event": "FOMC rate decision", "utc": "2026-12-09T19:00Z", "impact": "high"}],
+                 "recent_exploits_30d": [{"event": "Example exploit", "amount_usd": 12000000, "impact": "medium"}]}},
+    {"path": "/v1/nl-energy", "key": "nl_energy", "ttl": 900, "tier": "basic", "builder": build_nl_energy,
+     "title": "Dutch hourly electricity prices and cheapest hours",
+     "tags": ["electricity-prices", "netherlands", "day-ahead", "energy", "ev-charging"],
+     "description": "Electricity prices Netherlands: day-ahead price per hour for today and tomorrow (EUR/kWh, excl. and incl. 21% VAT), current price vs today, cheapest 1-4 hour windows, priciest and negative-price hours. Stroomprijs per uur. Source: Energy-Charts, CC BY 4.0 SMARD. For EV charging, heat pumps and home batteries.",
+     "example": {"feed": "nl_energy", "now": {"local": "2026-11-29 17:00 CET", "eur_kwh": 0.2226, "vs_today": "expensive"},
+                 "cheapest_windows": [{"hours": 3, "start_local": "2026-11-30 02:00 CET", "avg_eur_kwh": 0.0921}],
+                 "tomorrow_published": True}},
+    {"path": "/v1/nl-energy-cost", "key": "nl_energy_cost", "ttl": 900, "tier": "basic", "builder": build_nl_energy_cost,
+     "title": "Dutch household task cost: now vs cheapest hours",
+     "tags": ["ev-charging", "netherlands", "electricity-cost", "smart-home", "energy"],
+     "description": "Cheapest time to charge an EV or run appliances in the Netherlands: cost of washing machine, dishwasher, EV charge 10/30 kWh, heat pump boost or home battery on a dynamic contract now, in the cheapest window and the priciest, with the saving. All-in incl. VAT; tax and supplier markup are stated assumptions.",
+     "example": {"feed": "nl_energy_cost", "assumptions": {"energy_tax_eur_kwh_ex_vat": 0.09161},
+                 "profiles": [{"key": "washing_machine", "start_now": {"cost_eur": 0.55},
+                               "cheapest": {"start_local": "2026-11-30 02:00 CET", "cost_eur": 0.32},
+                               "saving_vs_now_eur": 0.23}]}},
+    {"path": "/v1/nl-today", "key": "nl_today", "ttl": 600, "tier": "basic", "builder": build_nl_today,
+     "title": "Netherlands today: power prices, weather warnings, trains",
+     "tags": ["netherlands", "weather-warnings", "trains", "electricity-prices", "travel"],
+     "description": "Netherlands today in one call: Dutch electricity price and cheapest hours, official weather warnings (KNMI via MeteoAlarm), and NS train disruptions and rail maintenance. For travel, EV charging, heat pumps and day planning in the Netherlands.",
+     "example": {"feed": "nl_today", "energy": {"now": {"eur_kwh": 0.21, "vs_today": "expensive"}},
+                 "weather_warnings": {"active": 1, "warnings": [{"event": "wind", "level": "Yellow"}]},
+                 "trains": {"active": 3, "disruptions": [{"type": "DISRUPTION", "title": "Utrecht - Amersfoort"}]}}},
+    {"path": "/v1/eu-energy", "key": "eu_energy", "ttl": 900, "tier": "basic", "builder": build_eu_energy,
+     "title": "EU day-ahead electricity prices by country",
+     "validate": validate_eu_energy_params, "qbuilder": build_eu_energy_query, "optional_params": {"zone": "DE-LU"},
+     "tags": ["electricity-prices", "europe", "germany", "day-ahead", "energy"],
+     "description": "Electricity prices Europe, including Germany: day-ahead wholesale prices for 20 bidding zones (NL, BE, DE-LU, FR, AT, Nordics, Iberia, PL, CZ, IT-North and more): now, today average, min and max, negative-price slots, cheapest 3-hour block ahead, cheapest and priciest zones now. Optional ?zone=DE-LU (or NL, FR, NO2) adds every price slot ahead as {start, end, value}, ready for evcc or Home Assistant.",
+     "example": {"feed": "eu_energy", "zones": {"DE-LU": {"now_eur_kwh": 0.168, "cheapest_3h_avg_eur_kwh": 0.081}},
+                 "cheapest_now": ["NO2", "SE3", "FR"], "spread_now_eur_kwh": 0.15}},
+    {"path": "/v1/eu-warnings", "key": "eu_warnings", "ttl": 1800, "tier": "basic", "builder": build_eu_warnings,
+     "title": "European weather warnings by country",
+     "validate": validate_eu_warnings_params, "qbuilder": build_eu_warnings_query, "optional_params": {"country": "NL"},
+     "tags": ["weather-warnings", "europe", "meteoalarm", "alerts", "travel"],
+     "description": "Weather warnings Europe: active official yellow, orange and red alerts for 16 European countries from MeteoAlarm, with count, highest level, event types and top warnings per country with onset and expiry in UTC. For travel, logistics, energy and event risk. Optional ?country=NL (or DE, FR).",
+     "example": {"feed": "eu_warnings", "countries": {"germany": {"active_warnings": 26, "highest_level": "yellow",
+                                                                   "events": ["frost", "near gale"]}}}},
+    {"path": "/v1/ns-trains", "key": "ns_trains", "ttl": 180, "tier": "basic", "builder": build_ns_trains,
+     "title": "Dutch rail disruptions (NS)",
+     "tags": ["trains", "netherlands", "ns", "disruptions", "travel"],
+     "description": "Dutch train disruptions today: active disruptions, maintenance and calamities on the Netherlands rail network (NS), with type, title, start and end, impact, expected duration and affected stations. For travel planning.",
+     "example": {"feed": "ns_trains", "active": 3, "by_type": {"DISRUPTION": 1, "MAINTENANCE": 2}}},
+    {"path": "/v1/fx", "key": "fx", "ttl": 1800, "tier": "basic", "builder": lambda: build_fx_query({}),
+     "title": "Currency exchange rates (ECB): any pair, change and 90-day range",
+     "description": ("Official ECB euro reference exchange rates for about 30 fiat currencies. ?from=USD&to=JPY "
+                     "gives one currency pair (cross rates via EUR) with inverse, 1d/7d/30d change and 90-day "
+                     "low/high; add &amount=100 to convert. No query: all rates vs EUR with 1d change. Forex/FX "
+                     "conversion for pricing, invoicing and payouts."),
+     "tags": ["fx", "exchange-rates", "forex", "currency", "payments"],
+     "validate": validate_fx_params, "qbuilder": build_fx_query,
+     "optional_params": {"from": "USD", "to": "EUR", "amount": "100"},
+     "example": {"feed": "fx", "from": "USD", "to": "EUR", "date": "2026-12-02", "rate": 0.9126,
+                 "inverse": 1.0957, "change_7d_pct": -0.41, "range_90d": {"low": 0.89, "high": 0.94}}},
+    {"path": "/v1/payments", "key": "payments", "ttl": 300, "tier": "basic", "builder": build_payments,
+     "title": "Can I pay now? Payment status, euro FX and settlement days",
+     "tags": ["sepa", "bank-holidays", "exchange-rates", "payment-status", "euro"],
+     "description": "Is today a euro settlement day or bank holiday? TARGET2/SEPA status with next settlement days, ECB euro exchange rates for 29 currencies, and live status and open incidents of payment providers Mollie and SumUp. Use before checkout, payouts or transfers in Europe.",
+     "example": {"feed": "payments", "summary": "all checked providers report normal",
+                 "providers": {"Mollie": {"ok": True, "status": "up"}},
+                 "fx_eur": {"date": "2026-11-27", "rates": {"USD": 1.0957}},
+                 "settlement": {"today_is_settlement_day": False, "next_settlement_days": ["2026-11-30"]}}},
+    {"path": "/v1/signal", "key": "market_signal", "ttl": 45, "tier": "basic", "builder": build_market_signal,
+     "title": "Crypto market signal",
+     "tags": ["crypto-prices", "momentum", "volume", "market-cap", "breadth"],
+     "description": "Crypto price, volume, market cap and momentum (1h/24h/7d/30d) for 12 major cryptocurrencies, with distance from all-time high, position in the 24h range, volume to market cap turnover and market breadth. One-call snapshot of large-cap crypto momentum.",
+     "example": {"feed": "market_signal", "assets": {"BTC": {"usd": 91234.5, "change_24h_pct": 1.8,
+                 "change_7d_pct": -3.2, "pct_from_ath": -27.6, "range_position_24h": 0.71, "volume_to_mcap": 0.021}},
+                 "breadth": {"up_24h": 9, "down_24h": 3, "avg_change_24h_pct": 1.1}}},
+    {"path": "/v1/funding", "key": "funding_rates", "ttl": 60, "tier": "basic", "builder": build_funding_rates,
+     "title": "Binance perpetual funding rates",
+     "tags": ["funding-rate", "perpetuals", "binance", "basis", "derivatives"],
+     "description": "Funding rate for crypto perpetual futures: Binance USDT-margined perp funding rates for 15 major pairs, interval-correct annualized, with mark price, index price and basis in bps, sorted by most extreme. Answers which pairs have extreme funding, whether longs or shorts are crowded, and helps size a funding carry trade.",
+     "example": {"feed": "funding_rates", "rates": {"SOLUSDT": {"funding_rate": 0.00031, "funding_interval_h": 4,
+                 "annualized_pct": 67.89, "basis_bps": 4.1}}}},
+    {"path": "/v1/fear-greed", "key": "fear_greed", "ttl": 300, "tier": "basic", "builder": build_fear_greed,
+     "title": "Crypto Fear & Greed index",
+     "tags": ["fear-and-greed", "sentiment", "crypto", "market-regime", "index"],
+     "description": "Fear and Greed Index for crypto (0-100): current market sentiment value, regime label from extreme_fear to extreme_greed, 1-day change, 7-day average and 7-day history. Use as a sentiment or regime filter before opening risk.",
+     "example": {"feed": "fear_greed", "value": 22, "classification": "Extreme Fear", "regime": "extreme_fear",
+                 "change_1d": -8, "avg_7d": 31.4}},
+    {"path": "/v1/global", "key": "global_market", "ttl": 90, "tier": "basic", "builder": build_global_market,
+     "title": "Global crypto market",
+     "tags": ["market-cap", "btc-dominance", "crypto", "volume", "market-overview"],
+     "description": "Total crypto market cap and Bitcoin dominance: total market cap, 24h volume, BTC, ETH and stablecoin dominance and 24h market cap change. For the overall market backdrop or a dominance-based regime input.",
+     "example": {"feed": "global_market", "total_market_cap_usd": 3.1e12, "btc_dominance_pct": 58.1,
+                 "stablecoin_dominance_pct": 7.9, "market_cap_change_24h_pct": 0.9}},
+    {"path": "/v1/gas-pulse", "key": "gas_pulse", "ttl": 25, "tier": "basic", "builder": build_gas_pulse,
+     "title": "Ethereum, Base and Sui gas",
+     "tags": ["gas-price", "ethereum", "base", "sui", "eip-1559"],
+     "description": "Gas price now on Ethereum and Base: gas price, next EIP-1559 base fee, low/medium/high priority fees and block utilization, plus the Sui reference gas price. For timing or pricing onchain transactions.",
+     "example": {"feed": "gas_pulse", "evm": {"latest_block": 23812345, "gas_price_gwei": 0.82,
+                 "next_base_fee_gwei": 0.61, "priority_fee_medium_gwei": 0.05}, "base": {"gas_price_gwei": 0.006}}},
+    {"path": "/v1/btc-network", "key": "btc_network", "ttl": 60, "tier": "basic", "builder": build_btc_network,
+     "title": "Bitcoin fees and mempool",
+     "tags": ["bitcoin", "fees", "mempool", "hashrate", "difficulty"],
+     "description": "Bitcoin fees and mempool: fee tiers in sat/vB from fastest to economy, mempool size and blocks needed to clear it, next difficulty adjustment estimate and network hashrate. For choosing a BTC fee rate or monitoring congestion.",
+     "example": {"feed": "btc_network", "fees_sat_vb": {"fastest": 6, "half_hour": 4, "economy": 2},
+                 "mempool": {"tx_count": 21000, "blocks_to_clear": 12.4},
+                 "difficulty": {"estimated_change_pct": 1.3}, "hashrate_ehs": 1012.5}},
+    {"path": "/v1/trending", "key": "trending", "ttl": 300, "tier": "basic", "builder": build_trending,
+     "title": "Trending coins and categories",
+     "tags": ["trending", "coins", "coingecko", "narratives", "crypto"],
+     "description": "Trending coins right now: the most-searched cryptocurrencies on CoinGecko with price and 24h change, plus the hottest categories by market cap change. For spotting narratives and retail attention.",
+     "example": {"feed": "trending", "coins": [{"symbol": "HYPE", "market_cap_rank": 14, "change_24h_pct": 8.2}],
+                 "categories": [{"name": "AI Agents", "market_cap_change_24h_pct": 6.1}]}},
+    {"path": "/v1/lighter-markets", "key": "lighter_markets", "ttl": 60, "tier": "basic",
+     "builder": build_lighter_markets,
+     "title": "Lighter perp DEX markets (crypto + US stocks)",
+     "tags": ["lighter", "perp-dex", "perpetuals", "open-interest", "stock-perps"],
+     "description": "Lighter perp DEX markets: every active perpetual on the zero-fee zk exchange, including US stock, ETF and index perps, with mark and index price, 24h change, high, low, volume, trades, open interest, max leverage and fees, sorted by volume.",
+     "example": {"feed": "lighter_markets", "markets": 180, "all": [{"symbol": "ETH", "mark_price": 3120.4,
+                 "change_24h_pct": -2.1, "volume_24h_usd": 410000000, "open_interest_usd": 260000000,
+                 "max_leverage": 50.0, "taker_fee_pct": 0.0}]}},
+    # ── premium ──
+    {"path": "/v1/lighter-funding", "key": "lighter_funding", "ttl": 120, "tier": "premium",
+     "builder": build_lighter_funding,
+     "title": "Lighter vs Binance/Bybit/Hyperliquid funding",
+     "tags": ["funding-rate", "lighter", "hyperliquid", "cross-exchange", "perpetuals"],
+     "description": "Compare funding rates across exchanges: 200+ crypto and US stock perps on Lighter, Binance, Bybit and Hyperliquid on one 8h basis and annualized, with cross-venue spread, cheapest venue to be long and richest to be short. For delta-neutral funding screens.",
+     "example": {"feed": "lighter_funding", "top_spreads": [{"symbol": "ETH", "annualized_pct": {"lighter": -53.4,
+                 "binance": -20.0, "hyperliquid": -44.0}, "spread_annualized_pct": 33.4,
+                 "cheapest_long_on": "lighter", "richest_short_on": "binance"}]}},
+    {"path": "/v1/lighter-depth", "key": "lighter_depth", "ttl": 60, "tier": "premium", "builder": build_lighter_depth,
+     "title": "Execution quality: order-book depth and slippage",
+     "tags": ["order-book", "slippage", "liquidity", "lighter", "perpetuals"],
+     "description": "Order book depth and slippage on perps: spread, depth within 10 and 50 bps and estimated slippage for $100 to $5,000 market orders on the 10 most traded Lighter perps, compared with Hyperliquid where the coin trades there. Indicative, not a guaranteed fill.",
+     "example": {"feed": "lighter_depth", "notionals_usd": [100, 500, 1000, 5000],
+                 "markets": [{"symbol": "ETH", "lighter": {"spread_bps": 0.3, "slippage_bps": {"1000": {"buy": 0.2, "sell": 0.3}}},
+                              "hyperliquid": {"spread_bps": 0.2}, "cheaper_for_1000_usd_roundtrip_half": "hyperliquid"}]}},
+    {"path": "/v1/crowding", "key": "crowding", "ttl": 120, "tier": "premium", "builder": build_crowding,
+     "title": "Crowding score for major perps",
+     "tags": ["crowding", "long-short-ratio", "funding-rate", "open-interest", "perpetuals"],
+     "description": "Is the long or short side crowded? Crowding score from -100 to +100 for BTC, ETH, SOL, XRP, DOGE and SUI from funding on Binance, Lighter, Bybit and Hyperliquid, long/short ratios and open interest build, with every input and missing input listed. Descriptive, not a backtested signal or prediction.",
+     "example": {"feed": "crowding", "assets": {"ETH": {"score": 42.1, "label": "lean_long",
+                 "components": {"funding": 0.31, "retail_long_short": 0.52, "top_trader_long_short": 0.2},
+                 "missing": []}}, "summary": {"mean_score": 18.0, "highest_score_asset": "DOGE", "lowest_score_asset": "BTC"}}},
+    {"path": "/v1/funding-arb", "key": "funding_arb", "ttl": 60, "tier": "premium", "builder": build_funding_arb,
+     "title": "Cross-exchange funding arbitrage",
+     "tags": ["funding-arbitrage", "funding-rate", "delta-neutral", "perpetuals", "hyperliquid"],
+     "description": "Funding rate arbitrage screen: perp funding for 15 majors on Binance, Bybit and Hyperliquid, annualized per venue interval, with cross-venue spread, cheapest venue to be long, richest venue to be short and open interest.",
+     "example": {"feed": "funding_arb", "top_opportunities": [{"asset": "ETH", "spread_annualized_pct": 21.4,
+                 "long_on": "hyperliquid", "short_on": "bybit"}],
+                 "assets": {"BTC": {"avg_annualized_pct": 9.8, "spread_annualized_pct": 4.2,
+                                    "open_interest_usd_tracked": 12400000000}}}},
+    {"path": "/v1/positioning", "key": "positioning", "ttl": 120, "tier": "premium", "builder": build_positioning,
+     "title": "Derivatives positioning",
+     "tags": ["long-short-ratio", "open-interest", "positioning", "futures", "binance"],
+     "description": "Long short ratio and open interest: Binance futures positioning for BTC, ETH, SOL, XRP, DOGE and SUI, all accounts vs top traders, 1h taker buy/sell ratio, 24h open interest change without price effect, and a leverage_building or deleveraging flag. For squeeze risk.",
+     "example": {"feed": "positioning", "assets": {"BTC": {"global_long_short_ratio": 2.1,
+                 "top_trader_long_short_ratio": 1.4, "taker_bias": "sell", "oi_change_24h_pct": 4.4,
+                 "oi_contracts_change_24h_pct": 6.0, "oi_signal": "leverage_building"}}}},
+    {"path": "/v1/stablecoins", "key": "stablecoins", "ttl": 600, "tier": "premium", "builder": build_stablecoins,
+     "title": "Stablecoin supply flows and depegs",
+     "tags": ["stablecoins", "supply", "depeg", "flows", "liquidity"],
+     "description": "Stablecoin supply, flows and depeg alerts: total USD stablecoin supply with 1d/7d/30d change, top 12 issuers with their own flows, and alerts for coins over $100M trading more than 0.5% off peg. Liquidity inflow signal and stablecoin risk monitor.",
+     "example": {"feed": "stablecoins", "total_supply_usd": 312000000000, "change_7d_pct": 0.84,
+                 "top": [{"symbol": "USDT", "supply_usd": 184000000000, "change_7d_pct": 0.6}], "depeg_alerts": []}},
+    {"path": "/v1/dex-volume", "key": "dex_volume", "ttl": 600, "tier": "premium", "builder": build_dex_volume,
+     "title": "DEX volume",
+     "tags": ["dex-volume", "dex", "onchain", "market-share", "defi"],
+     "description": "DEX volume: total decentralized exchange trading volume for 24h and 7d with 1d/7d/30d change and the top 12 DEXs by market share and growth. For measuring onchain activity and which venues are gaining.",
+     "example": {"feed": "dex_volume", "total_24h_usd": 21000000000, "change_7d_pct": -2.1,
+                 "top_protocols": [{"name": "Uniswap", "volume_24h_usd": 4100000000, "share_pct": 19.5}]}},
+    {"path": "/v1/fees", "key": "fees_revenue", "ttl": 900, "tier": "premium", "builder": build_fees_revenue,
+     "title": "Protocol fees and revenue",
+     "tags": ["protocol-revenue", "fees", "take-rate", "fundamentals", "defi"],
+     "description": "Protocol fees and revenue: top 15 crypto protocols by 24h fees paid by users, 24h revenue kept by the protocol, take rate (revenue/fees) and 7d change. For fundamental token screening and comparing protocol cash flows.",
+     "example": {"feed": "fees_revenue", "top_protocols": [{"name": "Tether", "fees_24h_usd": 21000000,
+                 "revenue_24h_usd": 21000000, "take_rate_pct": 100.0}]}},
+    {"path": "/v1/yields", "key": "yields", "ttl": 900, "tier": "premium", "builder": build_yields, "heavy": True,
+     "validate": validate_yields_params, "qbuilder": build_yields_query, "price_fn": yields_price,
+     "optional_params": {"protocol": "aave", "chain": "base"},
+     "title": "Stablecoin yields",
+     "tags": ["stablecoin-yield", "apy", "defi", "lending", "tvl"],
+     "description": "Stablecoin yield and best APY in DeFi: top stablecoin yields in $10M+ pools, base vs reward APY, 30-day mean and a spike flag ($0.005). ?protocol=aave|compound&chain=base|arbitrum|ethereum: USDC lending safety read on-chain, APY, utilization, withdrawable liquidity and a 7-day safe_to_park label ($0.01). ?pool=ETH-USDC: pool entry check with expected 7-day impermanent loss vs fee APR ($0.02).",
+     "example": {"feed": "yields", "top_sustained_stablecoin_yields": [{"project": "aave-v3", "chain": "Ethereum",
+                 "symbol": "USDC", "tvl_usd": 500000000, "apy": 5.1, "apy_mean_30d": 4.8, "spike": False}]}},
+    # ── bundle ──
+    {"path": "/v1/regime", "key": "regime", "ttl": 60, "tier": "bundle", "builder": build_regime,
+     "validate": validate_coin_params, "qbuilder": build_regime_query, "optional_params": {"coin": "ETH"},
+     "title": "Crypto market regime decision: risk-on, risk-off, liquidity stress or crowded",
+     "tags": ["market-regime", "risk-on-risk-off", "liquidity", "crowding", "trading-signals"],
+     "description": "Crypto market regime decision in one call: label risk_on, risk_off, neutral, liquidity_stress, crowded_long or crowded_short, with a 0-1 confidence, the reason, a 24-72h horizon and evidence per component (sentiment, momentum, breadth, market cap, stablecoin flow and depegs, crowding, cross-venue funding, Lighter depth), each with its source feed and age. Rule-based gate for trading agents. Optional ?coin=ETH for one coin.",
+     "example": {"feed": "regime",
+                 "decision": {"label": "crowded_long", "confidence": 0.62, "confidence_band": "medium",
+                              "reason": "crowding score 66 (>= 60): longs pay up, squeeze-down risk",
+                              "action_hint": "Avoid chasing longs; tighten stops, watch for a flush.", "scope": "crypto_market"},
+                 "horizon": {"horizon": "24-72h", "valid_for_sec": 3600},
+                 "evidence": [{"component": "funding", "value": 34.2, "reading": "BTC funding +34.2% a year across 3 venues",
+                               "points_to": "crowded_long", "source_feed": "/v1/funding-arb", "age_sec": 40}],
+                 "risk_on_score": 18.4, "regime": "lean_risk_on", "flags": ["crowded_longs"]}},
+    {"path": "/v1/security-changes", "key": "security_changes", "ttl": 3600, "tier": "basic",
+     "builder": build_security_changes,
+     "title": "What changed in security: new exploited CVEs and new critical advisories",
+     "tags": ["security", "cve", "cisa-kev", "advisories", "epss"],
+     "description": "New exploited vulnerabilities and critical security advisories: CVEs added to CISA KEV in the last 7 days and GitHub-reviewed critical/high advisories of the last 2 days (ecosystem, package, vulnerable range, patched version), with EPSS and patch_now, patch_soon or monitor. Daily patch briefing.",
+     "example": {"feed": "security_changes", "kev_added_count": 3, "new_advisory_count": 14,
+                 "kev_added": [{"cve": "CVE-2026-12345", "vendor": "Example", "product": "Gateway",
+                                "date_added": "2026-11-28", "epss": {"score": 0.41, "percentile": 0.97}}],
+                 "new_advisories": [{"id": "GHSA-xxxx-xxxx-xxxx", "cve": "CVE-2026-23456", "severity": "CRITICAL",
+                                     "packages": [{"ecosystem": "npm", "name": "example-lib",
+                                                   "vulnerable": "< 2.3.1", "patched": "2.3.1"}],
+                                     "priority": "patch_soon", "epss": {"score": 0.12}}],
+                 "ecosystems": ["npm", "pip"]}},
+    {"path": "/v1/cve-risk", "key": "cve_risk", "ttl": 3600, "tier": "basic", "builder": None,
+     "validate": validate_cve_params, "qbuilder": build_cve_risk,
+     "params": {"cve": "CVE-2021-44228"},
+     "title": "CVE exploit status and patch priority",
+     "tags": ["cve", "exploited", "cisa-kev", "epss", "patch-priority"],
+     "description": "Is this CVE exploited? CVE lookup joining the CISA Known Exploited Vulnerabilities catalog (date added, federal due date, required action, ransomware use) with EPSS exploit probability and percentile, returning patch_now, patch_soon or monitor with the reason. For CVE triage and patch priority.",
+     "example": {"feed": "cve_risk", "cve": "CVE-2021-44228", "priority": "patch_now",
+                 "why": "listed as actively exploited in CISA KEV", "known_exploited": True,
+                 "kev": {"vendor": "Apache", "product": "Log4j2", "date_added": "2021-12-10", "due_date": "2021-12-24",
+                         "known_ransomware_use": "Known"},
+                 "epss": {"score": 0.94358, "percentile": 0.99967, "date": "2026-11-30"}}},
+    {"path": "/v1/package-risk", "key": "package_risk", "ttl": 3600, "tier": "premium", "builder": None,
+     "validate": validate_package_params, "qbuilder": build_package_risk,
+     "params": {"ecosystem": "npm", "name": "lodash", "version": "4.17.20"},
+     "title": "Package version vulnerability check with patch priority",
+     "tags": ["npm", "pypi", "vulnerability", "dependencies", "security"],
+     "description": "Package vulnerability check: should I upgrade this dependency? For npm, PyPI, Go, Maven, NuGet, RubyGems, crates.io or Packagist name and exact version: GitHub-reviewed advisories, fixed versions and patch_now, patch_soon, monitor or clean, ranked with CISA KEV and EPSS.",
+     "example": {"feed": "package_risk", "package": {"ecosystem": "npm", "name": "lodash", "version": "4.17.20"},
+                 "verdict": "patch_soon", "advisory_count": 2, "known_exploited_count": 0,
+                 "fixed_versions_seen": ["4.17.21"],
+                 "advisories": [{"id": "GHSA-35jh-r3h4-6jhm", "severity": "HIGH", "cves": ["CVE-2021-23337"],
+                                 "fixed_in": ["4.17.21"], "priority": "patch_soon", "epss_max": 0.12}]}},
+    {"path": "/v1/dependency-risk", "key": "dependency_risk", "ttl": 3600, "tier": "bundle", "builder": None,
+     "validate": validate_dependency_params, "qbuilder": build_dependency_risk,
+     "params": {"packages": "npm:lodash@4.17.20,pypi:requests@2.19.0,maven:org.apache.logging.log4j:log4j-core@2.14.0"},
+     "title": "Lockfile check: up to 50 dependencies in one call",
+     "tags": ["dependency-scan", "lockfile", "vulnerabilities", "sbom", "security"],
+     "description": "Scan a lockfile or dependency list for vulnerabilities: up to 50 packages per call (npm, PyPI, Go, Maven, NuGet, RubyGems, crates.io, Packagist). Per package: patch_now, patch_soon, monitor or clean, fixed versions and 3 most urgent GitHub-reviewed advisories ranked by CISA KEV and EPSS, plus totals.",
+     "example": {"feed": "dependency_risk", "overall": "patch_now", "packages_checked": 3,
+                 "counts": {"patch_now": 1, "patch_soon": 1, "monitor": 0, "clean": 1},
+                 "results": [{"package": {"ecosystem": "Maven", "name": "org.apache.logging.log4j:log4j-core",
+                                          "version": "2.14.0"}, "verdict": "patch_now", "fixed_versions_seen": ["2.17.1"],
+                              "top": [{"id": "GHSA-jfh8-c2jp-5v3q", "severity": "CRITICAL", "cves": ["CVE-2021-44228"],
+                                       "priority": "patch_now"}]}]}},
+]
+
+if not ENABLE_HEAVY_FEEDS:
+    FEEDS = [f for f in FEEDS if not f.get("heavy")]
+
+_TIER_PRICE = {"basic": PRICE_USDC_ATOMIC, "premium": PREMIUM_PRICE_USDC_ATOMIC, "bundle": BUNDLE_PRICE_USDC_ATOMIC}
+# 3.22.1 price test (approved by the owner 2026-12-03): DeFi only, $0.003 for 2 weeks.
+# Evaluate on 2026-12-17 with /v1/stats conversion_by_path. Revert = remove the entry below.
+# 3.26.0: /v1/yields $0.01 -> $0.005 (Bazaar median for yields $0.005). Evaluate 2027-01-04 on revenue per 1,000 quotes.
+PRICE_OVERRIDE: Dict[str, int] = {"/v1/discoverability-checklist": int(os.getenv("CHECKLIST_PRICE_ATOMIC", "2000000")),
+                                  "/v1/yields": 5000, "/v1/credit": int(os.getenv("CREDIT_PRICE_ATOMIC", "500000"))}
+# Cost floor (person's rule 2026-12-04): every paid answer must cover its own cost with margin.
+# Cost per call = facilitator fee (CDP $0.001/tx after 1,000 tx a month) + any model/cloud cost the feed declares
+# ("model_cost_usd"; none today, all answers are rule-based) + paid upstream cost ("upstream_cost_usd"; none today).
+FACILITATOR_FEE_USD = float(os.getenv("FACILITATOR_FEE_USD", "0.001"))
+COST_MARGIN = float(os.getenv("PAY_COST_MARGIN", "2.0"))
+
+
+def feed_cost_floor(f: Dict) -> float:
+    return round(COST_MARGIN * (FACILITATOR_FEE_USD + float(f.get("model_cost_usd") or 0)
+                                + float(f.get("upstream_cost_usd") or 0)), 6)
+
+
+for _f_ in FEEDS:
+    _f_["price"] = str(PRICE_OVERRIDE.get(_f_["path"], _TIER_PRICE[_f_["tier"]]))  # x402 amounts are strings
+    if int(_f_["price"]) / 1e6 < feed_cost_floor(_f_):  # never sell below cost: raise to the floor
+        _f_["price"] = str(int(math.ceil(feed_cost_floor(_f_) * 1e6)))
+    assert len(_f_["description"]) <= 500, (_f_["path"], len(_f_["description"]))
+
+if not NS_API_KEY:  # list the train feed only once the NAS has an NS key
+    FEEDS = [f for f in FEEDS if f["key"] != "ns_trains"]
+_COIN_FEEDS = {"/v1/signal": "ETH", "/v1/funding": "BTC", "/v1/positioning": "SOL", "/v1/crowding": "ETH",
+               "/v1/funding-arb": "ETH", "/v1/lighter-funding": "BTC", "/v1/lighter-markets": "ETH",
+               "/v1/lighter-depth": "BTC"}
+for _f_ in FEEDS:
+    if _f_["path"] in _COIN_FEEDS and not _f_.get("validate"):
+        _f_["validate"] = validate_coin_params
+        _f_["qbuilder"] = _coin_qbuilder(_f_["key"], _f_["ttl"], _f_["builder"])
+        _f_["optional_params"] = {"coin": _COIN_FEEDS[_f_["path"]]}
+        if "?coin=" not in _f_["description"] and len(_f_["description"]) <= 470:
+            _f_["description"] += " Optional ?coin={} for one coin.".format(_COIN_FEEDS[_f_["path"]])
+FEEDS_BY_PATH = {f["path"]: f for f in FEEDS}
+
+# ─────────────────────────────────────────────────────────────
+# NL TAX PARAMETERS (3.21.0): /v1/nl-tax/{laws,parameters,table,changes}
+# Data: JSONL from the laptop (bwb_tax.py / bwb_watch.py), synced by Synology Drive into NL_TAX_DATA_DIR and only
+# ever READ here. Source: wetten.overheid.nl (BWB). A bad query gets a free answer before any payment (same
+# validate hook as the security feeds). These routes are NOT in FEEDS: they are hidden from /v1/feeds, llms.txt,
+# openapi.json and /.well-known/x402 until the owner publishes them (see pay-server/nl-tax/PACKAGE.md).
+# ─────────────────────────────────────────────────────────────
+NL_TAX_DATA_DIR = os.getenv("NL_TAX_DATA_DIR", "/volume1/homes/admin/Drive/legal-data/nl-tax")
+
+NL_TAX_LAWS = {"ib": "BWBR0011353", "lb": "BWBR0002471", "ob": "BWBR0002629", "vpb": "BWBR0002672", "awr": "BWBR0002320"}
+NL_TAX_DISCLAIMER = "Bron: wetten.overheid.nl (BWB). Automatisch geëxtraheerd en gecontroleerd; geen belastingadvies. Controleer de bron voor gebruik in een aangifte."
+NL_TAX_ROUTES = {"parameters": {"law", "year", "q", "include"}, "table": {"law", "year", "article"},
+          "changes": {"law", "from", "to"}, "laws": set()}
+
+def nl_tax_validate_request(route, params):
+    if route not in NL_TAX_ROUTES: return 400, {"error": "unknown route", "charged": False}
+    extra = set(params) - NL_TAX_ROUTES[route]
+    if extra: return 400, {"error": f"unknown parameter(s): {sorted(extra)}", "charged": False}
+    p = {k: str(v).strip() for k, v in params.items()}
+    if route == "laws": return 200, p
+    if p.get("law", "").lower() not in NL_TAX_LAWS: return 400, {"error": f"law must be one of {sorted(NL_TAX_LAWS)}", "charged": False}
+    p["law"] = p["law"].lower()
+    for k in ("year", "from", "to"):
+        if k in NL_TAX_ROUTES[route] and not re.fullmatch(r"20[2-4]\d", p.get(k, "")):
+            return 400, {"error": f"{k} must be a year like 2026", "charged": False}
+    if "q" in p and not re.fullmatch(r"[\w\s.\-]{2,60}", p["q"]): return 400, {"error": "q: 2-60 letters/digits", "charged": False}
+    if "include" in p and p["include"] != "unverified": return 400, {"error": "include must be 'unverified'", "charged": False}
+    if route == "table":
+        if not re.fullmatch(r"\d+[a-z]?(\.\d+[a-z]*)*", p.get("article", "")): return 400, {"error": "article like 2.10", "charged": False}
+    return 200, p
+
+class NlTaxCatalog:
+    _cache: Dict[Any, Any] = {}      # shared across instances, keyed by (file, mtime)
+
+    def __init__(self, data_dir):
+        self.dir, self.versions = data_dir, {}
+        try:
+            names = os.listdir(data_dir)   # read-only: nothing here is ever written
+        except OSError:
+            names = []
+        for f in names:
+            m = re.fullmatch(r"(BWBR\d{7})_(\d{4}-\d{2}-\d{2}_\d+)\.jsonl", f)
+            if m: self.versions.setdefault(m.group(1), []).append(m.group(2))
+        for v in self.versions.values(): v.sort()
+
+    def _version(self, bwb, year):
+        ok = [v for v in self.versions.get(bwb, []) if v[:10] <= f"{year}-12-31"]
+        return ok[-1] if ok and ok[-1][:4] >= str(int(year) - 1) else None   # don't serve a stale year
+
+    def _load(self, bwb, ver):
+        path = os.path.join(self.dir, f"{bwb}_{ver}.jsonl")
+        key = (path, os.stat(path).st_mtime_ns)
+        if key not in self._cache:
+            with open(path, encoding="utf-8") as fh:
+                self._cache[key] = [json.loads(l) for l in fh]
+        return self._cache[key]
+
+    def laws(self):
+        return 200, {"laws": {k: {"bwb_id": b, "versions": self.versions.get(b, [])} for k, b in NL_TAX_LAWS.items()}, "disclaimer": NL_TAX_DISCLAIMER}
+
+    def parameters(self, law, year, q=None, include=None):
+        bwb = NL_TAX_LAWS[law]; ver = self._version(bwb, year)
+        if not ver: return 404, {"error": f"no data for {law} {year} yet"}
+        out = []
+        for r in self._load(bwb, ver):
+            for p in r["parameters"]:
+                if p["status"] != "verified" and include != "unverified": continue
+                if q and q.lower() not in f"{p['name']} {r['title']} {r['article']}".lower(): continue
+                val = p["value"]
+                if (p["unit"] or "").lower() in ("percent", "%", "procent") and re.fullmatch(r"\d+(,\d+)?", str(val).strip()): val = f"{str(val).strip()}%"
+                out.append({"article": r["article"], "article_title": r["title"], "name": p["name"], "value": val,
+                            "unit": p["unit"], "condition": p["condition"], "quote": p["quote"], "status": p["status"],
+                            "in_force_from": r["in_force_from"], "changed_by": r["changed_by"], "url": r["url"]})
+        return 200, {"law": law, "year": int(year), "version": ver, "count": len(out), "parameters": out[:200], "disclaimer": NL_TAX_DISCLAIMER}
+
+    def table(self, law, year, article):
+        bwb = NL_TAX_LAWS[law]; ver = self._version(bwb, year)
+        if not ver: return 404, {"error": f"no data for {law} {year} yet"}
+        for r in self._load(bwb, ver):
+            if r["article"] == f"Artikel {article}":
+                return 200, {"law": law, "year": int(year), "version": ver, "article": r["article"], "title": r["title"],
+                             "tables": r["tables"], "method": r.get("tables_method"), "in_force_from": r["in_force_from"],
+                             "url": r["url"], "disclaimer": NL_TAX_DISCLAIMER}
+        return 404, {"error": "article not found or has no amounts"}
+
+    def changes(self, law, frm, to):
+        bwb = NL_TAX_LAWS[law]; a, b = self._version(bwb, frm), self._version(bwb, to)
+        if not a or not b or a == b: return 404, {"error": f"no {to} version of {law} yet" if a == b else "no data"}
+        f = os.path.join(self.dir, f"changes_{bwb}_{a}_{b}.jsonl")
+        if not os.path.exists(f): return 404, {"error": "diff not computed yet"}
+        rows = [json.loads(l) for l in open(f, encoding="utf-8")]
+        return 200, {"law": law, "from_version": a, "to_version": b, "count": len(rows), "changes": rows, "disclaimer": NL_TAX_DISCLAIMER}
+
+    def handle(self, route, params):
+        code, p = nl_tax_validate_request(route, params)
+        if code != 200: return code, p
+        if route == "laws": return self.laws()
+        if route == "parameters": return self.parameters(p["law"], p["year"], p.get("q"), p.get("include"))
+        if route == "table": return self.table(p["law"], p["year"], p["article"])
+        return self.changes(p["law"], p["from"], p["to"])
+
+
+def _nl_tax_validator(route: str):
+    def validate(query: Dict[str, List[str]]):
+        flat = {}
+        for k, v in query.items():
+            if len(v) != 1:
+                return None, "repeated parameter: " + k
+            flat[k] = v[0]
+        code, out = nl_tax_validate_request(route, flat)
+        return (out, "") if code == 200 else (None, out.get("error", "invalid"))
+    return validate
+
+
+def _nl_tax_builder(route: str):
+    def build(p: Dict[str, str]):
+        code, out = NlTaxCatalog(NL_TAX_DATA_DIR).handle(route, p)
+        if code != 200:
+            raise RuntimeError(out.get("error", "no data"))   # raised before settlement: the agent is not charged
+        return out
+    return build
+
+
+_NL_TAX_PARAMS = {"parameters": {"law": "ib", "year": "2026", "q": "arbeidskorting"},
+                  "table": {"law": "ib", "year": "2026", "article": "2.10"},
+                  "changes": {"law": "ib", "from": "2026", "to": "2027"}}
+HIDDEN_FEEDS = [
+    {"path": "/v1/nl-tax/" + r, "key": "nl_tax_" + r, "ttl": 600, "tier": "custom", "price": price, "builder": None,
+     "validate": _nl_tax_validator(r), "qbuilder": _nl_tax_builder(r), "params": _NL_TAX_PARAMS[r],
+     "title": title, "description": desc,
+     "example": {"law": "ib", "year": 2026, "disclaimer": NL_TAX_DISCLAIMER, **ex}}
+    for r, price, title, desc, ex in (
+        ("parameters", "3000", "Dutch tax parameters with legal quotes",
+         "Dutch tax parameters per tax year (rates, credits, thresholds), each quoted verbatim from the law text on "
+         "wetten.overheid.nl with article and source. Verified values only. Not tax advice.",
+         {"count": 1, "parameters": [{"article": "Artikel 8.11", "name": "arbeidskorting maximum", "value": "€ 5.685",
+                                      "status": "verified"}]}),
+        ("table", "3000", "Dutch tax rate tables",
+         "Exact rate brackets and amount tables of one article of a Dutch tax law for a tax year, parsed from the law XML. "
+         "Not tax advice.",
+         {"article": "Artikel 2.10", "tables": [{"columns": ["from", "to", "rate"], "rows": [["0", "38441", "35,82%"]]}]}),
+        ("changes", "10000", "Dutch tax law changes between years",
+         "What changed per article between two tax years of a Dutch tax law, with exact number differences. "
+         "Not tax advice.",
+         {"from_version": "2026-02-21_0", "to_version": "2027-01-01_0", "count": 1,
+          "changes": [{"article": "Artikel 8.11", "change": "changed"}]}))
+]
+# ─────────────────────────────────────────────────────────────
+# HOME ENERGY DECISIONS (3.43.0 built dark; 3.45.0 live after the person's review of the full demo). Logic lives in energy-calc/ next to this file (every file sha256-pinned
+# by pay_tick), so the paid report, the weekly card and the laptop share one engine.
+# Pre-publish rules (consolidation 2026-12-09): no personal data stored (yearly kWh only; partners give business
+# data, no e-mail); every report has rules version, sensitivity range and "schatting, geen advies"; both export-fee
+# outcomes shown; refunds manual only (POST /requests type=refund, no payout code); paid partners carry the label
+# "Aanbevolen partner (betaald)" and appear only after a human approved them (KvK checked by hand) in the weekly
+# batch card -> energy-calc/partners-approved.json.
+# ─────────────────────────────────────────────────────────────
+ENERGY_LIVE = os.getenv("ENERGY_LIVE", "1") != "0"   # 3.45.0: LIVE (person approved go-live 2026-12-09 17:48 UTC); ENERGY_LIVE=0 switches it off
+ENERGY_DIR = os.getenv("ENERGY_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "energy-calc"))
+PARTNERS_PENDING = os.path.join(DATA_DIR, "partners-pending.json")
+PARTNER_LABEL = "Aanbevolen partner (betaald)"
+PARTNER_NOTE = ("Betaalde vermelding. Wij controleren het bedrijf vooraf en een mens controleert de KvK-inschrijving, "
+                "maar we geven geen garantie op het werk van de partner.")
+NL_PROVINCES = {"Drenthe", "Flevoland", "Friesland", "Gelderland", "Groningen", "Limburg", "Noord-Brabant",
+                "Noord-Holland", "Overijssel", "Utrecht", "Zeeland", "Zuid-Holland"}
+ENERGY_PAGES = {"/energie/thuisbatterij-na-saldering": ("thuisbatterij-na-saldering.html", "text/html; charset=utf-8"),
+                "/energie/demo": ("demo.html", "text/html; charset=utf-8"),
+                "/energie/llms.txt": ("llms.txt", "text/plain; charset=utf-8")}
+_ENERGY_MODS: Dict[str, Any] = {}
+_PARTNER_LOCK = threading.Lock()
+
+
+def _energy(name: str):
+    """Import a pinned energy-calc module. Appended (not prepended) to sys.path so it can never shadow stdlib."""
+    if name not in _ENERGY_MODS:
+        if ENERGY_DIR not in sys.path:
+            sys.path.append(ENERGY_DIR)
+        if os.path.join(ENERGY_DIR, "automation") not in sys.path:
+            sys.path.append(os.path.join(ENERGY_DIR, "automation"))
+        _ENERGY_MODS[name] = importlib.import_module(name)
+    return _ENERGY_MODS[name]
+
+
+def _flat(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    flat = {}
+    for k, v in query.items():
+        if len(v) != 1:
+            return None, "repeated parameter: " + k
+        flat[k] = v[0].strip()
+    return flat, ""
+
+
+def validate_battery_report(query: Dict[str, List[str]]):
+    if not ENERGY_LIVE:
+        return None, "not live yet"
+    flat, err = _flat(query)
+    if flat is None:
+        return None, err
+    try:
+        d, err = _energy("report_core").validate(flat)
+    except Exception as exc:  # noqa: BLE001 - engine missing: refuse before any charge
+        return None, "engine unavailable: " + str(exc)[:80]
+    return ({k: str(v) for k, v in d.items()}, "") if d is not None else (None, err)
+
+
+def build_battery_report(p: Dict[str, str]) -> Dict[str, Any]:
+    rc = _energy("report_core")
+    d, err = rc.validate(p)
+    if d is None:
+        raise RuntimeError(err)
+    r = rc.build(d)
+    r["html"] = rc.to_html(r)
+    return r
+
+
+def _partners_pending() -> List[Dict[str, Any]]:
+    try:
+        with open(PARTNERS_PENDING, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _partners_approved() -> List[Dict[str, Any]]:
+    try:
+        with open(os.path.join(ENERGY_DIR, "partners-approved.json"), encoding="utf-8") as fh:
+            rows = json.load(fh)
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _partner_entry(flat: Dict[str, str]) -> Dict[str, Any]:
+    return {"company": flat.get("company", "")[:80], "kvk": flat.get("kvk", ""), "website": flat.get("website", "")[:200],
+            "services": [x.strip() for x in flat.get("services", "").split(",") if x.strip()],
+            "provinces": [x.strip() for x in flat.get("provinces", "").split(",") if x.strip()],
+            "accepts_label": flat.get("accepts_label", "").lower() == "yes"}
+
+
+def validate_partner_apply(query: Dict[str, List[str]]):
+    """All checks run BEFORE any charge: a refused application is never paid for."""
+    if not ENERGY_LIVE:
+        return None, "not live yet"
+    flat, err = _flat(query)
+    if flat is None:
+        return None, err
+    extra = set(flat) - {"company", "kvk", "website", "services", "provinces", "accepts_label"}
+    if extra:
+        return None, "unknown parameter(s): {} (no personal data or e-mail needed)".format(sorted(extra))
+    e = _partner_entry(flat)
+    try:
+        fails = _energy("partner_check").fields(e)
+    except Exception as exc:  # noqa: BLE001
+        return None, "checker unavailable: " + str(exc)[:80]
+    if not set(e["provinces"]) <= NL_PROVINCES:
+        fails.append("provinces must be from: " + ", ".join(sorted(NL_PROVINCES)))
+    if not 2 <= len(e["company"]) <= 80:
+        fails.append("company: 2-80 characters")
+    host = urllib.parse.urlparse(e["website"]).hostname or ""
+    for r in _partners_pending() + _partners_approved():
+        if r.get("kvk") == e["kvk"] or (urllib.parse.urlparse(str(r.get("website", ""))).hostname or "") == host:
+            fails.append("this KvK number or website already applied or listed")
+            break
+    if fails:
+        return None, "; ".join(fails)
+    return flat, ""
+
+
+def build_partner_apply(p: Dict[str, str]) -> Dict[str, Any]:
+    """Preview only (built before settlement, nothing stored). partner_after_paid stores it once paid."""
+    e = _partner_entry(p)
+    return {"application_id": hashlib.sha256((e["kvk"] + e["website"]).encode()).hexdigest()[:12],
+            "status": "pending_review", "label": PARTNER_LABEL, "listing": {k: e[k] for k in
+                                                                            ("company", "website", "services", "provinces")},
+            "review": "Weekly. Automatic pre-check (site, domain age), then a human checks the KvK register and approves "
+                      "or rejects. You appear on /partners only after approval.",
+            "fee": "Review and listing fee; not refunded automatically. Refund requests: POST /requests type=refund "
+                   "with the transaction hash; handled by hand.", "note": PARTNER_NOTE}
+
+
+def partner_after_paid(p: Dict[str, str], settlement: Optional[Dict[str, Any]], data: Dict[str, Any]) -> Dict[str, Any]:
+    e = _partner_entry(p)
+    row = {"id": data.get("application_id"), "status": "pending", "applied": time.strftime("%Y-%m-%d", time.gmtime()),
+           "tx": (settlement or {}).get("transaction") or (settlement or {}).get("txHash"),
+           **{k: e[k] for k in ("company", "kvk", "website", "services", "provinces")}}
+    with _PARTNER_LOCK:
+        rows = _partners_pending()
+        if not any(r.get("id") == row["id"] for r in rows):
+            rows.append(row)
+            tmp = PARTNERS_PENDING + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(rows, fh, indent=1)
+            os.replace(tmp, PARTNERS_PENDING)
+    return data
+
+
+def partners_public(query: Dict[str, List[str]]) -> Dict[str, Any]:
+    service = (query.get("service") or [""])[0]
+    province = (query.get("province") or [""])[0]
+    rows = [{k: r.get(k) for k in ("id", "company", "website", "services", "provinces")} for r in _partners_approved()]
+    try:
+        rows = _energy("partner_check").rank_for(province, service, rows) if (service or province) else \
+            [dict(r, label=PARTNER_LABEL) for r in rows]
+    except Exception:  # noqa: BLE001
+        rows = [dict(r, label=PARTNER_LABEL) for r in rows]
+    return {"label": PARTNER_LABEL, "note": PARTNER_NOTE, "count": len(rows), "partners": rows,
+            "apply": (PUBLIC_BASE_URL or "") + "/v1/partner-apply (x402; HTTP 402 shows the fee)"}
+
+
+def partners_pending_public() -> Dict[str, Any]:
+    """For the weekly approval batch. Business data the applicant asked to have listed; no tx, no wallet."""
+    rows = [{k: r.get(k) for k in ("id", "company", "kvk", "website", "services", "provinces", "applied", "status")}
+            for r in _partners_pending() if r.get("status") == "pending"]
+    return {"pending": rows, "count": len(rows), "approval": "human, weekly batch; KvK checked by hand"}
+
+
+HIDDEN_FEEDS += [
+    {"path": "/v1/battery-report", "key": "battery_report", "ttl": 600, "tier": "custom",
+     "price": os.getenv("ENERGY_REPORT_PRICE_ATOMIC", "2000000"), "builder": None, "no_trial": True,
+     "validate": validate_battery_report, "qbuilder": build_battery_report,
+     "params": {"import_kwh_year": "4300", "export_kwh_year": "3500", "battery_kwh_usable": "3.3"},
+     "optional_params": {"feed_in": "0.005", "buy_price": "0.27", "battery_price": "1500"},
+     "title": "Dutch home battery report after saldering",
+     "description": "Yearly value of a home battery in the Netherlands after net metering ends (1 Jan 2027): low/base/high "
+                    "range with and without a tiered export fee, payback, assumptions, rules-table date. Yearly kWh "
+                    "totals only, nothing stored. Estimate, not financial advice.",
+     "example": {"scenarios": {"with_tiered_export_fee": {"battery_value_eur_year": {"low": 200, "base": 258, "high": 326}}},
+                 "verdict": "depends on your contract: compare the two scenarios",
+                 "footer": {"rules_version": "2026-12-09", "text": "Schatting, geen financieel advies."}}},
+    {"path": "/v1/partner-apply", "key": "partner_apply", "ttl": 1, "tier": "custom",
+     "price": os.getenv("PARTNER_FEE_ATOMIC", "25000000"), "builder": None, "no_trial": True, "no_credit": True,
+     "validate": validate_partner_apply, "qbuilder": build_partner_apply, "after_paid": partner_after_paid,
+     "params": {"company": "Voorbeeld Installatie BV", "kvk": "12345678", "website": "https://example.nl",
+                "services": "battery,solar", "provinces": "Utrecht", "accepts_label": "yes"},
+     "title": "Apply for a paid installer listing (NL)",
+     "description": "Paid listing for Dutch energy installers, shown with the label 'Aanbevolen partner (betaald)' only "
+                    "after a human review incl. KvK check. Business data only.",
+     "example": {"application_id": "3f2a9c1b7d4e", "status": "pending_review", "label": "Aanbevolen partner (betaald)"}},
+]
+HIDDEN_FEEDS_BY_PATH = {f["path"]: f for f in HIDDEN_FEEDS}
+if ENERGY_LIVE:   # the paid report is listed for agents (catalog, llms.txt, openapi, Bazaar); partner-apply stays unlisted
+    _br = HIDDEN_FEEDS_BY_PATH.pop("/v1/battery-report")
+    HIDDEN_FEEDS = [f for f in HIDDEN_FEEDS if f is not _br]
+    _br.update(tier="premium", tags=["home-battery", "netherlands", "saldering", "net-metering", "energy"])
+    FEEDS.append(_br)
+    FEEDS_BY_PATH[_br["path"]] = _br
+FEEDS_BY_KEY = {f["key"]: f for f in FEEDS}
+for _dep in ("fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins"):
+    assert _dep in FEEDS_BY_KEY, _dep
+
+
+# ─────────────────────────────────────────────────────────────
+# SALES LEDGER + PUBLIC STATS (so income can be tracked and the offer improved)
+# ─────────────────────────────────────────────────────────────
+
+_STATS_LOCK = threading.Lock()
+_STARTED = int(time.time())
+_QUOTES: Dict[str, int] = {}
+SELF_WALLETS = {w.strip().lower() for w in os.getenv("PAY_SELF_WALLETS", "").split(",") if w.strip()} | {PAY_TO.lower()}
+MAX_TRACKED_PAYERS = 5000
+MILESTONE_USD = float(os.getenv("PAY_MILESTONE_USD", "20"))
+FORWARDED_USD = float(os.getenv("PAY_FORWARDED_USD", "0"))   # outside revenue already moved to the bot (set by the owner)
+OUTSIDE_FROM = int(os.getenv("PAY_OUTSIDE_FROM_TS", "0"))     # sales before this unix time are treated as own tests
+_SALES: Dict[str, Any] = {"count": 0, "usdc": 0.0, "by_path": {}, "last_ts": None,
+                          "ext_count": 0, "ext_usdc": 0.0, "payers": {}, "self_count": 0, "self_usdc": 0.0, "daily": {},
+                          "unk_count": 0, "unk_usdc": 0.0, "quotes_daily": {}, "ext_by_client": {},
+                          "ext_daily_by_path": {}}
+
+
+def _add_sale(rec: Dict[str, Any]) -> None:
+    usd = rec.get("usd", 0.0)
+    payer = str(rec.get("payer") or "").lower()
+    is_self = (bool(payer) and payer in SELF_WALLETS) or (OUTSIDE_FROM and (rec.get("ts") or 0) < OUTSIDE_FROM)
+    _SALES["count"] += 1
+    _SALES["usdc"] += usd
+    bp = _SALES["by_path"].setdefault(rec.get("path", "?"), {"sales": 0, "usdc": 0.0, "external_sales": 0})
+    bp["sales"] += 1
+    bp["usdc"] = round(bp["usdc"] + usd, 6)
+    if is_self:
+        _SALES["self_count"] += 1
+        _SALES["self_usdc"] += usd
+    elif not payer:  # settlement without a payer address: never counted as outside demand
+        _SALES["unk_count"] += 1
+        _SALES["unk_usdc"] += usd
+    else:
+        _SALES["ext_count"] += 1
+        _SALES["ext_usdc"] += usd
+        bp["external_sales"] += 1
+        cl = str(rec.get("client") or "unknown")[:32]
+        if cl in _SALES["ext_by_client"] or len(_SALES["ext_by_client"]) < 50:
+            _SALES["ext_by_client"][cl] = _SALES["ext_by_client"].get(cl, 0) + 1
+        if payer in _SALES["payers"] or len(_SALES["payers"]) < MAX_TRACKED_PAYERS:
+            _SALES["payers"][payer] = _SALES["payers"].get(payer, 0) + 1
+        day = time.strftime("%Y-%m-%d", time.gmtime(rec.get("ts") or time.time()))
+        d = _SALES["daily"].setdefault(day, [0, 0.0])
+        d[0] += 1
+        d[1] = round(d[1] + usd, 6)
+        for old in sorted(_SALES["daily"])[:-60]:
+            del _SALES["daily"][old]
+        dp = _SALES["ext_daily_by_path"].setdefault(day, {})
+        dp[rec.get("path", "?")] = dp.get(rec.get("path", "?"), 0) + 1
+        for old in sorted(_SALES["ext_daily_by_path"])[:-60]:
+            del _SALES["ext_daily_by_path"][old]
+    _SALES["last_ts"] = rec.get("ts")
+
+
+def _load_sales() -> None:
+    try:
+        with open(SALES_FILE) as fh:
+            for line in fh:
+                try:
+                    _add_sale(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+
+
+# Who looks (3.4.1): client family from the User-Agent and a count of distinct clients per day.
+# No IP or full User-Agent is stored: distinct clients are counted via a salted hash that changes daily.
+_LOOKERS: Dict[str, Dict[str, Any]] = {}   # day -> {"families": {fam: n}, "clients": set(), "paths": {fam: {path: n}}}
+_LOOK_SALT = secrets.token_hex(16)
+_KNOWN_BOTS = ("x402scan", "bazaar", "coinbase", "cdp", "payai", "x402-list", "agent-tools", "youraitools", "agent402",
+               "googlebot", "bingbot", "gptbot", "claudebot", "perplexity", "ahrefs", "semrush", "uptime",
+               "monitor", "probe", "crawler", "spider", "bot")
+
+
+def client_family(ua: Optional[str]) -> str:
+    """Short, non-identifying label for the calling client, e.g. 'python-requests', 'node', 'browser', 'bot:x402scan'."""
+    u = (ua or "").strip()
+    if not u:
+        return "none"
+    low = u.lower()
+    for b in _KNOWN_BOTS:
+        if b in low:
+            return "bot:" + b
+    if low.startswith("mozilla/"):
+        return "browser"
+    tok = low.split()[0].split("/")[0]
+    tok = "".join(ch for ch in tok if ch.isalnum() or ch in "-_.")[:24]
+    return tok or "other"
+
+
+DIRECTORY_BOTS = ("x402scan", "bazaar", "coinbase", "cdp", "payai", "x402-list", "agent-tools", "youraitools", "agent402")
+SWEEP_PATHS = 6   # a client that asks the price of 6+ different feeds in a day is sweeping, not shopping
+
+
+def quote_class(fam: str, n_paths: int) -> str:
+    """crawler | directory_test | likely_buyer, from the client family and how many feeds it priced today."""
+    if fam.startswith("bot:"):
+        return "directory_test" if fam[4:] in DIRECTORY_BOTS else "crawler"
+    if n_paths >= SWEEP_PATHS:
+        return "crawler"
+    return "likely_buyer"
+
+
+def record_looker(path: str, ua: Optional[str], ip: Optional[str]) -> None:
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    fam = client_family(ua)
+    cid = hashlib.sha256((_LOOK_SALT + day + (ip or "") + "|" + (ua or "")).encode()).hexdigest()[:16]
+    with _STATS_LOCK:
+        d = _LOOKERS.setdefault(day, {"families": {}, "clients": set(), "client_fam": {}, "paths": {}})
+        d["families"][fam] = d["families"].get(fam, 0) + 1
+        d["clients"].add(cid)
+        d["client_fam"][cid] = fam
+        cp = d.setdefault("client_paths", {}).setdefault(cid, {})
+        if path in cp or len(cp) < 40:
+            cp[path] = cp.get(path, 0) + 1
+        fp = d["paths"].setdefault(fam, {})
+        fp[path] = fp.get(path, 0) + 1
+        for old in sorted(_LOOKERS)[:-14]:
+            del _LOOKERS[old]
+
+
+def quote_classes(days: int = 14) -> Dict[str, Any]:
+    """3.25.0: split unpaid quotes into crawler / directory_test / likely_buyer per day and per feed,
+    with outside sales per feed over the same days. Heuristic, kept in memory (resets on restart)."""
+    by_day: Dict[str, Dict[str, int]] = {}
+    buyer_by_path: Dict[str, int] = {}
+    if True:  # caller (public_stats) already holds _STATS_LOCK
+        for day, d in sorted(_LOOKERS.items())[-days:]:
+            row = {"crawler": 0, "directory_test": 0, "likely_buyer": 0, "likely_buyer_clients": 0}
+            for cid, paths in (d.get("client_paths") or {}).items():
+                cls = quote_class(d["client_fam"].get(cid, "none"), len(paths))
+                row[cls] += sum(paths.values())
+                if cls == "likely_buyer":
+                    row["likely_buyer_clients"] += 1
+                    for pth, n in paths.items():
+                        buyer_by_path[pth] = buyer_by_path.get(pth, 0) + n
+            by_day[day] = row
+        sales = {}
+        for day in by_day:
+            for pth, n in (_SALES["ext_daily_by_path"].get(day) or {}).items():
+                sales[pth] = sales.get(pth, 0) + n
+    conv = {pth: {"likely_buyer_quotes": q, "outside_sales": sales.get(pth, 0),
+                  "pct": round(100.0 * sales.get(pth, 0) / q, 2) if q else None}
+            for pth, q in sorted(buyer_by_path.items(), key=lambda kv: -kv[1])}
+    for pth, n in sales.items():
+        conv.setdefault(pth, {"likely_buyer_quotes": 0, "outside_sales": n, "pct": None})
+    return {"by_day": by_day, "buyer_conversion_by_path": conv,
+            "rule": ("bot:<directory> user agents = directory_test; other bots, and clients pricing {}+ different "
+                     "feeds in a day = crawler; the rest = likely_buyer. Since the last restart.").format(SWEEP_PATHS)}
+
+
+def lookers_summary() -> Dict[str, Any]:
+    out = {}
+    for day, d in sorted(_LOOKERS.items()):
+        fams = sorted(d["families"].items(), key=lambda kv: kv[1], reverse=True)[:12]
+        clients_by_fam: Dict[str, int] = {}
+        for f in d["client_fam"].values():
+            clients_by_fam[f] = clients_by_fam.get(f, 0) + 1
+        top_paths = {f: dict(sorted(ps.items(), key=lambda kv: kv[1], reverse=True)[:3])
+                     for f, ps in d["paths"].items() if not f.startswith("bot:")}
+        out[day] = {"quotes_by_client_type": dict(fams), "distinct_clients": len(d["clients"]),
+                    "distinct_clients_by_type": dict(sorted(clients_by_fam.items(), key=lambda kv: kv[1],
+                                                            reverse=True)[:12]),
+                    "non_bot_top_feeds": dict(list(top_paths.items())[:8])}
+    return out
+
+
+def record_quote(path: str) -> None:
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    with _STATS_LOCK:
+        _QUOTES[path] = _QUOTES.get(path, 0) + 1
+        q = _SALES["quotes_daily"]
+        q[day] = q.get(day, 0) + 1
+        for old in sorted(q)[:-60]:
+            del q[old]
+
+
+def record_sale(feed: Dict, settlement: Optional[Dict], ua: Optional[str] = None) -> None:
+    s = settlement or {}
+    rec = {"ts": int(time.time()), "path": feed["path"], "usd": int(feed["price"]) / 1e6,
+           "payer": s.get("payer"), "tx": s.get("transaction") or s.get("txHash"),
+           "client": client_family(ua)}  # which kind of client pays: tells which channel converts
+    with _STATS_LOCK:
+        _add_sale(rec)
+        try:
+            with open(SALES_FILE, "a") as fh:
+                fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        except OSError:
+            pass
+
+
+def public_stats() -> Dict[str, Any]:
+    with _STATS_LOCK:
+        payers = _SALES["payers"]
+        return {"version": VERSION, "started_at": _STARTED, "uptime_sec": int(time.time()) - _STARTED,
+                "sales_total": _SALES["count"], "usdc_total": round(_SALES["usdc"], 6),
+                "external": {"sales": _SALES["ext_count"], "usdc": round(_SALES["ext_usdc"], 6),
+                             "paying_wallets": len(payers),
+                             "repeat_wallets": sum(1 for c in payers.values() if c >= 2),
+                             "wallets_short": {(w[:6] + "..." + w[-4:]): c for w, c in list(payers.items())[:20]},
+                             "forwarded_usd": FORWARDED_USD,
+                             "unforwarded_usd": round(max(0.0, _SALES["ext_usdc"] - FORWARDED_USD), 6),
+                             "milestone_usd": MILESTONE_USD,
+                             "milestone_reached": _SALES["ext_usdc"] - FORWARDED_USD >= MILESTONE_USD,
+                             "daily_last_30": dict(sorted(_SALES["daily"].items())[-30:]),
+                             "by_client_type": dict(_SALES["ext_by_client"])},
+                "own_wallet_sales": {"sales": _SALES["self_count"], "usdc": round(_SALES["self_usdc"], 6)},
+                "unknown_payer_sales": {"sales": _SALES["unk_count"], "usdc": round(_SALES["unk_usdc"], 6)},
+                "quotes_daily_last_30": dict(sorted(_SALES["quotes_daily"].items())[-30:]),
+                "last_sale_ts": _SALES["last_ts"],
+                "sales_by_path": _SALES["by_path"],
+                "quotes_since_start_by_path": dict(_QUOTES),
+                "conversion_by_path": {
+                    pth: {"quotes": q, "sales": (_SALES["by_path"].get(pth) or {}).get("sales", 0),
+                          "pct": round(100.0 * ((_SALES["by_path"].get(pth) or {}).get("sales", 0)) / q, 2) if q else None}
+                    for pth, q in dict(_QUOTES).items()},
+                "lookers_by_day": lookers_summary(),
+                "quote_classes": quote_classes(),
+                "ask_unanswered": ask_misses_summary(),
+                "cost_floor": {"facilitator_fee_usd": FACILITATOR_FEE_USD, "min_margin": COST_MARGIN,
+                               "floor_usd_all_feeds": round(COST_MARGIN * FACILITATOR_FEE_USD, 6),
+                               "ask_price_usd_by_topic": {t: int(ask_price({"q": ex})) / 1e6 for t, ex in (
+                                   ("fx", "fx USD JPY"), ("tvl", "tvl aave"), ("chain", "chain Base"),
+                                   ("cve", "CVE-2021-44228"), ("package", "package npm lodash 1.0.0"),
+                                   ("funding", "funding BTC"), ("fear-greed", "fear-greed"), ("energy", "energy nl"))},
+                               "rule": "direct costs only: facilitator fee x margin + model/paid-source cost; "
+                                       "/v1/ask adds the price of the paid feed it answers from"},
+                "history_archive": archive_summary(),
+                "mcp_tool_calls": dict(_MCP_CALLS),
+                "free_page_hits": dict(_FREE_HITS),
+                "home_readings": home_readings_summary(),
+                "discovery_doc_reads": {k: dict(v) for k, v in _DOC_READS.items()},
+                "note": ("quotes = unpaid 402 answers (agents and crawlers checking the price). own_wallet_sales are payments "
+                         "from your own listed wallets (PAY_SELF_WALLETS, payTo) or before PAY_OUTSIDE_FROM_TS; unknown_payer_sales have no "
+                         "payer address. Neither counts as outside demand or toward the milestone. quotes include your own and "
+                         "Coinbase's checks, so read them as a trend, not as buyers.")}
+
+
+X402LIST_VERIFY = os.getenv("X402LIST_VERIFY", "x402list-verify-313EexBZ298-TZlAToJto6lMViY1BRTqIRCNWOkJqK4")
+
+EXAMPLE_AGENT_URL = "https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent"
+SETTLE_DEADLINE_SEC = int(os.getenv("SETTLE_DEADLINE_SEC", "25"))
+CHARGING_POLICY = ("Settled only after the answer is built: invalid input is refused before payment, an upstream "
+                   "failure returns 502 and an answer slower than {} s returns 504, both unsettled (not charged). "
+                   "Each paid answer carries a signed receipt.").format(SETTLE_DEADLINE_SEC)
+_load_sales()
+_load_ask_misses()
+
+
+# ─────────────────────────────────────────────────────────────
+# CDP FACILITATOR AUTH (Ed25519 JWT, stdlib only — no pip needed on the NAS)
+# ─────────────────────────────────────────────────────────────
+
+_EP = 2 ** 255 - 19
+_EL = 2 ** 252 + 27742317777372353535851937790883648493
+_ED = -121665 * pow(121666, _EP - 2, _EP) % _EP
+
+
+def _ed_add(P: Tuple, Q: Tuple) -> Tuple:
+    a = (P[1] - P[0]) * (Q[1] - Q[0]) % _EP
+    b = (P[1] + P[0]) * (Q[1] + Q[0]) % _EP
+    c = 2 * P[3] * Q[3] * _ED % _EP
+    d = 2 * P[2] * Q[2] % _EP
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return (e * f % _EP, g * h % _EP, f * g % _EP, e * h % _EP)
+
+
+def _ed_mul(s: int, P: Tuple) -> Tuple:
+    Q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            Q = _ed_add(Q, P)
+        P = _ed_add(P, P)
+        s >>= 1
+    return Q
+
+
+def _ed_base() -> Tuple:
+    y = 4 * pow(5, _EP - 2, _EP) % _EP
+    xx = (y * y - 1) * pow(_ED * y * y + 1, _EP - 2, _EP)
+    x = pow(xx, (_EP + 3) // 8, _EP)
+    if (x * x - xx) % _EP:
+        x = x * pow(2, (_EP - 1) // 4, _EP) % _EP
+    if x & 1:
+        x = _EP - x
+    return (x, y, 1, x * y % _EP)
+
+
+_EB = _ed_base()
+
+
+def _ed_encode(P: Tuple) -> bytes:
+    zi = pow(P[2], _EP - 2, _EP)
+    x, y = P[0] * zi % _EP, P[1] * zi % _EP
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def ed25519_sign(seed: bytes, msg: bytes) -> bytes:
+    """RFC 8032 Ed25519. Uses `cryptography` if installed, else pure Python (fine for a few signs/sec)."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return Ed25519PrivateKey.from_private_bytes(seed).sign(msg)
+    except ImportError:
+        pass
+    h = hashlib.sha512(seed).digest()
+    a = int.from_bytes(h[:32], "little")
+    a = (a & ((1 << 254) - 8)) | (1 << 254)
+    A = _ed_encode(_ed_mul(a, _EB))
+    r = int.from_bytes(hashlib.sha512(h[32:] + msg).digest(), "little") % _EL
+    R = _ed_encode(_ed_mul(r, _EB))
+    k = int.from_bytes(hashlib.sha512(R + A + msg).digest(), "little") % _EL
+    return R + ((r + k * a) % _EL).to_bytes(32, "little")
+
+
+def _b64url(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+
+def cdp_jwt(method: str, url: str) -> str:
+    """Bearer JWT for one CDP request (valid 120s), per CDP API-key auth docs."""
+    if "BEGIN EC" in CDP_API_KEY_SECRET:
+        raise RuntimeError("CDP key is ECDSA; create an Ed25519 CDP API key (the default) for this server")
+    secret = base64.b64decode(CDP_API_KEY_SECRET)
+    if len(secret) not in (32, 64):
+        raise RuntimeError("CDP_API_KEY_SECRET must be the base64 Ed25519 secret from the CDP portal")
+    u = urllib.parse.urlparse(url)
+    now = int(time.time())
+    header = {"alg": "EdDSA", "typ": "JWT", "kid": CDP_API_KEY_ID, "nonce": secrets.token_hex(16)}
+    claims = {"sub": CDP_API_KEY_ID, "iss": "cdp", "aud": ["cdp_service"], "nbf": now, "exp": now + 120,
+              "uris": ["{} {}{}".format(method.upper(), u.netloc, u.path)]}
+    signing_input = "{}.{}".format(
+        _b64url(json.dumps(header, separators=(",", ":")).encode()),
+        _b64url(json.dumps(claims, separators=(",", ":")).encode()),
+    )
+    return signing_input + "." + _b64url(ed25519_sign(secret[:32], signing_input.encode("ascii")))
+
+
+# ─────────────────────────────────────────────────────────────
+# x402 v2 PAYMENT LOGIC (v1 clients still accepted)
+# ─────────────────────────────────────────────────────────────
+
+BAZAAR_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+        "input": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "const": "http"},
+                "method": {"type": "string", "enum": ["GET", "HEAD", "DELETE"]},
+            },
+            "required": ["type", "method"],
+            "additionalProperties": False,
+        },
+        "output": {
+            "type": "object",
+            "properties": {"type": {"type": "string"}, "example": {"type": "object"}},
+            "required": ["type"],
+        },
+    },
+    "required": ["input"],
+}
+
+# Last Bazaar indexing result per path, from the facilitator's EXTENSION-RESPONSES header
+_DISCOVERY_STATUS: Dict[str, Dict[str, Any]] = {}
+
+
+def _icon_url() -> str:
+    return ICON_URL or (PUBLIC_BASE_URL + "/icon.png" if PUBLIC_BASE_URL else "")
+
+
+def _resource_url(feed: Dict) -> str:
+    return PUBLIC_BASE_URL + feed["path"]
+
+
+def _b64json(obj: Any) -> str:
+    return base64.b64encode(json.dumps(obj, separators=(",", ":")).encode("utf-8")).decode("ascii")
+
+
+# 3.40.0 (own discoverability checklist applied): Bazaar search ranks on serviceName, tags and description. Top
+# hits use a route-specific serviceName (<=32 chars) and tags in the buyer's own words, so each route gets both.
+ROUTE_NAMES = {
+    "/v1/battery-report": "Dutch Home Battery Report", "/v1/defi": "DeFi TVL", "/v1/ask": "Ask a Data Question", "/v1/home-solar": "Home Solar Output (beta)",
+    "/v1/as-of": "Point-in-Time Data Record", "/v1/discoverability-checklist": "Agent Discoverability Checklist",
+    "/v1/credit": "Prepaid Data Credit", "/v1/event-risk": "Crypto Event Calendar",
+    "/v1/nl-energy": "Dutch Electricity Prices", "/v1/nl-energy-cost": "EV Charging Cost NL",
+    "/v1/nl-today": "Netherlands Today", "/v1/eu-energy": "EU Electricity Prices",
+    "/v1/eu-warnings": "Weather Warnings Europe", "/v1/fx": "FX Exchange Rates (ECB)",
+    "/v1/payments": "SEPA Payment Status", "/v1/signal": "Crypto Market Signal",
+    "/v1/funding": "Crypto Funding Rate", "/v1/fear-greed": "Fear and Greed Index",
+    "/v1/global": "Crypto Market Cap", "/v1/gas-pulse": "Gas Price ETH Base",
+    "/v1/btc-network": "Bitcoin Fees and Mempool", "/v1/trending": "Trending Coins",
+    "/v1/lighter-markets": "Perp DEX Markets", "/v1/lighter-funding": "Funding Rates Compared",
+    "/v1/lighter-depth": "Order Book Depth", "/v1/crowding": "Crowded Longs and Shorts",
+    "/v1/funding-arb": "Funding Rate Arbitrage", "/v1/positioning": "Open Interest Positioning",
+    "/v1/stablecoins": "Stablecoin Supply and Depeg", "/v1/dex-volume": "DEX Volume",
+    "/v1/fees": "Protocol Fees and Revenue", "/v1/yields": "Stablecoin Yield APY",
+    "/v1/regime": "Crypto Market Regime", "/v1/security-changes": "New Exploited CVEs",
+    "/v1/cve-risk": "CVE Exploit Probability", "/v1/package-risk": "Package Vulnerability Check",
+    "/v1/dependency-risk": "Dependency Security Scan", "/v1/ns-trains": "Dutch Train Disruptions",
+}
+SEARCH_TAGS = {
+    "/v1/battery-report": ["home battery", "thuisbatterij", "net metering netherlands", "saldering", "battery payback"],
+    "/v1/funding": ["funding rate", "crypto funding rate", "perp funding rate", "perpetual futures", "binance"],
+    "/v1/fear-greed": ["fear and greed", "fear greed index", "crypto sentiment", "market sentiment", "crypto"],
+    "/v1/defi": ["defi tvl", "tvl", "total value locked", "defi", "chains"],
+    "/v1/stablecoins": ["stablecoin supply", "stablecoin depeg", "stablecoins", "usdt", "usdc"],
+    "/v1/dex-volume": ["dex volume", "dex", "decentralized exchange", "defi", "trading volume"],
+    "/v1/yields": ["yield", "apy", "stablecoin yield", "lending rate", "defi"],
+    "/v1/fx": ["fx rate", "exchange rate", "currency conversion", "forex", "usd eur"],
+    "/v1/gas-pulse": ["gas price", "ethereum gas", "base gas", "gas fee", "eip-1559"],
+    "/v1/btc-network": ["bitcoin fees", "mempool", "bitcoin network", "sat per vbyte", "hashrate"],
+    "/v1/package-risk": ["npm vulnerability", "package vulnerability", "pypi vulnerability", "dependency security", "cve"],
+    "/v1/cve-risk": ["cve", "known exploited vulnerability", "cisa kev", "epss", "exploit probability"],
+    "/v1/positioning": ["open interest", "long short ratio", "positioning", "futures", "derivatives"],
+    "/v1/lighter-depth": ["order book depth", "orderbook", "slippage", "liquidity", "perpetuals"],
+    "/v1/signal": ["crypto trading signal", "trading signal", "momentum", "crypto prices", "market breadth"],
+    "/v1/nl-energy-cost": ["dynamic energy tariff", "ev charging cost", "cheapest hours", "electricity cost", "netherlands"],
+    "/v1/home-solar": ["home solar output", "solar", "rooftop pv", "grid voltage", "energy"],
+    "/v1/as-of": ["point in time data", "historical data", "archive", "audit", "provenance"],
+    "/v1/ask": ["ask a question", "data question", "fx", "crypto price", "security"],
+    "/v1/credit": ["prepaid credit", "api credit", "data api", "bundle", "discount"],
+    "/v1/discoverability-checklist": ["agent discoverability", "x402 seller guide", "mcp registry", "llms.txt", "checklist"],
+}
+
+
+def resource_info(feed: Dict) -> Dict[str, Any]:
+    info = {
+        "url": _resource_url(feed),
+        "description": feed["description"],
+        "mimeType": "application/json",
+        "serviceName": ROUTE_NAMES.get(feed["path"], SERVICE_NAME)[:32],
+        "tags": (SEARCH_TAGS.get(feed["path"]) or feed.get("tags") or ["crypto", "market-data", "derivatives", "trading", "perpetuals"])[:5],  # per-feed tags where the shared ones do not fit
+    }
+    if _icon_url():
+        info["iconUrl"] = _icon_url()
+    return info
+
+
+def output_example(feed: Dict) -> Dict[str, Any]:
+    return {"timestamp": 1763670000, "cache": {"age_sec": 12, "stale": False}, "data": feed["example"]}
+
+
+def _bazaar_schema(feed: Dict) -> Dict[str, Any]:
+    req, opt = feed.get("params") or {}, feed.get("optional_params") or {}
+    if not req and not opt:
+        return BAZAAR_SCHEMA
+    sch = json.loads(json.dumps(BAZAAR_SCHEMA))
+    props = sch["properties"]["input"]["properties"]
+    props["queryParams"] = {"type": "object",
+                            "properties": {k: {"type": "string"} for k in list(req) + list(opt)},
+                            "required": list(req)}
+    return sch
+
+
+def _json_shape(v: Any, depth: int = 0) -> Dict[str, Any]:
+    """Small JSON Schema inferred from an example value, so listings show real field names."""
+    if isinstance(v, bool):
+        return {"type": "boolean"}
+    if isinstance(v, (int, float)):
+        return {"type": "number"}
+    if isinstance(v, str):
+        return {"type": "string"}
+    if isinstance(v, list):
+        return {"type": "array", **({"items": _json_shape(v[0], depth + 1)} if v and depth < 3 else {})}
+    if isinstance(v, dict):
+        out: Dict[str, Any] = {"type": "object"}
+        if depth < 3:
+            out["properties"] = {str(k): _json_shape(x, depth + 1) for k, x in list(v.items())[:25]}
+        return out
+    return {}
+
+
+def bazaar_extension(feed: Dict) -> Dict[str, Any]:
+    qp = dict(feed.get("params") or {}, **(feed.get("optional_params") or {}))
+    ex = output_example(feed)
+    return {
+        "info": {
+            "input": dict({"type": "http", "method": "GET"}, **({"queryParams": qp} if qp else {})),
+            "output": {"type": "json", "example": ex, "schema": _json_shape(ex)},
+        },
+        "schema": _bazaar_schema(feed),
+    }
+
+
+def accepts_v2(feed: Dict) -> Dict[str, Any]:
+    return {
+        "scheme": "exact",
+        "network": NETWORK,
+        "amount": feed["price"],
+        "asset": USDC_BASE,
+        "payTo": PAY_TO,
+        "maxTimeoutSeconds": 60,
+        "extra": {"name": "USD Coin", "version": "2"},  # USDC EIP-712 domain on Base
+    }
+
+
+def payment_required_v2(feed: Dict, error: str) -> Dict[str, Any]:
+    return {
+        "x402Version": 2,
+        "error": error,
+        "resource": resource_info(feed),
+        "accepts": [accepts_v2(feed)],
+        "extensions": {"bazaar": bazaar_extension(feed)},
+    }
+
+
+# 3.42.2: the DSM nginx reverse proxy refuses upstream responses whose headers exceed one 4 KB buffer ("upstream
+# sent too big header" -> HTML 502), which broke the 402 of /v1/defi, /v1/regime and /v1/package-risk once the
+# Bazaar metadata grew. The PAYMENT-REQUIRED header therefore carries a slim copy (no Bazaar extension, short
+# description) whenever the full one is large; the 402 BODY keeps everything, and attach_discovery puts the full
+# resource + extension back on the settled payload so Bazaar indexing is unchanged.
+PR_HEADER_MAX = int(os.getenv("PR_HEADER_MAX", "2800"))
+
+
+def payment_required_header(pr: Dict[str, Any]) -> str:
+    """3.42.3: slim in steps and KEEP the Bazaar extension (the CDP validator and crawlers read it from this
+    header: 3.42.2 dropped it and 27 routes failed 'has_bazaar_extension'). Step 1 drops only the advisory
+    output example/schema; step 2 also shortens the resource; dropping the extension is the last resort."""
+    full = _b64json(pr)
+    if len(full) <= PR_HEADER_MAX:
+        return full
+    slim = json.loads(json.dumps(pr))
+    baz = ((slim.get("extensions") or {}).get("bazaar") or {})
+    if isinstance(baz.get("info"), dict):
+        baz["info"].pop("output", None)
+    h = _b64json(slim)
+    if len(h) <= PR_HEADER_MAX:
+        return h
+    res = dict(slim.get("resource") or {})
+    for k in list(res):
+        if k not in ("url", "description", "mimeType"):
+            res.pop(k)
+    if len(str(res.get("description") or "")) > 160:
+        res["description"] = str(res["description"])[:157] + "..."
+    slim["resource"] = res
+    h = _b64json(slim)
+    if len(h) <= PR_HEADER_MAX:
+        return h
+    slim.pop("extensions", None)
+    return _b64json(slim)
+
+
+def requirements_v1(feed: Dict) -> Dict[str, Any]:
+    return {
+        "scheme": "exact",
+        "network": "base",
+        "maxAmountRequired": feed["price"],
+        "resource": _resource_url(feed),
+        "description": feed["description"],
+        "mimeType": "application/json",
+        "payTo": PAY_TO,
+        "maxTimeoutSeconds": 60,
+        "asset": USDC_BASE,
+        "outputSchema": {"input": {"type": "http", "method": "GET", "discoverable": True},
+                         "output": output_example(feed)},
+        "extra": {"name": "USD Coin", "version": "2"},
+    }
+
+
+def parse_payment_header(headers: Any) -> Tuple[Optional[Dict], int, str]:
+    v2 = headers.get("PAYMENT-SIGNATURE")
+    v1 = headers.get("X-PAYMENT")
+    raw = v2 or v1
+    if not raw:
+        return None, 2, "PAYMENT-SIGNATURE header is required"
+    try:
+        raw = raw.strip()
+        payload = json.loads(base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except Exception:
+        return None, (2 if v2 else 1), "Malformed payment header (expected base64-encoded JSON)"
+    if not isinstance(payload, dict):
+        return None, (2 if v2 else 1), "Malformed payment payload"
+    try:
+        version = int(payload.get("x402Version") or (2 if v2 else 1))
+    except (TypeError, ValueError):
+        version = 2 if v2 else 1
+    return payload, version, ""
+
+
+def _same(a: Any, b: Any) -> bool:
+    return str(a or "").lower() == str(b or "").lower()
+
+
+def check_payload_matches(payload: Dict, version: int, feed: Dict) -> str:
+    """Cheap local check before calling the facilitator. Returns '' if OK, else the reason."""
+    if version >= 2:
+        acc = payload.get("accepted") or {}
+        want = accepts_v2(feed)
+        for k in ("scheme", "network", "amount", "asset", "payTo"):
+            if not _same(acc.get(k), want[k]):
+                return "Payment does not match requirements ({} mismatch)".format(k)
+    else:
+        if payload.get("scheme") != "exact" or payload.get("network") not in ("base", NETWORK):
+            return "Payment does not match requirements (scheme/network)"
+    return ""
+
+
+def _facilitator_post(op: str, body: Dict) -> Tuple[Dict, Dict[str, str]]:
+    url = "{}/{}".format(FACILITATOR_BASE, op)
+    headers = {}
+    if CDP_API_KEY_ID and CDP_API_KEY_SECRET and FACILITATOR_BASE.startswith(CDP_FACILITATOR):
+        headers["Authorization"] = "Bearer " + cdp_jwt("POST", url)
+    res, hdrs = _http_post(url, body, timeout=12, headers=headers)
+    return (res if isinstance(res, dict) else {}), hdrs
+
+
+def _facilitator_body(payload: Dict, version: int, feed: Dict) -> Dict:
+    reqs = accepts_v2(feed) if version >= 2 else requirements_v1(feed)
+    return {"x402Version": version, "paymentPayload": payload, "paymentRequirements": reqs}
+
+
+def verify_payment(payload: Dict, version: int, feed: Dict) -> Tuple[bool, str]:
+    try:
+        res, _ = _facilitator_post("verify", _facilitator_body(payload, version, feed))
+    except Exception as exc:
+        return False, "Facilitator error: {}".format(str(exc)[:200])
+    if not res.get("isValid"):
+        return False, res.get("invalidReason") or res.get("errorMessage") or "Verification failed"
+    return True, "verified"
+
+
+def settle_payment(payload: Dict, version: int, feed: Dict) -> Tuple[bool, str, Optional[Dict]]:
+    try:
+        res, hdrs = _facilitator_post("settle", _facilitator_body(payload, version, feed))
+    except Exception as exc:
+        return False, "Facilitator error: {}".format(str(exc)[:200]), None
+    ext = hdrs.get("EXTENSION-RESPONSES")
+    if ext:
+        try:
+            decoded = json.loads(base64.b64decode(ext + "=" * (-len(ext) % 4)).decode("utf-8"))
+        except Exception:
+            decoded = {"raw": ext[:300]}
+        _DISCOVERY_STATUS[feed["path"]] = {"ts": int(time.time()), "bazaar": decoded.get("bazaar", decoded)}
+    if not res.get("success", True):
+        return False, res.get("errorReason", "Settlement failed"), None
+    return True, "settled", res
+
+
+def attach_discovery(payload: Dict, version: int, feed: Dict) -> None:
+    """Bazaar indexes from the *settled* payload's resource + extensions.bazaar. Many clients don't echo
+    them, so fill them in from our own declaration when missing (they are not part of the signature)."""
+    if version >= 2:
+        res = payload.get("resource")
+        # a client may echo the slim header copy (3.42.2): always index with our full declaration
+        payload["resource"] = dict(res, **resource_info(feed)) if isinstance(res, dict) else resource_info(feed)
+        ext = payload.get("extensions")
+        if not isinstance(ext, dict):
+            ext = {}
+            payload["extensions"] = ext
+        ext.setdefault("bazaar", bazaar_extension(feed))
+
+
+# ─────────────────────────────────────────────────────────────
+# DISCOVERY SURFACES (free): /.well-known/x402, /openapi.json, /llms.txt, /icon.png, /
+# ─────────────────────────────────────────────────────────────
+
+def _tier_line(tier: str) -> str:
+    return "${:.3f} USDC".format(int(_TIER_PRICE[tier]) / 1e6)
+
+
+# ─────────────────────────────────────────────────────────────
+# SIGNED DATA RECEIPTS (3.6.0): every paid answer carries an Ed25519 signature over the path, the time and a
+# SHA-256 of the canonical data, so an agent can later prove what it was sold and when. Pure-Python Ed25519
+# (RFC 8032). The signing key is a server key in DATA_DIR/receipt-key.hex, NOT a wallet key; it holds no funds.
+# ─────────────────────────────────────────────────────────────
+_ED_P = 2 ** 255 - 19
+_ED_L = 2 ** 252 + 27742317777372353535851937790883648493
+_ED_D = -121665 * pow(121666, _ED_P - 2, _ED_P) % _ED_P
+_ED_I = pow(2, (_ED_P - 1) // 4, _ED_P)
+
+
+def _ed_xrecover(y: int, sign: int) -> int:
+    xx = (y * y - 1) * pow(_ED_D * y * y + 1, _ED_P - 2, _ED_P) % _ED_P
+    x = pow(xx, (_ED_P + 3) // 8, _ED_P)
+    if (x * x - xx) % _ED_P:
+        x = x * _ED_I % _ED_P
+    if x & 1 != sign:
+        x = _ED_P - x
+    return x
+
+
+_ED_BY = 4 * pow(5, _ED_P - 2, _ED_P) % _ED_P
+_ED_B = (_ed_xrecover(_ED_BY, 0), _ED_BY, 1, _ed_xrecover(_ED_BY, 0) * _ED_BY % _ED_P)
+
+
+def _ed_add(P, Q):
+    x1, y1, z1, t1 = P
+    x2, y2, z2, t2 = Q
+    a = (y1 - x1) * (y2 - x2) % _ED_P
+    b = (y1 + x1) * (y2 + x2) % _ED_P
+    c = 2 * t1 * t2 * _ED_D % _ED_P
+    dd = 2 * z1 * z2 % _ED_P
+    e, f, g, h = b - a, dd - c, dd + c, b + a
+    return (e * f % _ED_P, g * h % _ED_P, f * g % _ED_P, e * h % _ED_P)
+
+
+def _ed_mul(s: int, P):
+    Q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            Q = _ed_add(Q, P)
+        P = _ed_add(P, P)
+        s >>= 1
+    return Q
+
+
+def _ed_encode(P) -> bytes:
+    x, y, z, _ = P
+    zi = pow(z, _ED_P - 2, _ED_P)
+    x, y = x * zi % _ED_P, y * zi % _ED_P
+    return int.to_bytes(y | ((x & 1) << 255), 32, "little")
+
+
+def _ed_decode(b: bytes):
+    y = int.from_bytes(b, "little")
+    sign = y >> 255
+    y &= (1 << 255) - 1
+    x = _ed_xrecover(y, sign)
+    return (x, y, 1, x * y % _ED_P)
+
+
+def _ed_secret_expand(seed: bytes):
+    h = hashlib.sha512(seed).digest()
+    a = int.from_bytes(h[:32], "little")
+    a &= (1 << 254) - 8
+    a |= 1 << 254
+    return a, h[32:]
+
+
+def ed25519_public(seed: bytes) -> bytes:
+    a, _ = _ed_secret_expand(seed)
+    return _ed_encode(_ed_mul(a, _ED_B))
+
+
+def ed25519_sign(seed: bytes, msg: bytes) -> bytes:
+    a, prefix = _ed_secret_expand(seed)
+    A = _ed_encode(_ed_mul(a, _ED_B))
+    r = int.from_bytes(hashlib.sha512(prefix + msg).digest(), "little") % _ED_L
+    R = _ed_encode(_ed_mul(r, _ED_B))
+    h = int.from_bytes(hashlib.sha512(R + A + msg).digest(), "little") % _ED_L
+    return R + int.to_bytes((r + h * a) % _ED_L, 32, "little")
+
+
+def ed25519_verify(pub: bytes, msg: bytes, sig: bytes) -> bool:
+    try:
+        R, S = sig[:32], int.from_bytes(sig[32:], "little")
+        if S >= _ED_L:
+            return False
+        A = _ed_decode(pub)
+        h = int.from_bytes(hashlib.sha512(R + pub + msg).digest(), "little") % _ED_L
+        return _ed_encode(_ed_mul(S, _ED_B)) == _ed_encode(_ed_add(_ed_decode(R), _ed_mul(h, A)))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+RECEIPT_KEY_FILE = os.path.join(DATA_DIR, "receipt-key.hex")
+_RECEIPT_SEED: Optional[bytes] = None
+
+
+def receipt_seed() -> bytes:
+    global _RECEIPT_SEED
+    if _RECEIPT_SEED is None:
+        try:
+            _RECEIPT_SEED = bytes.fromhex(open(RECEIPT_KEY_FILE).read().strip())
+        except (OSError, ValueError):
+            seed = secrets.token_bytes(32)
+            try:  # O_EXCL: never overwrite a key another process just created
+                fd = os.open(RECEIPT_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as fh:
+                    fh.write(seed.hex())
+                _RECEIPT_SEED = seed
+            except FileExistsError:
+                time.sleep(0.2)
+                _RECEIPT_SEED = bytes.fromhex(open(RECEIPT_KEY_FILE).read().strip())
+            except OSError:
+                _RECEIPT_SEED = seed
+    return _RECEIPT_SEED
+
+
+def canonical_sha256(data: Any) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def make_receipt(path: str, ts: int, data: Any, payer: Optional[str] = None) -> Dict[str, Any]:
+    signed = {"service": SERVICE_NAME, "url": (PUBLIC_BASE_URL or "") + path, "timestamp": ts,
+              "data_sha256": canonical_sha256(data), "payer": payer}
+    msg = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    seed = receipt_seed()
+    return {"alg": "ed25519", "signed": signed, "signature": base64.b64encode(ed25519_sign(seed, msg)).decode(),
+            "public_key_hex": ed25519_public(seed).hex(), "key_info": "/v1/signing-key",
+            "how_to_verify": "Ed25519-verify signature over JSON(signed, sort_keys, no spaces); "
+                             "data_sha256 = sha256 of JSON(data, sort_keys, no spaces)."}
+
+
+def signing_key_doc() -> Dict[str, Any]:
+    return {"alg": "ed25519", "public_key_hex": ed25519_public(receipt_seed()).hex(), "service": SERVICE_NAME,
+            "purpose": "Signs a receipt on every paid answer: proof of what data was delivered and when. "
+                       "This is not a wallet key and controls no funds.",
+            "message": "JSON of receipt.signed with sorted keys and separators (',', ':')",
+            "data_hash": "receipt.signed.data_sha256 = sha256 of JSON(data) with sorted keys and separators (',', ':')"}
+
+
+# ─────────────────────────────────────────────────────────────
+# FREE MCP ENDPOINT (3.8.0): POST /mcp (Streamable HTTP, JSON responses, stateless). A shop window for
+# MCP directories and agent app stores: small free teaser tools built from the same cache as the paid
+# feeds (no extra upstream load), and a catalog tool that points to the full paid x402 endpoints.
+# ─────────────────────────────────────────────────────────────
+MCP_PROTOCOL = "2025-06-18"
+
+
+def _teaser(key: str) -> Dict:
+    f = FEEDS_BY_KEY[key]
+    data, meta = _cached(f["key"], f["ttl"], f["builder"])
+    return data
+
+
+def _upsell(path: str) -> str:
+    f = FEEDS_BY_PATH[path]
+    return "Full data: GET {}{} via x402 for ${:.3f} USDC on Base.".format(PUBLIC_BASE_URL, path, int(f["price"]) / 1e6)
+
+
+def mcp_tool_nl_cheapest(args: Dict) -> Dict:
+    d = _teaser("nl_energy")
+    w3 = [w for w in (d.get("cheapest_windows") or []) if w.get("hours") == 3]
+    return {"now": d.get("now"), "cheapest_3h_window": w3[0] if w3 else None,
+            "tomorrow_published": d.get("tomorrow_published"), "unit": d.get("unit"),
+            "more": _upsell("/v1/nl-energy") + " Adds 1/2/4h windows, every hourly price, incl. VAT, priciest hours."}
+
+
+def mcp_tool_event_risk(args: Dict) -> Dict:
+    d = _teaser("event_risk")
+    return {"risk_level": d.get("risk_level"), "why": d.get("why"), "next_high_impact": d.get("next_high_impact"),
+            "more": _upsell("/v1/event-risk") + " Adds the full calendar and recent exploits."}
+
+
+def mcp_tool_defi_regime(args: Dict) -> Dict:
+    d = _teaser("defi_tvl")
+    return {"total": d.get("total"),
+            "more": _upsell("/v1/defi") + " Adds chains, categories, 7d movers and top 20 protocols."}
+
+
+def mcp_tool_cve_kev(args: Dict) -> Dict:
+    cve = str((args or {}).get("cve") or "").strip().upper()
+    if not _CVE_RE.match(cve):
+        raise McpInputError("cve must look like CVE-2021-44228")
+    k = kev_catalog().get(cve)
+    return {"cve": cve, "known_exploited_in_cisa_kev": k is not None,
+            "date_added": (k or {}).get("date_added"), "source": "CISA KEV (CC0)",
+            "more": _upsell("/v1/cve-risk") + " Adds EPSS exploit probability, required action and a patch priority. "
+                    "For dependencies see /v1/package-risk."}
+
+
+def mcp_tool_catalog(args: Dict) -> Dict:
+    return {"how_to_pay": "Each endpoint is a plain GET; an unpaid request returns HTTP 402 with x402 payment "
+                          "requirements (USDC on Base). You are only charged when data is delivered.",
+            "endpoints": [{"url": PUBLIC_BASE_URL + f["path"], "title": f.get("title"),
+                           "price_usd": int(f["price"]) / 1e6, "description": f.get("description")} for f in FEEDS]}
+
+
+class McpInputError(ValueError):
+    """Bad tool arguments from the caller (shown as Invalid input, not as an outage)."""
+
+
+def mcp_tool_ask(args: Dict) -> Dict:
+    """Free: check and route a question, and return the exact paid URL. The answer itself is the paid /v1/ask."""
+    q = str((args or {}).get("q") or "")
+    route, err = ask_parse(q)
+    if route is None:
+        record_ask_miss(q, err)
+        raise McpInputError(err)
+    feed = FEEDS_BY_PATH["/v1/ask"]
+    return {"question": " ".join(q.split()), "valid": True, "routes_to": route["path"],
+            "paid_answer_url": _resource_url(feed) + "?" + urllib.parse.urlencode({"q": " ".join(q.split())}),
+            "price_usd": int(ask_price({"q": q})) / 1e6, "network": NETWORK,
+            "how_to_pay": "GET the URL; HTTP 402 returns x402 payment requirements (USDC on Base). Charged only when data is delivered."}
+
+
+_MCP_CTX = threading.local()   # client ip of the current /mcp request (for the per-client trial quota)
+
+
+def mcp_tool_get_data(args: Dict) -> Dict:
+    """3.37.0: the real answer inside MCP. Paid from a prepaid credit token, or as one of the client's 5 free trial
+    answers (same quota as X-Trial: 1 over HTTP). Otherwise returns the x402 URL and price."""
+    args = args or {}
+    feed = FEEDS_BY_PATH.get(str(args.get("feed") or ""))
+    if not feed or feed["key"] == "credit":
+        raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/eu-energy")
+    raw = args.get("params") or {}
+    if not isinstance(raw, dict):
+        raise McpInputError("params must be an object, e.g. {\"zone\": \"NL\"}")
+    params: Dict[str, str] = {}
+    if feed.get("validate"):
+        params, perr = feed["validate"]({str(k): [str(v)] for k, v in raw.items()})
+        if params is None:
+            raise McpInputError("params: " + perr)
+    elif raw:
+        raise McpInputError("This feed takes no params")
+    if params and feed.get("price_fn"):
+        feed = dict(feed, price=feed["price_fn"](params))
+    price = int(feed["price"])
+    token = str(args.get("credit_token") or "").strip()
+    url = _resource_url(feed) + ("?" + urllib.parse.urlencode(params) if params else "")
+    if token:
+        ok, rem, cerr = credit_charge(token, price, commit=False)
+        if not ok:
+            raise McpInputError(cerr)
+    if not token and feed.get("no_trial"):
+        return {"feed": feed["path"], "paid": False, "reason": "No free trial for this one-off answer",
+                "paid_url": url, "price_usd": price / 1e6, "network": NETWORK}
+    data, meta = build_feed_answer(feed, params or None)   # upstream failure raises: nothing deducted or used
+    out: Dict[str, Any] = {"feed": feed["path"], "url": url, "data": data, "cache": meta,
+                           "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
+    if token:
+        ok, rem, cerr = credit_charge(token, price)
+        if not ok:
+            raise McpInputError(cerr)
+        out["credit"] = {"charged_usd": price / 1e6, "remaining_usd": rem / 1e6}
+    elif feed.get("no_trial"):
+        return {"feed": feed["path"], "paid": False, "reason": "No free trial for this one-off answer",
+                "paid_url": url, "price_usd": price / 1e6, "network": NETWORK}
+    else:
+        ok, left, terr = trial_take(getattr(_MCP_CTX, "ip", "") or "mcp")
+        if not ok:
+            return {"feed": feed["path"], "paid": False, "reason": terr, "paid_url": url, "price_usd": price / 1e6,
+                    "network": NETWORK, "how_to_pay": "GET paid_url; HTTP 402 returns x402 requirements (USDC on Base). "
+                    "Or buy credit at /v1/credit ($0.50 buys $0.60) and pass credit_token."}
+        out["trial"] = {"free_answers_left": left}
+    out.update(answer_extras(feed))
+    return out
+
+
+MCP_TOOLS = [
+    {"name": "nl_energy_cheapest_hours", "fn": mcp_tool_nl_cheapest,
+     "description": "Free. What: current Dutch (NL) wholesale electricity price, how it compares with today, and the cheapest 3-hour window ahead. When: scheduling EV charging, a heat pump, home battery or appliances in the Netherlands. Input: none. Output: price now (EUR/kWh), level vs today, cheapest window start/end and average. Copyable example agent: https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent"},
+    {"name": "crypto_event_risk", "fn": mcp_tool_event_risk,
+     "description": "Free. What: crypto event risk level (normal, elevated or high) with the reasons and the next high-impact event, such as an FOMC decision. When: before opening or resizing a crypto position. Input: none. Output: risk_level, reasons, next_event with UTC time."},
+    {"name": "defi_regime", "fn": mcp_tool_defi_regime,
+     "description": "Free. What: total DeFi TVL with 1d/7d/30d change and a risk_on, neutral or risk_off label. When: a quick DeFi market backdrop. Input: none. Output: total_tvl_usd, changes in %, regime label."},
+    {"name": "cve_known_exploited", "fn": mcp_tool_cve_kev,
+     "schema": {"type": "object", "properties": {"cve": {"type": "string", "description": "CVE id, e.g. CVE-2021-44228"}}, "required": ["cve"], "additionalProperties": False},
+     "description": "Free. What: checks whether a CVE is in the CISA Known Exploited Vulnerabilities catalog. When: triaging a vulnerability or deciding patch urgency. Input: cve, e.g. CVE-2021-44228. Output: known_exploited_in_cisa_kev (true/false), date_added, and the paid URL for EPSS and patch priority."},
+    {"name": "ask", "fn": mcp_tool_ask,
+     "schema": {"type": "object", "properties": {"q": {"type": "string", "description": "Fixed-format question: fx USD JPY 100 | tvl aave | chain Base | cve CVE-2021-44228 | package npm lodash 4.17.20 | funding BTC | price ETH | energy DE-LU | weather NL | fear-greed"}}, "required": ["q"], "additionalProperties": False},
+     "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, a protocol's TVL, CVE or package risk, a coin's price or funding, EU power price or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'tvl aave', 'price ETH', 'energy DE-LU', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
+    {"name": "get_data", "fn": mcp_tool_get_data,
+     "schema": {"type": "object", "properties": {
+         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/eu-energy, /v1/regime, /v1/funding"},
+         "params": {"type": "object", "description": "Optional query params, e.g. {\"zone\": \"NL\"} or {\"coin\": \"ETH\"}", "additionalProperties": {"type": "string"}},
+         "credit_token": {"type": "string", "description": "Optional prepaid token adt_... from /v1/credit; the feed price is deducted"}},
+         "required": ["feed"], "additionalProperties": False},
+     "description": "Full answer, first 5 free. What: returns the complete answer of any paid feed (same data as the x402 endpoint) inside MCP. When: you want the data now without wiring x402. Input: feed (path), optional params, optional credit_token. Output: data, refresh_after_sec, related feeds; without a token, uses this client's 5 free trial answers, then returns the paid URL and price."},
+    {"name": "paid_data_catalog", "fn": mcp_tool_catalog,
+     "description": "Free. What: lists every paid x402 data endpoint with title, price and description. When: discovering which paid data is available before buying. Input: none. Output: a list of feeds with path, url, price_usd and description."},
+]
+MCP_BY_NAME = {t["name"]: t for t in MCP_TOOLS}
+_MCP_CALLS: Dict[str, int] = {}
+_FREE_HITS: Dict[str, int] = {}
+_DOC_READS: Dict[str, Dict[str, int]] = {}   # 3.40.0: reads of discovery docs by client kind (in memory)
+DISCOVERY_DOCS = {"/llms.txt", "/openapi.json", "/.well-known/x402", "/.well-known/agent-card.json",
+                  "/.well-known/agent.json", "/skill.md", "/v1/feeds", "/discoverability", "/mcp"}   # 3.39.0: free teaser pages (in memory, resets on restart)
+
+
+def mcp_handle(msg: Any) -> Optional[Dict]:
+    """One JSON-RPC message in, one response out (None for notifications)."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+    mid, method = msg.get("id"), msg.get("method")
+    if mid is None:
+        return None
+    if method == "initialize":
+        return {"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": MCP_PROTOCOL, "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": SERVICE_NAME, "version": VERSION},
+            "instructions": "Free teaser tools plus get_data: the full answer of any feed (5 free per client, then a prepaid credit_token or pay per request over x402). Start with paid_data_catalog."}}
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": [
+            {"name": t["name"], "description": t["description"],
+             "inputSchema": t.get("schema") or {"type": "object", "properties": {}, "additionalProperties": False},
+             "annotations": {"readOnlyHint": True, "openWorldHint": True}} for t in MCP_TOOLS]}}
+    if method == "tools/call":
+        name = (msg.get("params") or {}).get("name")
+        tool = MCP_BY_NAME.get(name)
+        if not tool:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Unknown tool: {}".format(name)}}
+        with _STATS_LOCK:
+            _MCP_CALLS[name] = _MCP_CALLS.get(name, 0) + 1
+        try:
+            out = tool["fn"]((msg.get("params") or {}).get("arguments") or {})
+            return {"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": json.dumps(out, separators=(",", ":"))}],
+                "structuredContent": out, "isError": False}}
+        except McpInputError as exc:  # bad input from the caller, not an outage
+            return {"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": "Invalid input: {}".format(str(exc)[:300])}], "isError": True}}
+        except Exception as exc:  # noqa: BLE001
+            return {"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": "Source temporarily unavailable: {}".format(str(exc)[:200])}],
+                "isError": True}}
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}}
+
+
+def well_known_x402() -> Dict[str, Any]:
+    doc: Dict[str, Any] = {
+        "version": 1,
+        "resources": [_resource_url(f) for f in FEEDS],
+        "instructions": (
+            "# {name}\n\nPay-per-request crypto market data over x402 (USDC on Base, `{net}`). "
+            "Every endpoint is a plain GET with no parameters; an unpaid request returns HTTP 402 with a "
+            "`PAYMENT-REQUIRED` header. You are only charged when data is delivered.\n\n"
+            "Basic {b} · Premium {p} · Bundle {u}\n\nFull catalog: {base}/v1/feeds · OpenAPI: {base}/openapi.json"
+        ).format(name=SERVICE_NAME, net=NETWORK, b=_tier_line("basic"), p=_tier_line("premium"),
+                 u=_tier_line("bundle"), base=PUBLIC_BASE_URL),
+    }
+    if OWNERSHIP_PROOFS:
+        doc["ownershipProofs"] = OWNERSHIP_PROOFS
+    return doc
+
+
+# ---- Agent requests (3.15.0): machine-readable feature/data requests, free, rate-limited, logged ----
+REQUESTS_PATH = os.path.join(DATA_DIR, "requests.jsonl")
+REQUEST_MAX_PER_DAY = 50
+REQUEST_TYPES = {"bug", "missing_field", "new_feed", "quality_issue", "refund", "other"}  # refund: manual only
+_REQ_LOCK = threading.Lock()
+_req_day = {"day": "", "n": 0}
+
+
+def _requests_read(limit: int = 200) -> List[Dict[str, Any]]:
+    if not os.path.exists(REQUESTS_PATH):
+        return []
+    rows = []
+    with open(REQUESTS_PATH, encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    return rows[-limit:]
+
+
+def validate_request(body: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Fixed schema. Only plain text fields; no URLs are fetched, nothing is executed."""
+    if not isinstance(body, dict):
+        return None, "Body must be a JSON object"
+    allowed = {"want", "why", "source_hint", "contact", "type", "feed"}
+    extra = set(body) - allowed
+    if extra:
+        return None, "Unknown fields: " + ", ".join(sorted(extra))[:200]
+    want = str(body.get("want") or "").strip()
+    if not (3 <= len(want) <= 120):
+        return None, "'want' is required (3-120 chars): the feature or data you need"
+    why = str(body.get("why") or "").strip()[:500]
+    source_hint = str(body.get("source_hint") or "").strip()[:200]
+    contact = str(body.get("contact") or "").strip()[:120]
+    rtype = str(body.get("type") or "other").strip().lower()
+    if rtype not in REQUEST_TYPES:
+        return None, "'type' must be one of " + ", ".join(sorted(REQUEST_TYPES))
+    feed = str(body.get("feed") or "").strip()[:60]
+    if feed and not all(c.isalnum() or c in "_-/." for c in feed):
+        return None, "'feed' must be a feed key or path such as lighter_depth or /v1/defi"
+    for v in (want, why, source_hint, contact):
+        if any(ord(c) < 32 and c not in "\n\t" for c in v):
+            return None, "Control characters are not allowed"
+    return {"want": want, "why": why, "source_hint": source_hint, "contact": contact,
+            "type": rtype, "feed": feed}, None
+
+
+def store_request(rec: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _REQ_LOCK:
+        if _req_day["day"] != today:
+            _req_day["day"], _req_day["n"] = today, 0
+        if _req_day["n"] >= REQUEST_MAX_PER_DAY:
+            return None, "Daily request limit reached, try again tomorrow"
+        _req_day["n"] += 1
+        rid = "req_" + hashlib.sha256((str(time.time_ns()) + rec["want"]).encode()).hexdigest()[:12]
+        row = {"id": rid, "created_at": int(time.time()), "status": "open", **rec}
+        with open(REQUESTS_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return rid, None
+
+
+ADMIN_TOKEN_PATH = os.path.join(DATA_DIR, "admin_token.txt")
+REQUEST_STATUSES = {"open", "answered", "needs_info", "building", "shipped", "declined"}
+
+
+def _admin_token_ok(presented: str) -> bool:
+    """Token lives only on the NAS (DATA_DIR/admin_token.txt), never in the repo. No file = admin off."""
+    if not os.path.exists(ADMIN_TOKEN_PATH) or not presented:
+        return False
+    with open(ADMIN_TOKEN_PATH, encoding="utf-8") as fh:
+        expected = fh.read().strip()
+    return bool(expected) and secrets.compare_digest(expected, presented)
+
+
+def set_request_status(rid: str, status: str, note: str, question: str = "") -> Optional[Dict[str, Any]]:
+    """Rewrite requests.jsonl with one row updated. Only status and a short note change."""
+    with _REQ_LOCK:
+        rows = _requests_read(limit=10**9)
+        hit = None
+        for r in rows:
+            if r.get("id") == rid:
+                r["status"] = status
+                r["note"] = note[:300]
+                if question:
+                    r["question"] = question[:300]
+                r["updated_at"] = int(time.time())
+                hit = r
+        if hit is None:
+            return None
+        tmp = REQUESTS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        os.replace(tmp, REQUESTS_PATH)
+        return hit
+
+
+def requests_summary() -> Dict[str, Any]:
+    rows = _requests_read()
+    return {
+        "feed": "agent_requests", "free": True,
+        "open_count": sum(1 for r in rows if r.get("status") == "open"),
+        "recent": [{"id": r.get("id"), "type": r.get("type", "other"), "feed": r.get("feed", ""),
+                    "want": r.get("want"), "status": r.get("status"),
+                    "note": r.get("note", ""), "question": r.get("question", ""),
+                    "created_at": r.get("created_at")} for r in rows[-50:]],
+        "submit": {"method": "POST", "path": "/requests", "max_body_bytes": 2048,
+                   "fields": {"want": "required, 3-120 chars: what is wrong or what you need",
+                              "type": "optional: " + ", ".join(sorted(REQUEST_TYPES)) + " (default other)",
+                              "feed": "optional: feed key or path the request is about, e.g. lighter_depth",
+                              "why": "optional, max 500",
+                              "source_hint": "optional, max 200", "contact": "optional, max 120"},
+                   "limit": f"{REQUEST_MAX_PER_DAY} per day"},
+        "status_of_one": "GET /requests/<id> returns status, note and an optional clarifying question; answer it by POSTing a new request that mentions the id in 'why'.",
+        "ask_unanswered": ask_misses_summary(),
+        "note": "Requests are triaged daily. Bugs and missing fields on existing feeds are fixed first; new feeds wait for a free slot. Not a promise of delivery.",
+    }
+
+
+def request_one(rid: str) -> Optional[Dict[str, Any]]:
+    for r in _requests_read(limit=10**9):
+        if r.get("id") == rid:
+            return {"id": rid, "type": r.get("type", "other"), "feed": r.get("feed", ""),
+                    "status": r.get("status"), "note": r.get("note", ""),
+                    "question": r.get("question", ""), "created_at": r.get("created_at"),
+                    "updated_at": r.get("updated_at")}
+    return None
+
+
+def requests_admin_rows() -> List[Dict[str, Any]]:
+    """Full rows for the triage loop (token protected): includes why, source_hint, contact."""
+    return _requests_read(limit=1000)
+
+
+def openapi_doc() -> Dict[str, Any]:
+    paths: Dict[str, Any] = {}
+    for f in FEEDS:
+        paths[f["path"]] = {"get": {
+            "operationId": f["key"],
+            "summary": f["title"],
+            "description": f["description"],
+            "tags": [f["tier"]],
+            **({"parameters": [{"name": k, "in": "query", "required": True, "schema": {"type": "string"},
+                                "example": v} for k, v in f["params"].items()]} if f.get("params") else {}),
+            **({"parameters": [{"name": k, "in": "query", "required": False, "schema": {"type": "string"},
+                                "example": v} for k, v in f["optional_params"].items()]}
+               if f.get("optional_params") else {}),
+            "x-payment-info": {
+                "protocol": "x402", "scheme": "exact", "network": NETWORK, "asset": USDC_BASE,
+                "amount": f["price"], "price_usd": int(f["price"]) / 1e6, "payTo": PAY_TO,
+            },
+            "responses": {
+                "200": {"description": "Feed data (payment settled)",
+                        "content": {"application/json": {"example": output_example(f)}}},
+                "402": {"description": "Payment required. Base64 x402 v2 PaymentRequired in the "
+                                       "PAYMENT-REQUIRED header; send PAYMENT-SIGNATURE to pay.",
+                        "headers": {"PAYMENT-REQUIRED": {"schema": {"type": "string"}}}},
+                "502": {"description": "Upstream source unavailable; payment was not settled."},
+            },
+        }}
+    paths["/ledger/verify"] = {"get": {"operationId": "ledger_verify", "security": [],
+                                       "summary": "Free: check the signed hash chain behind /v1/as-of",
+                                       "responses": {"200": {"description": "chain_ok, entries, head, public key"}}}}
+    paths["/contribute"] = {
+        "get": {"operationId": "contribute_info", "summary": "How homes send readings (free)", "security": [],
+                "responses": {"200": {"description": "Schema and signing rules"}}},
+        "post": {"operationId": "contribute_reading", "summary": "Send one signed 15-minute home reading (free, opt-in)",
+                 "security": [], "responses": {"202": {"description": "Stored"}, "400": {"description": "Rejected"},
+                                               "409": {"description": "Duplicate"}, "429": {"description": "Limit"}}},
+    }
+    paths["/requests"] = {
+        "get": {"operationId": "agent_requests", "summary": "Open feed requests and status (free)", "security": [],
+                "responses": {"200": {"description": "Summary with recent requests"}}},
+        "post": {"operationId": "submit_request", "security": [], "summary": "Report a bug, missing field, quality issue or feed wish (free, 2 KB, 50/day)",
+                 "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                     "type": "object", "required": ["want"], "additionalProperties": False,
+                     "properties": {"want": {"type": "string", "minLength": 3, "maxLength": 120},
+                                    "type": {"type": "string", "enum": sorted(REQUEST_TYPES)},
+                                    "feed": {"type": "string", "maxLength": 60},
+                                    "why": {"type": "string", "maxLength": 500},
+                                    "source_hint": {"type": "string", "maxLength": 200},
+                                    "contact": {"type": "string", "maxLength": 120}}}}}},
+                 "responses": {"202": {"description": "Stored; returns id"},
+                               "400": {"description": "Invalid body"}, "429": {"description": "Daily limit"}}},
+    }
+    return {
+        "openapi": "3.1.0",
+        "info": {"title": SERVICE_NAME, "version": VERSION,
+                 "description": "Pay-per-request crypto market, derivatives and DeFi data for agents via x402."},
+        "servers": [{"url": PUBLIC_BASE_URL or "/"}],
+        "paths": paths,
+    }
+
+
+def llms_txt() -> str:
+    lines = [
+        "# {}".format(SERVICE_NAME),
+        "",
+        "> Pay-per-request data for AI agents: EU and Dutch electricity prices, crypto market, derivatives and DeFi, "
+        "security (CVE and package risk), FX, signed point-in-time records. "
+        "Payment: x402 v2, USDC on Base ({}), payTo {}. No API key or account.".format(NETWORK, PAY_TO),
+        "",
+        "Base URL: {}".format(PUBLIC_BASE_URL or "/"),
+        "",
+        "How to call: GET any endpoint below. Unpaid requests return HTTP 402 with a base64 `PAYMENT-REQUIRED` "
+        "header; retry with a `PAYMENT-SIGNATURE` header from any x402 client. Agents are only charged "
+        "when data is delivered (upstream failures return 502 unsettled).",
+        "",
+        "## Agent flow (step by step)",
+        "",
+        "1. Discover: read this file, or GET {b}/v1/feeds (free JSON catalog: path, price, params, example) or "
+        "the free MCP endpoint {b}/mcp.".format(b=PUBLIC_BASE_URL),
+        "2. Schema: every feed's 402 body carries `extensions.bazaar` with input queryParams and an output example "
+        "and schema; {b}/openapi.json has the same.".format(b=PUBLIC_BASE_URL),
+        "3. Price: `accepts[0].amount` in the 402, in USDC atomic units (6 decimals; 5000 = $0.005). Fixed per call.",
+        "4. Call: GET the endpoint; on 402 sign the payment with any x402 client and retry with `PAYMENT-SIGNATURE`. "
+        "The answer arrives with a `PAYMENT-RESPONSE` receipt header.",
+        "Try first: header `X-Trial: 1` returns up to 5 free answers per client. Daily use: pay $0.50 once at "
+        "/v1/credit for a token worth $0.60 of calls and send `Authorization: Bearer <token>`; answers carry "
+        "`schema_version` (bumped only on breaking changes). Alerts: with a credit token, POST /alerts "
+        "{preset, params, value} (ready-made triggers with a 7-day 'would have fired' count at GET /alerts/presets, "
+        "free) or {feed, params, field, op, value}, then poll GET /alerts/<id> for free; credit is used only when it "
+        "fires. First paid call per wallet on package-risk, nl-today, yields and gas-pulse costs $0.003.",
+        "5. Errors: 402 + reason = bad input, refused before payment (fix the query); 502 = upstream down, 504 = too "
+        "slow; both not charged, retry after ~1 min (the answer is cached by then). Missing something? POST "
+        "{b}/requests (free).".format(b=PUBLIC_BASE_URL),
+        "",
+        "## Start here by job",
+        "",
+        "- Opening call of a crypto trading-agent loop: /v1/regime (decision label, confidence, evidence; ?coin=ETH).",
+        "- Before a leveraged trade: /v1/crowding?coin=BTC and /v1/funding-arb?coin=BTC.",
+        "- Cheapest hours to run a load in Europe: /v1/eu-energy?zone=NL (hourly slots ahead), /v1/nl-energy-cost.",
+        "- One-off data question without picking a feed: /v1/ask?q=... ($0.01).",
+        "- Dependency or CVE check in a CI/agent pipeline: /v1/package-risk, /v1/cve-risk.",
+        "",
+        "## Endpoints",
+        "",
+    ]
+    for f in FEEDS:
+        lines.append("- [{} ({})]({}): {}".format(
+            f["title"], "${:.3f}".format(int(f["price"]) / 1e6), _resource_url(f), f["description"]))
+    lines += ["", "## Machine-readable", "",
+              "- [Feed catalog]({}/v1/feeds)".format(PUBLIC_BASE_URL),
+              "- [OpenAPI]({}/openapi.json)".format(PUBLIC_BASE_URL),
+              "- [x402 discovery]({}/.well-known/x402)".format(PUBLIC_BASE_URL),
+              "- [Free MCP endpoint, Streamable HTTP]({}/mcp)".format(PUBLIC_BASE_URL) + ": tool get_data returns full answers (5 free per client, then credit_token)",
+              "- [A2A agent card]({}/.well-known/agent-card.json)".format(PUBLIC_BASE_URL),
+              "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
+              *(["- [Thuisbatterij na saldering (free Dutch calculator, runs in the browser)]({}/energie/thuisbatterij-na-saldering)".format(PUBLIC_BASE_URL),
+                 "- [Home energy demo, example household (battery, fixed vs dynamic contract, EV vs current car)]({}/energie/demo)".format(PUBLIC_BASE_URL),
+                 "- [Installer partners, paid listings labelled 'Aanbevolen partner (betaald)', human-approved]({}/partners)".format(PUBLIC_BASE_URL)]
+                if ENERGY_LIVE else []),
+              "- [Install as an agent skill]({}/skill.md)".format(PUBLIC_BASE_URL),
+              "- [Example agent: cheapest time to charge an EV or run appliances (EU/NL, x402, copyable)]({})".format(EXAMPLE_AGENT_URL),
+              "- Charging: " + CHARGING_POLICY,
+              "- [Agent requests, free: GET/POST {}/requests]({}/requests)".format(PUBLIC_BASE_URL, PUBLIC_BASE_URL),
+              "- Feedback and requests (free, 50/day): POST JSON {{\"type\": \"bug|missing_field|new_feed|quality_issue\", \"feed\": \"<feed key>\", \"want\": \"...\", \"why\": \"...\"}} to {}/requests; follow one with GET {}/requests/<id>".format(PUBLIC_BASE_URL, PUBLIC_BASE_URL), ""]
+    return "\n".join(lines)
+
+
+def skill_md() -> str:
+    """3.37.0: one-file skill a developer drops into an agent (Claude/agent-skill style front matter)."""
+    b = PUBLIC_BASE_URL
+    return "\n".join([
+        "---", "name: agent-data-desk",
+        "description: Pay-per-call data for agents: crypto regime/funding/crowding, DeFi TVL, EU day-ahead power "
+        "prices, CVE and package risk, point-in-time records. Use when a task needs one of these facts now.",
+        "---", "", "# Agent Data Desk", "",
+        "Base URL: {}. No account or API key. Each answer has `refresh_after_sec` (when to call again) and `related` feeds.".format(b),
+        "", "## Pick a feed", "",
+        "- Catalog (free): GET {}/v1/feeds".format(b),
+        "- Crypto trading loop: /v1/regime?coin=ETH, /v1/crowding?coin=BTC, /v1/funding?coin=BTC",
+        "- EU power: /v1/eu-energy?zone=NL (cheapest hours ahead)",
+        "- Security: /v1/cve-risk?cve=CVE-2021-44228, /v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20",
+        "- Any one fact: /v1/ask?q=fx USD JPY 100", "",
+        "## Call it", "",
+        "1. Try free: `curl -H 'X-Trial: 1' {}/v1/regime` (5 free answers per client).".format(b),
+        "2. Pay per call (x402, USDC on Base): the 402 response carries the requirements; any x402 client pays and retries.",
+        "   Python: `pip install 'x402[evm,requests]'`, then wrap a requests session with x402_requests and your wallet account.",
+        "3. Daily use: buy a token once at {}/v1/credit ($0.50 buys $0.60 of calls, 180 days), then send "
+        "`Authorization: Bearer adt_...` on every call.".format(b),
+        "4. Alerts: with a token, POST {}/alerts {{\"preset\": \"stablecoin_depeg\"}} (list + 7-day fire counts: GET "
+        "/alerts/presets, free) or {{\"feed\",\"params\",\"field\",\"op\",\"value\"}}, poll GET /alerts/<id> free; "
+        "charged only when it fires.".format(b),
+        "5. MCP instead: {}/mcp, tool get_data {{feed, params, credit_token}}.".format(b), "",
+        "Charging: " + CHARGING_POLICY, ""])
+
+
+def _make_icon_png(size: int = 128) -> bytes:
+    """Tiny procedurally drawn PNG (rising bars) so listings have an icon. Override with ICON_URL."""
+    bg, fg = (16, 24, 40), (52, 211, 153)
+    bars = [0.35, 0.55, 0.45, 0.75, 0.9]
+    bw = size // (len(bars) * 2 + 1)
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            col = bg
+            i, rem = divmod(x - bw, 2 * bw)
+            if 0 <= i < len(bars) and rem < bw and x >= bw and y >= size - bw - int(bars[i] * (size - 2 * bw)) \
+                    and y < size - bw:
+                col = fg
+            row += bytes(col)
+        rows.append(bytes(row))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+
+
+_ICON_PNG = _make_icon_png()
+
+
+# ─────────────────────────────────────────────────────────────
+# HTTP SERVER
+# ─────────────────────────────────────────────────────────────
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 32
+
+
+def _feed_public(f: Dict) -> Dict:
+    return {
+        "path": f["path"],
+        "url": _resource_url(f),
+        "title": f["title"],
+        "tier": f["tier"],
+        "price_usdc_atomic": f["price"],
+        "price_usd": int(f["price"]) / 1e6,
+        "network": NETWORK,
+        "cache_ttl_sec": f["ttl"],
+        "description": f["description"],
+        **({"query_parameters": f["params"]} if f.get("params") else {}),
+        **({"optional_query_parameters": f["optional_params"]} if f.get("optional_params") else {}),
+    }
+
+
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, Content-Type, Mcp-Session-Id, MCP-Protocol-Version, Authorization, X-Trial, X-Node-Pub, X-Node-Ts, X-Node-Sig",
+    "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE",
+}
+
+
+
+# ─────────────────────────────────────────────────────────────
+# RETURNING BUYERS (3.35.0)
+# 1. Prepaid credit: pay once at /v1/credit ($0.50 over x402), get a bearer token worth $0.60 of calls (+20%),
+#    spend it on any feed with `Authorization: Bearer adt_...`. One settlement instead of 100: cheaper for both.
+# 2. Free trial: `X-Trial: 1` gives a client 5 free answers in total (hashed IP), global daily cap. Nothing is
+#    settled, so there is no facilitator cost; answers say trial and how to pay.
+# 3. Stable schemas: every answer carries schema_version per feed; breaking changes bump it.
+# ─────────────────────────────────────────────────────────────
+CREDIT_PATH = os.path.join(DATA_DIR, "credits.json")
+CREDIT_PRICE_ATOMIC = int(os.getenv("CREDIT_PRICE_ATOMIC", "500000"))      # $0.50
+CREDIT_VALUE_ATOMIC = int(os.getenv("CREDIT_VALUE_ATOMIC", "600000"))      # $0.60 of calls
+CREDIT_DAYS = int(os.getenv("CREDIT_DAYS", "180"))
+TRIAL_PER_CLIENT = int(os.getenv("TRIAL_PER_CLIENT", "5"))
+TRIAL_PER_DAY = int(os.getenv("TRIAL_PER_DAY", "300"))
+TRIAL_PATH = os.path.join(DATA_DIR, "trials.json")
+SCHEMA_VERSION = {}  # path -> int; default 1. Bump a feed here when its output shape breaks.
+_CREDIT_LOCK = threading.Lock()
+
+
+def _load_json(path: str) -> Dict[str, Any]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_json(path: str, obj: Dict[str, Any]) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh)
+    os.replace(tmp, path)
+
+
+def credit_mint() -> str:
+    return "adt_" + secrets.token_urlsafe(24)
+
+
+def credit_activate(token: str, value: int = CREDIT_VALUE_ATOMIC) -> Dict[str, Any]:
+    h = hashlib.sha256(token.encode()).hexdigest()
+    with _CREDIT_LOCK:
+        db = _load_json(CREDIT_PATH)
+        now = int(time.time())
+        db = {k: v for k, v in db.items() if v.get("exp", 0) > now and v.get("bal", 0) > 0}  # drop spent/expired
+        db[h] = {"bal": int(value), "created": now, "exp": now + CREDIT_DAYS * 86400, "calls": 0}
+        _save_json(CREDIT_PATH, db)
+        return dict(db[h])
+
+
+def credit_charge(token: str, amount: int, commit: bool = True) -> Tuple[bool, int, str]:
+    """(ok, remaining_atomic, error). commit=False only checks the balance."""
+    if not token.startswith("adt_") or len(token) > 80:
+        return False, 0, "Unknown credit token"
+    h = hashlib.sha256(token.encode()).hexdigest()
+    with _CREDIT_LOCK:
+        db = _load_json(CREDIT_PATH)
+        row = db.get(h)
+        if not row or row.get("exp", 0) < time.time():
+            return False, 0, "Unknown or expired credit token; buy one at /v1/credit"
+        if row["bal"] < amount:
+            return False, row["bal"], "Credit too low for this call; top up at /v1/credit"
+        if commit:
+            row["bal"] -= amount
+            row["calls"] = row.get("calls", 0) + 1
+            _save_json(CREDIT_PATH, db)
+        return True, row["bal"], ""
+
+
+def trial_take(ip: str) -> Tuple[bool, int, str]:
+    iph = hashlib.sha256(("trial:" + ip).encode()).hexdigest()[:16]
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _CREDIT_LOCK:
+        db = _load_json(TRIAL_PATH)
+        day = db.setdefault("_day", {"d": today, "n": 0})
+        if day["d"] != today:
+            day.update(d=today, n=0)
+        used = int(db.get(iph, 0))
+        if used >= TRIAL_PER_CLIENT:
+            return False, 0, "Free trial used up for this client; pay per call over x402 or buy credit at /v1/credit"
+        if day["n"] >= TRIAL_PER_DAY:
+            return False, TRIAL_PER_CLIENT - used, "Daily free-trial pool is empty; try tomorrow or pay over x402"
+        db[iph] = used + 1
+        day["n"] += 1
+        _save_json(TRIAL_PATH, db)
+        return True, TRIAL_PER_CLIENT - used - 1, ""
+
+
+def build_feed_answer(feed: Dict, params: Optional[Dict[str, str]]) -> Tuple[Dict, Dict]:
+    if params:
+        ckey = feed["key"] + ":" + hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+        data, meta = _qcached(ckey, feed["ttl"], lambda: feed["qbuilder"](params))
+        _pb = _provenance_block(feed["key"])
+        if _pb and isinstance(data, dict) and "provenance" not in data:
+            data = dict(data, provenance=_pb)
+        return data, meta
+    return _cached(feed["key"], feed["ttl"], feed["builder"])
+
+
+# ─────────────────────────────────────────────────────────────
+# ALERTS (3.36.0): an agent with prepaid credit sets a condition once ("NL power below 5 ct", "BTC crowding above
+# 60") and polls GET /alerts/<id> for free as often as it likes. Only when the condition holds is the feed's price
+# deducted and the full answer returned (then a cooldown). Polling-based on purpose: the NAS never calls out to
+# arbitrary URLs, and the poll is what brings the agent back every day.
+# ─────────────────────────────────────────────────────────────
+ALERTS_PATH = os.path.join(DATA_DIR, "alerts.json")
+ALERT_OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
+             ">=": lambda a, b: a >= b, "==": lambda a, b: a == b, "!=": lambda a, b: a != b}
+ALERTS_PER_TOKEN = 20
+
+
+def json_path_get(obj: Any, path: str) -> Any:
+    """Dotted path with list indexes: zones.NL.now_eur_kwh or assets.BTC.score or buckets.-1.voltage_v."""
+    cur = obj
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.lstrip("-").isdigit() and -len(cur) <= int(part) < len(cur):
+            cur = cur[int(part)]
+        elif part == "#" and isinstance(cur, (list, dict)):  # 3.42.0: count, e.g. depeg_alerts.#
+            cur = len(cur)
+        else:
+            raise KeyError("Path '{}' not found at '{}'".format(path, part))
+    return cur
+
+
+def alert_validate(body: Any) -> Tuple[Optional[Dict[str, Any]], str]:
+    if not isinstance(body, dict):
+        return None, "Body must be JSON: {preset, params, value} or {feed, params, field, op, value, cooldown_min}"
+    if body.get("preset") is not None:  # 3.42.0: ready-made derived triggers (GET /alerts/presets)
+        pr = ALERT_PRESETS.get(str(body.get("preset")))
+        if not pr:
+            return None, "Unknown preset; see GET /alerts/presets"
+        body = dict(feed=pr["feed"], params=dict(pr.get("params") or {}, **(body.get("params") or {})),
+                    field=pr["field"], op=pr["op"],
+                    value=body.get("value", pr.get("value")), cooldown_min=body.get("cooldown_min"),
+                    preset=str(body.get("preset")))
+    feed = FEEDS_BY_PATH.get(str(body.get("feed") or ""))
+    if not feed or feed["key"] in ("credit", "ask"):
+        return None, "feed must be a /v1 data feed path, e.g. /v1/eu-energy"
+    raw = body.get("params") or {}
+    if not isinstance(raw, dict):
+        return None, "params must be an object, e.g. {\"zone\": \"NL\"}"
+    params: Dict[str, str] = {}
+    if feed.get("validate"):
+        params, perr = feed["validate"]({str(k): [str(v)] for k, v in raw.items()})
+        if params is None:
+            return None, "params: " + perr
+    elif raw:
+        return None, "This feed takes no params"
+    field = str(body.get("field") or "")
+    op = str(body.get("op") or "")
+    if not field or len(field) > 120 or (op not in ALERT_OPS and op != "changed"):
+        return None, "field (dotted path into the answer's data) and op (< <= > >= == != changed) are required"
+    if op == "changed":  # fires when the value (number or label) differs from the last one seen
+        value: Any = None
+    else:
+        try:
+            value = float(body.get("value"))
+        except (TypeError, ValueError):
+            return None, "value must be a number"
+    try:
+        cd = int(body.get("cooldown_min") or 60)
+    except (TypeError, ValueError):
+        return None, "cooldown_min must be a whole number"
+    out = {"feed": feed["path"], "params": params or {}, "field": field, "op": op, "value": value,
+           "cooldown_min": max(15, min(cd, 7 * 1440))}
+    if body.get("preset"):
+        out["preset"] = body["preset"]
+    return out, ""
+
+
+def _alert_scalar(v: Any) -> Any:
+    """Numbers compare as floats, labels as short strings (for op 'changed')."""
+    if isinstance(v, bool) or v is None:
+        return str(v)
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        return v[:80]
+    raise ValueError("field must point to a number or a label")
+
+
+def alert_holds(op: str, cur: Any, ref: Any) -> bool:
+    if op == "changed":
+        return ref is not None and cur != ref
+    return ALERT_OPS[op](float(cur), float(ref))
+
+
+def _alerts_db() -> Dict[str, Any]:
+    return _load_json(ALERTS_PATH)
+
+
+def alert_create(token: str, spec: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    ok, rem, err = credit_charge(token, 0, commit=False)
+    if not ok:
+        return 402, {"error": err, "buy_credit": "/v1/credit"}
+    feed = FEEDS_BY_PATH[spec["feed"]]
+    try:
+        data, _ = build_feed_answer(feed, spec["params"] or None)
+        cur = _alert_scalar(json_path_get(data, spec["field"]))
+        if spec["op"] != "changed":
+            cur = float(cur)
+    except KeyError as exc:
+        return 400, {"error": str(exc)}
+    except (TypeError, ValueError):
+        return 400, {"error": "field must point to a number (or use op 'changed' for a label)"}
+    except Exception as exc:  # noqa: BLE001
+        return 502, {"error": "Feed unavailable right now, try again: " + str(exc)[:160]}
+    th = hashlib.sha256(token.encode()).hexdigest()
+    with _CREDIT_LOCK:
+        db = _alerts_db()
+        if sum(1 for a in db.values() if a.get("owner") == th) >= ALERTS_PER_TOKEN:
+            return 429, {"error": "Max {} alerts per credit token".format(ALERTS_PER_TOKEN)}
+        aid = "al_" + secrets.token_hex(8)
+        db[aid] = dict(spec, owner=th, created=int(time.time()), last_fired=0, fired=0, last_value=cur)
+        _save_json(ALERTS_PATH, db)
+    return 201, {"id": aid, "poll": "/alerts/" + aid, "price_when_fired_usd": int(feed["price"]) / 1e6,
+                 "field_resolves": True, "current_value": cur, "note": "Poll for free with the same Authorization header; credit is "
+                 "only used when the condition holds (then a {} min cooldown).".format(spec["cooldown_min"])}
+
+
+def alert_poll(token: str, aid: str) -> Tuple[int, Dict[str, Any]]:
+    th = hashlib.sha256(token.encode()).hexdigest()
+    db = _alerts_db()
+    a = db.get(aid)
+    if not a or a.get("owner") != th:
+        return 404, {"error": "Unknown alert for this token"}
+    now = int(time.time())
+    if now - a.get("last_fired", 0) < a["cooldown_min"] * 60:
+        return 200, {"id": aid, "triggered": False, "cooldown_until": a["last_fired"] + a["cooldown_min"] * 60}
+    feed = FEEDS_BY_PATH.get(a["feed"])
+    if not feed:
+        return 410, {"error": "Feed no longer exists"}
+    try:
+        data, meta = build_feed_answer(feed, a["params"] or None)
+        cur = _alert_scalar(json_path_get(data, a["field"]))
+        prev = a.get("last_value")
+        hit = alert_holds(a["op"], cur, prev if a["op"] == "changed" else a["value"])
+    except Exception as exc:  # noqa: BLE001
+        return 200, {"id": aid, "triggered": False, "error": "Could not evaluate now: " + str(exc)[:120]}
+    if not hit:
+        if a["op"] == "changed" and prev is None:
+            with _CREDIT_LOCK:
+                db = _alerts_db()
+                if aid in db:
+                    db[aid]["last_value"] = cur
+                    _save_json(ALERTS_PATH, db)
+        return 200, {"id": aid, "triggered": False, "checked_at": now, "value": cur}
+    ok, rem, err = credit_charge(token, int(feed["price"]))
+    if not ok:
+        return 402, {"id": aid, "triggered": True, "error": err, "buy_credit": "/v1/credit"}
+    with _CREDIT_LOCK:
+        db = _alerts_db()
+        if aid in db:
+            db[aid]["last_fired"] = now
+            db[aid]["fired"] = db[aid].get("fired", 0) + 1
+            db[aid]["last_value"] = cur
+            _save_json(ALERTS_PATH, db)
+    cond = "{} changed from {}".format(a["field"], prev) if a["op"] == "changed" else \
+        "{} {} {}".format(a["field"], a["op"], a["value"])
+    return 200, {"id": aid, "triggered": True, "value": cur, "condition": cond,
+                 "data": data, "cache": meta, "schema_version": SCHEMA_VERSION.get(a["feed"], 1),
+                 "credit": {"charged_usd": int(feed["price"]) / 1e6, "remaining_usd": rem / 1e6}}
+
+
+def alert_list(token: str) -> Dict[str, Any]:
+    th = hashlib.sha256(token.encode()).hexdigest()
+    return {"alerts": [{"id": k, **{x: v[x] for x in ("feed", "params", "field", "op", "value", "cooldown_min", "fired")}}
+                       for k, v in _alerts_db().items() if v.get("owner") == th]}
+
+
+def alert_delete(token: str, aid: str) -> bool:
+    th = hashlib.sha256(token.encode()).hexdigest()
+    with _CREDIT_LOCK:
+        db = _alerts_db()
+        if db.get(aid, {}).get("owner") != th:
+            return False
+        del db[aid]
+        _save_json(ALERTS_PATH, db)
+    return True
+
+
+# ─────────────────────────────────────────────────────────────
+# 3.42.0 (alert-bot relay, person "pass along 1 and 2", 2026-12-08): sell only DERIVED triggers, and show buyers
+# what a trigger would have done. Presets = ready-made alerts on facts that change rarely but matter. The watcher
+# (archive loop, every 15 min) evaluates each preset on fixed watch params and logs when it would have fired, so
+# every 402 and GET /alerts/presets can say "would have fired N times in the last 7 days" honestly. KEV-based
+# presets are counted from CISA's own date_added (a real 7-day backfill). Stop rule: park the presets if no
+# outside payer used them by 2027-01-31.
+# ─────────────────────────────────────────────────────────────
+ALERT_PRESETS: Dict[str, Dict[str, Any]] = {
+    "package_risk_change": {"feed": "/v1/package-risk", "field": "verdict", "op": "changed", "needs": ["ecosystem", "name", "version"],
+                            "what": "Your dependency's verdict changes (clean/monitor/patch_soon/patch_now), e.g. a CVE "
+                                    "in it is added to CISA KEV or gets a high EPSS score.", "kev_based": True},
+    "cve_priority_change": {"feed": "/v1/cve-risk", "field": "priority", "op": "changed", "needs": ["cve"],
+                            "what": "A CVE's patch priority changes, e.g. it becomes known-exploited (CISA KEV).",
+                            "kev_based": True},
+    "defi_regime_change": {"feed": "/v1/defi", "field": "total.regime", "op": "changed", "watch": {},
+                           "what": "Total DeFi TVL regime flips between risk_on / neutral / risk_off."},
+    "lending_label_change": {"feed": "/v1/yields", "params": {"protocol": "aave", "chain": "base"},
+                             "field": "answer.label", "op": "changed", "watch": {"protocol": "aave", "chain": "base"},
+                             "what": "USDC lending safety label changes (safe_to_park / caution / withdrawal_risk). "
+                                     "params protocol=aave|compound, chain=base|arbitrum|ethereum."},
+    "stablecoin_depeg": {"feed": "/v1/stablecoins", "field": "depeg_alerts.#", "op": ">", "value": 0, "watch": {},
+                         "what": "A stablecoin with more than $100M supply trades more than 0.5% off its peg."},
+    "stable_yield_jump": {"feed": "/v1/yields", "field": "top_sustained_stablecoin_yields.0.apy", "op": ">=",
+                          "value": 12, "watch": {},
+                          "what": "Best sustained (no reward spike) stablecoin APY on a pool over $10M reaches value %."},
+    "eth_gas_below": {"feed": "/v1/gas-pulse", "field": "evm.gas_price_gwei", "op": "<", "value": 0.5, "watch": {},
+                      "what": "Ethereum gas price drops below value gwei (good moment to batch transactions)."},
+    "nl_power_negative": {"feed": "/v1/nl-today", "field": "energy.now.eur_kwh", "op": "<=", "value": 0, "watch": {},
+                          "what": "Dutch day-ahead power price is at or below value EUR/kWh (default 0 = negative price)."},
+}
+ALERT_WATCH_PATH = os.path.join(DATA_DIR, "alert-watch.json")
+ALERT_WATCH_DAYS = 7
+_ALERT_WATCH_LOCK = threading.Lock()
+
+
+def alert_watch_step(rec: Dict[str, Any], pr: Dict[str, Any], cur: Any, now: int) -> bool:
+    """Update one preset's watch record with a new value. Returns True when the preset would have fired:
+    for 'changed' when the value differs from the last one seen, for thresholds when the condition starts holding."""
+    fired = False
+    if "last" in rec:
+        if pr["op"] == "changed":
+            fired = cur != rec["last"]
+        else:
+            was = alert_holds(pr["op"], rec["last"], pr["value"])
+            fired = alert_holds(pr["op"], cur, pr["value"]) and not was
+    else:
+        rec["since"] = now
+    if fired:
+        rec.setdefault("fires", []).append({"ts": now, "value": cur, "prev": rec.get("last")})
+    rec["last"], rec["checked"] = cur, now
+    rec["fires"] = [f for f in rec.get("fires", []) if now - f["ts"] <= 8 * 86400][-200:]
+    return fired
+
+
+def alert_watch_once(now: Optional[int] = None) -> Dict[str, Any]:
+    now = int(now or time.time())
+    with _ALERT_WATCH_LOCK:
+        db = _load_json(ALERT_WATCH_PATH)
+        for name, pr in ALERT_PRESETS.items():
+            if "watch" not in pr:
+                continue
+            feed = FEEDS_BY_PATH.get(pr["feed"])
+            if not feed:
+                continue
+            try:
+                data, _ = build_feed_answer(feed, dict(pr["watch"]) or None)
+                cur = _alert_scalar(json_path_get(data, pr["field"]))
+            except Exception:  # noqa: BLE001 - one source down must not stop the others
+                continue
+            alert_watch_step(db.setdefault(name, {}), pr, cur, now)
+        _save_json(ALERT_WATCH_PATH, db)
+    try:
+        kev_catalog()  # keep the KEV copy warm for the 402 alert samples
+    except Exception:  # noqa: BLE001
+        pass
+    return db
+
+
+def _kev_recent(days: int, now: int, fetch: bool = True) -> List[Dict[str, Any]]:
+    try:
+        if fetch:
+            kev = kev_catalog()
+        else:  # quote path: never wait on CISA, use whatever copy is cached (the watcher keeps it warm)
+            with _QCACHE_LOCK:
+                hit = _QCACHE.get("vuln_kev_catalog")
+            kev = hit[1]["kev"] if hit else {}
+    except Exception:  # noqa: BLE001
+        return []
+    cut = time.strftime("%Y-%m-%d", time.gmtime(now - days * 86400))
+    rows = [{"cve": c, "date_added": (v or {}).get("date_added"), "vendor": (v or {}).get("vendor"),
+             "product": (v or {}).get("product")} for c, v in kev.items() if str((v or {}).get("date_added") or "") > cut]
+    return sorted(rows, key=lambda r: str(r["date_added"]), reverse=True)
+
+
+def alert_preset_stats(name: str, now: Optional[int] = None, fetch: bool = True) -> Dict[str, Any]:
+    now = int(now or time.time())
+    pr = ALERT_PRESETS[name]
+    feed = FEEDS_BY_PATH.get(pr["feed"]) or {}
+    out: Dict[str, Any] = {"preset": name, "feed": pr["feed"], "what": pr["what"],
+                           "condition": "{} {}{}".format(pr["field"], pr["op"],
+                                                         "" if pr["op"] == "changed" else " " + str(pr["value"])),
+                           "price_when_fired_usd": int(feed.get("price") or 0) / 1e6}
+    if pr.get("needs"):
+        out["needs_params"] = pr["needs"]
+    if pr.get("kev_based"):
+        rec = _kev_recent(ALERT_WATCH_DAYS, now, fetch)
+        out["would_have_fired_7d"] = len(rec)
+        out["basis"] = ("CVEs CISA added to KEV in the last 7 days; an alert on any one of them (or a package "
+                        "containing it) would have fired")
+        if rec:
+            out["last_fire"] = rec[0]
+        return out
+    rec = _load_json(ALERT_WATCH_PATH).get(name) or {}
+    fires = [f for f in rec.get("fires", []) if now - f["ts"] <= ALERT_WATCH_DAYS * 86400]
+    out["would_have_fired_7d"] = len(fires)
+    out["watch_params"] = pr.get("watch") or {}
+    if rec.get("since"):
+        out["tracking_since_utc"] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(rec["since"]))
+        if now - rec["since"] < ALERT_WATCH_DAYS * 86400:
+            out["basis"] = "partial window: tracked every 15 min since tracking_since_utc"
+    else:
+        out["basis"] = "tracking starts within 15 min of this release"
+    if "last" in rec:
+        out["current_value"] = rec["last"]
+    if fires:
+        f = fires[-1]
+        out["last_fire"] = {"utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(f["ts"])), "value": f["value"],
+                            "previous": f.get("prev")}
+    return out
+
+
+def alert_presets_doc() -> Dict[str, Any]:
+    now = int(time.time())
+    return {"presets": [alert_preset_stats(n, now) for n in ALERT_PRESETS],
+            "how": "POST /alerts with Authorization: Bearer <credit token> and JSON {\"preset\": \"<name>\", "
+                   "\"params\": {...}, \"value\": <optional threshold>}. Poll GET /alerts/<id> for free; credit is "
+                   "only used when it fires. Credit: /v1/credit ($0.50 buys $0.60).",
+            "why_presets": "Each preset is a derived trigger (a label or threshold crossing), not raw data: you pay "
+                           "only on the rare moments it matters."}
+
+
+def alert_sample_for(path: str) -> Optional[Dict[str, Any]]:
+    """Best preset for a feed, for the 402 body: a live trigger sample and the 7-day count."""
+    names = [n for n, p in ALERT_PRESETS.items() if p["feed"] == path]
+    if not names:
+        return None
+    try:
+        stats = [alert_preset_stats(n, fetch=False) for n in names]
+    except Exception:  # noqa: BLE001
+        return None
+    best = max(stats, key=lambda x: x.get("would_have_fired_7d", 0))
+    best["set_it"] = "POST /alerts {\"preset\": \"%s\"} with a credit token; free polling; all presets: GET /alerts/presets" % best["preset"]
+    return best
+
+
+# ── 3.42.0: first paid call per wallet at $0.003 on the listings with views but no buyers ──
+FIRST_CALL_PRICE = os.getenv("FIRST_CALL_PRICE_ATOMIC", "3000")
+FIRST_CALL_FEEDS = {"/v1/package-risk", "/v1/nl-today", "/v1/yields", "/v1/gas-pulse"}
+FIRST_CALL_PATH = os.path.join(DATA_DIR, "first-call.json")
+_FIRST_CALL_LOCK = threading.Lock()
+
+
+def _fc_key(path: str, kind: str, ident: str) -> str:
+    return "{}|{}|{}".format(path, kind, hashlib.sha256(str(ident).lower().encode()).hexdigest()[:20])
+
+
+def first_call_used(path: str, ip: str = "", wallet: str = "") -> bool:
+    db = _load_json(FIRST_CALL_PATH)
+    return bool((ip and _fc_key(path, "ip", ip) in db) or (wallet and _fc_key(path, "w", wallet) in db))
+
+
+def first_call_mark(path: str, ip: str, wallet: str) -> None:
+    with _FIRST_CALL_LOCK:
+        db = _load_json(FIRST_CALL_PATH)
+        now = int(time.time())
+        for kind, ident in (("ip", ip), ("w", wallet)):
+            if ident:
+                db[_fc_key(path, kind, ident)] = now
+        if len(db) > 50000:
+            db = dict(sorted(db.items(), key=lambda kv: kv[1])[-40000:])
+        _save_json(FIRST_CALL_PATH, db)
+
+
+def first_call_eligible(feed: Dict, params: Optional[Dict[str, str]]) -> bool:
+    """Only the plain answer of a first-call feed (yields with ?protocol/?pool keeps its own price), and only when
+    the normal price is higher (never raises a price)."""
+    if feed["path"] not in FIRST_CALL_FEEDS or int(FIRST_CALL_PRICE) >= int(feed["price"]):
+        return False
+    if feed["path"] == "/v1/yields" and params:
+        return False
+    return int(FIRST_CALL_PRICE) >= int(COST_MARGIN * FACILITATOR_FEE_USD * 1e6)
+
+
+def payload_payer(payload: Optional[Dict]) -> str:
+    try:
+        return str(((payload.get("payload") or {}).get("authorization") or {}).get("from") or "").lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def payload_amount(payload: Optional[Dict]) -> str:
+    try:
+        return str((payload.get("accepted") or {}).get("amount") or payload.get("maxAmountRequired") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ── 3.37.0: keep agents coming back: related feeds + refresh time in every answer; A2A agent card; MCP get_data ──
+def related_feeds(path: str, n: int = 3) -> List[Dict[str, Any]]:
+    f = FEEDS_BY_PATH.get(path) or {}
+    tags = set(f.get("tags") or [])
+    scored = sorted(((len(tags & set(g.get("tags") or [])), g["path"]) for g in FEEDS
+                     if g["path"] != path and g["key"] not in ("credit",)), reverse=True)
+    return [{"path": p, "title": FEEDS_BY_PATH[p]["title"], "price_usd": int(FEEDS_BY_PATH[p]["price"]) / 1e6}
+            for sc, p in scored[:n] if sc > 0]
+
+
+def answer_extras(feed: Dict) -> Dict[str, Any]:
+    ttl = int(feed.get("ttl") or 60)
+    return {"refresh_after_sec": ttl, "related": related_feeds(feed["path"]),
+            "tip": "Calling daily? /v1/credit: $0.50 buys $0.60 of calls; alerts: POST /alerts."}
+
+
+def a2a_agent_card() -> Dict[str, Any]:
+    skills = [{"id": f["key"], "name": f["title"], "description": f["description"][:300], "tags": f.get("tags") or [],
+               "examples": [_resource_url(f) + ("?" + urllib.parse.urlencode(f["params"]) if f.get("params") else "")]}
+              for f in FEEDS]
+    return {"protocolVersion": "0.3.0", "name": SERVICE_NAME,
+            "supportedInterfaces": [{"url": PUBLIC_BASE_URL or "/", "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}],
+            "description": "Pay-per-call data for agents: crypto, DeFi, EU energy, security, point-in-time records. "
+                           "x402 (USDC on Base), no account; 5 free trial answers with X-Trial: 1; prepaid credit at /v1/credit.",
+            "url": PUBLIC_BASE_URL or "/", "version": VERSION, "preferredTransport": "HTTP+JSON",
+            "provider": {"organization": "Agent Data Desk", "url": PUBLIC_BASE_URL or "/"},
+            "capabilities": {"streaming": False, "pushNotifications": False},
+            "defaultInputModes": ["application/json"], "defaultOutputModes": ["application/json"],
+            "documentationUrl": (PUBLIC_BASE_URL or "") + "/llms.txt",
+            "additionalInterfaces": [{"url": (PUBLIC_BASE_URL or "") + "/mcp", "transport": "MCP"},
+                                     {"url": (PUBLIC_BASE_URL or "") + "/openapi.json", "transport": "OpenAPI"}],
+            "skills": skills}
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 12
+
+    def _send(self, status: int, raw: bytes, ctype: str, extra_headers: Optional[Dict[str, str]] = None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Connection", "close")
+        for k, v in CORS_HEADERS.items():
+            self.send_header(k, v)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def _send_json(self, status: int, body: Any, extra_headers: Optional[Dict[str, str]] = None):
+        self._send(status, json.dumps(body, separators=(",", ":")).encode("utf-8"), "application/json",
+                   extra_headers)
+
+    def _payment_required(self, feed: Dict, reason: str, version: int = 2):
+        record_quote(feed["path"])
+        try:
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            ip = fwd or self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")
+            record_looker(feed["path"], self.headers.get("User-Agent"), ip)
+        except Exception:  # noqa: BLE001 - logging must never break a quote
+            pass
+        pr = payment_required_v2(feed, reason)
+        headers = {"PAYMENT-REQUIRED": payment_required_header(pr)}
+        if version == 1 or X402_V1_BODY:
+            body = {"x402Version": 1, "error": reason, "accepts": [requirements_v1(feed)]}
+        else:
+            body = dict(pr)
+            # 3.22.0: help agents decide. A sample of what they get, and how to ask for missing data (free).
+            info = {"ask_for_data": "POST {}/requests with JSON {{\"want\": \"...\"}} (free, 50/day)".format(PUBLIC_BASE_URL),
+                    "catalog": "{}/llms.txt".format(PUBLIC_BASE_URL)}
+            info["charging"] = CHARGING_POLICY
+            if not feed.get("no_trial"):
+                info["trial"] = "Send header X-Trial: 1 for 5 free answers per client (no wallet needed)."
+                info["try_free"] = "curl -H 'X-Trial: 1' '{}'".format(_resource_url(feed) + (
+                    "?" + urllib.parse.urlencode(feed["params"]) if feed.get("params") and feed.get("qbuilder") else ""))
+            info["prepaid"] = "Daily caller? /v1/credit: pay $0.50 once, get $0.60 of calls; then Authorization: Bearer <token>."
+            if feed.get("example"):
+                info["sample_response"] = feed["example"]
+            if feed.get("first_call"):
+                info["first_call"] = {"price_usd": int(feed["price"]) / 1e6, "then_usd": int(feed["normal_price"]) / 1e6,
+                                      "rule": "first paid call per wallet on this feed"}
+            try:
+                smp = alert_sample_for(feed["path"])
+                if smp:
+                    info["alert_sample"] = smp
+            except Exception:  # noqa: BLE001 - a sample must never break a quote
+                pass
+            body["info"] = info
+        self._send_json(402, body, headers)
+
+    def _handle_paid_feed(self, feed: Dict):
+        params = None
+        payload, version, err = parse_payment_header(self.headers)
+        if feed.get("validate"):  # query feeds: a bad query is answered before any charge
+            params, perr = feed["validate"](urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
+                                                                  keep_blank_values=True))
+            if params and feed.get("price_fn"):  # per-question price (never below the cost of the feed it uses)
+                feed = dict(feed, price=feed["price_fn"](params))
+            if params is None:
+                if payload is None:
+                    # No payment yet: answer with the 402 first so the price is always visible to scanners.
+                    self._payment_required(feed, "Invalid query: " + str(perr)[:200], version)
+                else:
+                    self._send_json(400, {"error": perr, "charged": False, "example": feed.get("params")})
+                return
+        auth = (self.headers.get("Authorization") or "").strip()
+        if auth.startswith("Bearer adt_") and feed["key"] != "credit" and not feed.get("no_credit"):
+            self._serve_unsettled(feed, params, "credit", auth[7:].strip())
+            return
+        fc_ip = ""
+        if first_call_eligible(feed, params):
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            fc_ip = fwd or self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")
+            payer = payload_payer(payload)
+            normal = dict(feed)
+            cheap = dict(feed, price=FIRST_CALL_PRICE, normal_price=feed["price"], first_call=True)
+            if payload is None:
+                feed = normal if first_call_used(feed["path"], ip=fc_ip) else cheap
+            elif payload_amount(payload) == str(FIRST_CALL_PRICE):
+                if first_call_used(feed["path"], wallet=payer) or not payer:
+                    self._payment_required(normal, "First-call price already used by this wallet on this feed", version)
+                    return
+                feed = cheap
+            else:
+                fc_ip = ""
+        if payload is None and self.headers.get("X-Node-Sig") and feed["path"] in GIVE_FEEDS:
+            pk, nerr = node_check(self.headers.get("X-Node-Pub") or "", self.headers.get("X-Node-Ts") or "",
+                                  self.headers.get("X-Node-Sig") or "", self.path)
+            if pk:
+                self._serve_unsettled(feed, params, "node", pk)
+                return
+            err = "Node access refused: " + nerr
+        if payload is None and (self.headers.get("X-Trial") or "").strip() == "1" and feed["key"] != "credit" \
+                and not feed.get("no_trial"):
+            self._serve_unsettled(feed, params, "trial", "")
+            return
+        if payload is None:
+            self._payment_required(feed, err, version)
+            return
+        err = check_payload_matches(payload, version, feed)
+        if err:
+            self._payment_required(feed, err, version)
+            return
+        attach_discovery(payload, version, feed)
+
+        ok, reason = verify_payment(payload, version, feed)
+        if not ok:
+            self._payment_required(feed, reason, version)
+            return
+
+        if feed["key"] == "credit":  # prepaid bundle: token is minted, handed out only after settlement
+            token = credit_mint()
+            ok, reason, settlement = settle_payment(payload, version, feed)
+            if not ok:
+                self._payment_required(feed, reason, version)
+                return
+            row = credit_activate(token)
+            record_sale(feed, settlement, self.headers.get("User-Agent"))
+            headers = {"PAYMENT-RESPONSE" if version >= 2 else "X-PAYMENT-RESPONSE": _b64json(settlement)} if settlement else {}
+            self._send_json(200, {"timestamp": int(time.time()), "payTo": PAY_TO, "settlement": settlement,
+                                  "data": {"feed": "credit", "token": token, "credit_usd": row["bal"] / 1e6,
+                                           "expires_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(row["exp"])),
+                                           "use": "Send `Authorization: Bearer <token>` on any /v1 feed; each call "
+                                                  "deducts that feed's price. Store the token like a key; it is shown once.",
+                                           "balance": "Every credit-paid answer shows credit.remaining_usd."}}, headers)
+            return
+
+        # Build BEFORE settling: if upstream is down the agent is not charged.
+        t_build = time.time()
+        try:
+            if params:
+                ckey = feed["key"] + ":" + hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
+                data, meta = _qcached(ckey, feed["ttl"], lambda: feed["qbuilder"](params))
+                _pb = _provenance_block(feed["key"])
+                if _pb and isinstance(data, dict) and "provenance" not in data:
+                    data = dict(data, provenance=_pb)
+            else:
+                data, meta = _cached(feed["key"], feed["ttl"], feed["builder"])
+        except Exception as exc:
+            self._send_json(502, {"error": "Upstream feed error (payment not settled): {}".format(str(exc)[:300])})
+            return
+
+        if time.time() - t_build > SETTLE_DEADLINE_SEC:
+            # 3.28.2: the buyer has probably timed out already. Never charge for an answer it may not receive.
+            self._send_json(504, {"error": "Answer took longer than {} s; payment not settled, not charged. Retry "
+                                           "shortly (cached now).".format(SETTLE_DEADLINE_SEC), "charged": False})
+            return
+        ok, reason, settlement = settle_payment(payload, version, feed)
+        if not ok:
+            self._payment_required(feed, reason, version)
+            return
+
+        record_sale(feed, settlement, self.headers.get("User-Agent"))
+        if feed.get("after_paid"):
+            try:
+                data = feed["after_paid"](params, settlement, data)
+            except Exception as exc:  # noqa: BLE001 - paid: never lose the answer; log for the weekly card
+                print("after_paid failed for {}: {}".format(feed["path"], str(exc)[:200]))
+        if feed.get("first_call") or fc_ip:
+            try:
+                first_call_mark(feed["path"], fc_ip, (settlement or {}).get("payer") or payload_payer(payload))
+            except Exception:  # noqa: BLE001
+                pass
+        headers = {}
+        if settlement:
+            headers["PAYMENT-RESPONSE" if version >= 2 else "X-PAYMENT-RESPONSE"] = _b64json(settlement)
+        ts = int(time.time())
+        body = {"timestamp": ts, "payTo": PAY_TO, "settlement": settlement, "cache": meta, "data": data,
+                "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
+        body.update(answer_extras(feed))
+        try:
+            body["receipt"] = make_receipt(feed["path"], ts, data, (settlement or {}).get("payer"))
+        except Exception:  # noqa: BLE001 - a receipt problem must never block a paid answer
+            pass
+        self._send_json(200, body, headers)
+
+    def _bearer(self) -> str:
+        a = (self.headers.get("Authorization") or "").strip()
+        return a[7:].strip() if a.startswith("Bearer adt_") else ""
+
+    def _serve_unsettled(self, feed: Dict, params: Optional[Dict[str, str]], mode: str, token: str) -> None:
+        """Answer paid from prepaid credit, or as a free trial. Balance/quota is checked first, taken only after
+        the answer is built, so a failed upstream costs nothing."""
+        price = int(feed["price"])
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        ip = fwd or self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")
+        if mode == "credit":
+            ok, rem, cerr = credit_charge(token, price, commit=False)
+            if not ok:
+                self._send_json(402, {"error": cerr, "charged": False, "buy_credit": "/v1/credit"})
+                return
+        try:
+            data, meta = build_feed_answer(feed, params)
+        except Exception as exc:  # noqa: BLE001
+            self._send_json(502, {"error": "Upstream feed error (nothing deducted): {}".format(str(exc)[:300]),
+                                  "charged": False})
+            return
+        if mode == "credit":
+            ok, rem, cerr = credit_charge(token, price)
+            if not ok:
+                self._send_json(402, {"error": cerr, "charged": False, "buy_credit": "/v1/credit"})
+                return
+            extra = {"credit": {"charged_usd": price / 1e6, "remaining_usd": rem / 1e6}}
+        elif mode == "node":
+            ok, left = node_take(token)
+            if not ok:
+                self._payment_required(feed, "Free node answers used up for today; pay over x402", 2)
+                return
+            extra = {"node": {"free_answers_left_today": left, "why": "this home shares readings (give-to-get)"}}
+        else:
+            ok, left, terr = trial_take(ip)
+            if not ok:
+                self._payment_required(feed, terr, 2)
+                return
+            extra = {"trial": {"free_answers_left": left, "then": "pay per call over x402 (402 shows the price) "
+                               "or prepay at /v1/credit ($0.50 buys $0.60 of calls)"}}
+        body = {"timestamp": int(time.time()), "cache": meta, "data": data,
+                "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
+        body.update(extra)
+        body.update(answer_extras(feed))
+        self._send_json(200, body)
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+        if path.startswith("/admin/requests/") and path.endswith("/status"):
+            if not _admin_token_ok(self.headers.get("X-Admin-Token", "")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            rid = path[len("/admin/requests/"):-len("/status")]
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if 0 < n <= 2048 else {}
+            except ValueError:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            status = str(body.get("status") or "")
+            if status not in REQUEST_STATUSES:
+                self._send_json(400, {"error": "status must be one of " + ", ".join(sorted(REQUEST_STATUSES))})
+                return
+            row = set_request_status(rid, status, str(body.get("note") or ""), str(body.get("question") or ""))
+            if row is None:
+                self._send_json(404, {"error": "Unknown request id"})
+                return
+            self._send_json(200, {"id": rid, "status": status})
+            return
+        if path == "/alerts":
+            tok = self._bearer()
+            if not tok:
+                self._send_json(401, {"error": "Alerts need a prepaid credit token (Authorization: Bearer adt_...); buy at /v1/credit"})
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if 0 < n <= 2048 else None
+            except ValueError:
+                body = None
+            spec, err = alert_validate(body)
+            if err:
+                self._send_json(400, {"error": err, "example": {"feed": "/v1/eu-energy", "params": {"zone": "NL"},
+                                      "field": "zones.NL.now_eur_kwh", "op": "<", "value": 0.05, "cooldown_min": 180}})
+                return
+            code, out = alert_create(tok, spec)
+            self._send_json(code, out)
+            return
+        if path == "/contribute":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 1024:
+                self._send_json(400, {"error": "Body must be JSON, 1-1024 bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            rec, err = validate_contribution(body)
+            if err:
+                self._send_json(400, {"error": err})
+                return
+            fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            ip = fwd or self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")
+            code, serr = store_contribution(rec, ip)
+            self._send_json(code, {"error": serr} if serr else {"status": "stored", "zone": rec["zone"], "bucket": rec["bucket"]})
+            return
+        if path == "/requests":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 2048:
+                self._send_json(400, {"error": "Body must be JSON, 1-2048 bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            rec, err = validate_request(body)
+            if err:
+                self._send_json(400, {"error": err})
+                return
+            rid, serr = store_request(rec)
+            if serr:
+                self._send_json(429, {"error": serr})
+                return
+            self._send_json(202, {"id": rid, "status": "open",
+                                  "note": "Thanks. Stored for review; it may or may not become a feed."})
+            return
+        if path != "/mcp":
+            self._send_json(404, {"error": "Not found"})
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 65536:
+            self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Bad body size"}})
+            return
+        try:
+            msg = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+            return
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        _MCP_CTX.ip = fwd or self.headers.get("X-Real-IP") or (self.client_address[0] if self.client_address else "")
+        if isinstance(msg, list):
+            out = [r for r in (mcp_handle(x) for x in msg[:20]) if r is not None]
+            if out:
+                self._send_json(200, out)
+            else:
+                self._send(202, b"", "application/json")
+            return
+        r = mcp_handle(msg)
+        if r is None:
+            self._send(202, b"", "application/json")
+        else:
+            self._send_json(200, r)
+
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path.rstrip("/")
+        tok = self._bearer()
+        if not path.startswith("/alerts/") or not tok:
+            self._send_json(404, {"error": "Not found"})
+            return
+        ok = alert_delete(tok, path[len("/alerts/"):][:40])
+        self._send_json(200 if ok else 404, {"deleted": ok})
+
+    def do_OPTIONS(self):
+        self._send(204, b"", "text/plain")
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if path in DISCOVERY_DOCS:
+            fam = client_family(self.headers.get("User-Agent"))
+            with _STATS_LOCK:
+                row = _DOC_READS.setdefault(path, {})
+                k = fam if fam.startswith("bot:") else ("browser" if fam == "browser" else "agent_or_script")
+                row[k] = row.get(k, 0) + 1
+
+        if path == "/":
+            self._send_json(200, {
+                "name": SERVICE_NAME,
+                "description": "Pay-per-request crypto market, derivatives and DeFi data for AI agents (x402, USDC on Base).",
+                "payTo": PAY_TO,
+                "network": NETWORK,
+                "feeds": [f["path"] for f in FEEDS],
+                "links": {"catalog": "/v1/feeds", "openapi": "/openapi.json", "llms": "/llms.txt",
+                          "x402_discovery": "/.well-known/x402", "mcp": "/mcp", "health": "/health",
+                          "stats": "/v1/stats", "source_health": "/v1/source-health"},
+            })
+            return
+
+        if path == "/health":
+            self._send_json(200, {
+                "status": "online",
+                "host": "Synology DS218play",
+                "payTo": PAY_TO,
+                "network": NETWORK,
+                "facilitator": FACILITATOR_BASE,
+                "public_base_url": PUBLIC_BASE_URL or None,
+                "price_usdc_atomic": PRICE_USDC_ATOMIC,
+                "feeds": len(FEEDS),
+                "cached_keys": len(_CACHE),
+                "version": VERSION,
+            })
+            return
+
+        if path == "/v1/feeds":
+            self._send_json(200, {
+                "name": SERVICE_NAME,
+                "payTo": PAY_TO,
+                "network": NETWORK,
+                "asset": USDC_BASE,
+                "x402Version": 2,
+                "tiers": {k: {"price_usdc_atomic": v, "price_usd": int(v) / 1e6} for k, v in _TIER_PRICE.items()},
+                "endpoints": [_feed_public(f) for f in FEEDS],
+                "note": "All endpoints are paid via x402 (USDC on Base). Agents pay per request; "
+                        "you are only charged when data is delivered.",
+            })
+            return
+
+        if path == "/alerts/presets":  # 3.42.0: free, no token: what each trigger would have done in 7 days
+            self._send_json(200, alert_presets_doc())
+            return
+        if path == "/alerts" or path.startswith("/alerts/"):
+            tok = self._bearer()
+            if not tok:
+                self._send_json(401, {"error": "Alerts need a prepaid credit token: Authorization: Bearer adt_... "
+                                               "(buy at /v1/credit)", "how": "POST /alerts {preset, params, value} or "
+                                      "{feed, params, field, op, value}", "presets": "/alerts/presets (free)"})
+                return
+            if path == "/alerts":
+                self._send_json(200, alert_list(tok))
+            else:
+                code, body = alert_poll(tok, path[len("/alerts/"):][:40])
+                self._send_json(code, body)
+            return
+        if path == "/ledger/verify":
+            self._send_json(200, ledger_verify())
+            return
+        if path == "/contribute" and "node=" in (urllib.parse.urlparse(self.path).query or ""):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("node", [""])[0][:16]
+            if not re.fullmatch(r"[0-9a-f]{16}", q):
+                self._send_json(400, {"error": "node must be the 16-hex hash: sha256(pubkey)[:16]"})
+                return
+            self._send_json(200, node_status(q))
+            return
+        if path == "/contribute":
+            self._send_json(200, {"give_to_get": "Homes with {}+ accepted readings in 24 h get {} free (up to {}/day) by "
+                                  "signing requests: headers X-Node-Pub, X-Node-Ts, X-Node-Sig = Ed25519 over "
+                                  "adt-node:v1:<ts>:<path?query>. Status: GET /contribute?node=<sha256(pubkey)[:16]>".format(
+                                      GIVE_MIN_READINGS, ", ".join(sorted(GIVE_FEEDS)), GIVE_PER_NODE_DAY),
+                                  "what": "Opt-in home readings for the beta feed /v1/home-solar. Free to send; zone level only.",
+                                  "post_json": {"zone": "/".join(HOME_ZONES), "bucket": "unix time, 15-minute boundary, last hour",
+                                                "readings": {"solar_w_per_kwp": "0-1100", "voltage_v": "190-260", "temp_c": "-30-45"},
+                                                "pubkey": "Ed25519 public key, hex", "sig": "base64 Ed25519 signature over "
+                                                "JSON {v:1, zone, bucket, readings}, sorted keys, no spaces"},
+                                  "client": "Home Assistant add-on: https://github.com/wdhens/trading-bot-nas/tree/ha-addon",
+                                  "licence": _HOME_META["licence"]})
+            return
+        if path == "/requests":
+            self._send_json(200, requests_summary())
+            return
+        if path.startswith("/requests/"):
+            one = request_one(path[len("/requests/"):])
+            self._send_json(200 if one else 404, one or {"error": "Unknown request id"})
+            return
+        if path == "/admin/requests":
+            if not _admin_token_ok(self.headers.get("X-Admin-Token", "")):
+                self._send_json(401, {"error": "Unauthorized"})
+                return
+            self._send_json(200, {"requests": requests_admin_rows()})
+            return
+        if path == "/mcp":
+            self._send_json(405, {"error": "Use POST with JSON-RPC (MCP Streamable HTTP)", "tools": [t["name"] for t in MCP_TOOLS]},
+                            {"Allow": "POST"})
+            return
+        if path == "/v1/signing-key":
+            self._send_json(200, signing_key_doc())
+            return
+        if path in ("/.well-known/agent.json", "/.well-known/agent-card.json"):
+            self._send_json(200, a2a_agent_card())
+            return
+        if path in ("/.well-known/x402", "/.well-known/x402.json"):
+            self._send_json(200, well_known_x402())
+            return
+        if path == "/openapi.json":
+            self._send_json(200, openapi_doc())
+            return
+        if path == "/.well-known/x402list.txt":  # x402-list.com ownership proof (public one-time token, not a secret)
+            self._send(200, (X402LIST_VERIFY + "\n").encode(), "text/plain; charset=utf-8")
+            return
+        if path == "/stroomprijs-vandaag":
+            try:
+                self._send(200, stroomprijs_page().encode("utf-8"), "text/html; charset=utf-8",
+                           {"Cache-Control": "public, max-age=900"})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(502, {"error": "prices unavailable right now: " + str(exc)[:120]})
+            return
+        if path in ENERGY_PAGES or path in ("/partners", "/partners/pending", "/v1/battery-report", "/v1/partner-apply"):
+            if not ENERGY_LIVE:   # 3.43.0: dark until the person's go-live OK
+                self._send_json(404, {"error": "Not found", "hint": "See /v1/feeds for available paid endpoints"})
+                return
+            if path in ENERGY_PAGES:
+                name, ctype = ENERGY_PAGES[path]
+                try:
+                    with open(os.path.join(ENERGY_DIR, "site-draft", name), "rb") as fh:
+                        self._send(200, fh.read(), ctype)
+                except OSError:
+                    self._send_json(404, {"error": "page not installed yet"})
+                return
+            if path == "/partners":
+                self._send_json(200, partners_public(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)))
+                return
+            if path == "/partners/pending":
+                self._send_json(200, partners_pending_public())
+                return
+        if path == "/discoverability":
+            if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
+                with _STATS_LOCK:
+                    _FREE_HITS[path] = _FREE_HITS.get(path, 0) + 1
+            self._send_json(200, discoverability_teaser())
+            return
+        if path in ("/skill.md", "/SKILL.md", "/.well-known/skill.md"):
+            self._send(200, skill_md().encode("utf-8"), "text/markdown; charset=utf-8")
+            return
+        if path == "/llms.txt":
+            self._send(200, llms_txt().encode("utf-8"), "text/plain; charset=utf-8")
+            return
+        if path in ("/icon.png", "/favicon.ico"):
+            self._send(200, _ICON_PNG, "image/png", {"Cache-Control": "public, max-age=86400"})
+            return
+        if path == "/robots.txt":
+            self._send(200, b"User-agent: *\nAllow: /\n", "text/plain")
+            return
+        if path == "/free/nl-energy-cost-summary":
+            try:
+                data, _ = _cached("nl_energy_cost_summary", 900, build_nl_energy_cost_summary)
+                self._send_json(200, data, {"Cache-Control": "public, max-age=900"})
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)[:200]})
+            return
+        if path == "/v1/source-health":
+            try:
+                data, _ = _cached("source_health", 300, build_source_health)
+                self._send_json(200, data)
+            except Exception as exc:
+                self._send_json(502, {"error": str(exc)[:200]})
+            return
+        if path == "/v1/stats":
+            self._send_json(200, public_stats())
+            return
+        if path == "/v1/discovery-status":
+            self._send_json(200, {
+                "facilitator": FACILITATOR_BASE,
+                "cdp_bazaar_eligible": FACILITATOR_BASE.startswith(CDP_FACILITATOR),
+                "public_base_url": PUBLIC_BASE_URL or None,
+                "last_bazaar_result_by_path": _DISCOVERY_STATUS,
+                "note": "Populated after a paid call settles. bazaar.status: success | processing | rejected.",
+            })
+            return
+
+        if path == "/v1/nl-tax/laws":   # free discovery of coverage; validated like the paid routes
+            code, p = nl_tax_validate_request("laws", {k: v[0] for k, v in urllib.parse.parse_qs(
+                urllib.parse.urlparse(self.path).query, keep_blank_values=True).items()})
+            self._send_json(*(NlTaxCatalog(NL_TAX_DATA_DIR).laws() if code == 200 else (code, p)))
+            return
+        feed = FEEDS_BY_PATH.get(path) or HIDDEN_FEEDS_BY_PATH.get(path)
+        if feed:
+            self._handle_paid_feed(feed)
+            return
+
+        self._send_json(404, {"error": "Not found", "hint": "See /v1/feeds for available paid endpoints"})
+
+    def log_message(self, fmt, *args):
+        return  # keep logs quiet on the NAS
+
+
+# ─────────────────────────────────────────────────────────────
+# CLI: `python3 nas_pay_server.py --check` validates every endpoint with the CDP Bazaar
+# ─────────────────────────────────────────────────────────────
+
+def run_discovery_check() -> int:
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        print("PUBLIC_BASE_URL must be your public https:// origin (now: {!r})".format(PUBLIC_BASE_URL))
+        return 1
+    bad = 0
+    for f in FEEDS:
+        url = _resource_url(f)
+        try:
+            res, _ = _http_post("https://api.cdp.coinbase.com/platform/v2/x402/validate",
+                                {"resource": url, "method": "GET"}, timeout=30)
+        except Exception as exc:
+            res = {"error": str(exc)}
+        ok = res.get("valid") is True
+        outcome = (res.get("simulation") or {}).get("outcome")
+        bad += 0 if ok else 1
+        print("{:4} {:<20} valid={} outcome={} {}".format(
+            "OK" if ok else "FAIL", f["path"], res.get("valid"), outcome,
+            "" if ok else json.dumps(res)[:300]))
+    return 1 if bad else 0
+
+
+def _startup_warnings() -> None:
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        print("WARNING: PUBLIC_BASE_URL is not a public https:// URL — indexers cannot list you.")
+    if "x402.org" in FACILITATOR_BASE:
+        print("WARNING: x402.org facilitator is testnet-only; Base mainnet payments will not settle.")
+    if not FACILITATOR_BASE.startswith(CDP_FACILITATOR):
+        print("NOTE: not using the CDP facilitator — you will not appear in the Coinbase Bazaar / agentic.market.")
+
+
+# ─────────────────────────────────────────────────────────────
+# HISTORY ARCHIVE (3.5.0): time-bound Lighter/derivatives snapshots that cannot be collected later.
+# Every ARCHIVE_EVERY_SEC (default 15 min) one compact JSON line per feed is appended to
+# DATA_DIR/archive/YYYY-MM-DD.jsonl.gz. Uses the normal cache, the Lighter budget and the quiet windows.
+# Off in the updater's test instance (PORT == PAY_TEST_PORT) so two processes never write the same file.
+# ─────────────────────────────────────────────────────────────
+ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
+ARCHIVE_EVERY_SEC = int(os.getenv("ARCHIVE_EVERY_SEC", "900"))
+ARCHIVE_FEEDS = [k.strip() for k in os.getenv(
+    "ARCHIVE_FEEDS", "lighter_depth,lighter_funding,funding_arb,crowding").split(",") if k.strip()]
+ARCHIVE_ON = os.getenv("PAY_ARCHIVE", "1") == "1" and str(PORT) != os.getenv("PAY_TEST_PORT", "18403")
+_ARCHIVE_STATE: Dict[str, Any] = {"last_ts": None, "ok": 0, "skipped": 0, "errors": {}}
+
+
+def archive_write(feed_key: str, data: Dict, ts: Optional[int] = None, root: Optional[str] = None) -> str:
+    ts = int(ts if ts is not None else time.time())
+    d = root or ARCHIVE_DIR
+    os.makedirs(d, exist_ok=True)
+    fn = os.path.join(d, time.strftime("%Y-%m-%d", time.gmtime(ts)) + ".jsonl.gz")
+    line = json.dumps({"ts": ts, "feed": feed_key, "data": data}, separators=(",", ":")) + "\n"
+    with gzip.open(fn, "ab") as fh:  # appends a gzip member; readers see one continuous stream
+        fh.write(line.encode("utf-8"))
+    return fn
+
+
+def archive_summary(root: Optional[str] = None) -> Dict[str, Any]:
+    d = root or ARCHIVE_DIR
+    try:
+        files = sorted(f for f in os.listdir(d) if f.endswith(".jsonl.gz"))
+    except OSError:
+        files = []
+    size = 0
+    for f in files:
+        try:
+            size += os.path.getsize(os.path.join(d, f))
+        except OSError:
+            pass
+    return {"enabled": ARCHIVE_ON, "feeds": ARCHIVE_FEEDS, "every_sec": ARCHIVE_EVERY_SEC,
+            "days": len(files), "first_day": files[0][:10] if files else None,
+            "bytes": size, "last_snapshot_ts": _ARCHIVE_STATE["last_ts"],
+            "snapshots_ok": _ARCHIVE_STATE["ok"], "skipped_quiet": _ARCHIVE_STATE["skipped"],
+            "last_errors": dict(list(_ARCHIVE_STATE["errors"].items())[-4:]),
+            "hourly_feeds": ARCHIVE_HOURLY_FEEDS, "x402_bazaar_daily": dict(_BAZAAR_STATE, **bazaar_files())}
+
+
+ARCHIVE_HOURLY_FEEDS = [k.strip() for k in os.getenv("ARCHIVE_HOURLY_FEEDS", "lighter_markets,eu_warnings,ns_trains,payments").split(",") if k.strip()]
+
+
+def archive_keys_for(ts: int) -> List[str]:
+    """15-minute feeds every round; hourly feeds (e.g. all Lighter markets incl. stock perps) in the first round of each hour."""
+    keys = list(ARCHIVE_FEEDS)
+    if time.gmtime(ts).tm_min < 15:
+        keys += [k for k in ARCHIVE_HOURLY_FEEDS if k not in keys]
+    return keys
+
+
+def archive_once() -> None:
+    if lighter_quiet_now():
+        _ARCHIVE_STATE["skipped"] += 1
+        return
+    now = int(time.time())
+    for key in archive_keys_for(now):
+        feed = FEEDS_BY_KEY.get(key)
+        if not feed:
+            continue
+        try:
+            data, meta = _cached(feed["key"], feed["ttl"], feed["builder"])
+            if meta.get("stale"):
+                raise RuntimeError("only stale data")
+            archive_write(key, data, now)
+            _ARCHIVE_STATE["ok"] += 1
+        except Exception as e:  # noqa: BLE001 - archiving must never hurt the server
+            _ARCHIVE_STATE["errors"][key] = "{} {}".format(time.strftime("%H:%M", time.gmtime()), str(e)[:120])
+        time.sleep(5)  # spread Lighter calls so paying agents keep budget
+    _ARCHIVE_STATE["last_ts"] = now
+
+
+# x402 ECOSYSTEM HISTORY (3.9.0): once a day, a compact copy of Coinbase's public x402 Bazaar catalogue
+# (every listed paid resource with price, network, 30-day calls and unique payers). Nobody keeps this history.
+# Streams page by page to a gzip file, so memory stays small on the NAS. Off in the test instance.
+BAZAAR_DISCOVERY = os.getenv("BAZAAR_DISCOVERY_URL", "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources")
+BAZAAR_HOUR_UTC = int(os.getenv("BAZAAR_ARCHIVE_HOUR_UTC", "3"))
+BAZAAR_DIR = os.path.join(ARCHIVE_DIR, "x402-bazaar")
+_BAZAAR_STATE: Dict[str, Any] = {"last_day": None, "resources": None, "own": None, "error": None, "seconds": None}
+
+
+def bazaar_row(x: Dict) -> List[Any]:
+    q = x.get("quality") or {}
+    acc = (x.get("accepts") or [{}])[0] or {}
+    return [x.get("resource"), acc.get("amount"), acc.get("asset"), acc.get("network"), acc.get("payTo"),
+            q.get("l30DaysTotalCalls"), q.get("l30DaysUniquePayers"), q.get("lastCalledAt"), x.get("lastUpdated"),
+            (x.get("description") or "")[:160]]
+
+
+BAZAAR_COLUMNS = ["resource", "amount_atomic", "asset", "network", "pay_to", "calls_30d", "unique_payers_30d",
+                  "last_called_at", "last_updated", "description"]
+
+
+def bazaar_snapshot(fetch=None, out_dir: Optional[str] = None, page: int = 250, pause: float = 1.0,
+                    max_pages: int = 1000) -> Dict[str, Any]:
+    fetch = fetch or (lambda url: _http_get_json(url, timeout=60))
+    d = out_dir or BAZAAR_DIR
+    os.makedirs(d, exist_ok=True)
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    tmp = os.path.join(d, day + ".jsonl.gz.part")
+    n = own = 0
+    t0 = time.time()
+    host = urllib.parse.urlparse(PUBLIC_BASE_URL).netloc if PUBLIC_BASE_URL else None
+    with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+        fh.write(json.dumps({"columns": BAZAAR_COLUMNS, "source": BAZAAR_DISCOVERY, "day": day}) + "\n")
+        for i in range(max_pages):
+            res = fetch("{}?limit={}&offset={}".format(BAZAAR_DISCOVERY, page, i * page)) or {}
+            items = res.get("items") or []
+            for x in items:
+                r = bazaar_row(x)
+                fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+                n += 1
+                if host and r[0] and host in r[0]:
+                    own += 1
+            total = (res.get("pagination") or {}).get("total")
+            if not items or (total is not None and (i + 1) * page >= total):
+                break
+            if pause:
+                time.sleep(pause)
+    os.replace(tmp, os.path.join(d, day + ".jsonl.gz"))
+    return {"day": day, "resources": n, "own": own, "seconds": int(time.time() - t0)}
+
+
+def bazaar_files(d: Optional[str] = None) -> Dict[str, Any]:
+    """Saved snapshot days on disk (the in-memory state resets on every restart)."""
+    d = d or BAZAAR_DIR
+    try:
+        days = sorted(f[:10] for f in os.listdir(d) if f.endswith(".jsonl.gz"))
+    except OSError:
+        days = []
+    return {"days_saved": len(days), "latest_saved_day": days[-1] if days else None}
+
+
+def _bazaar_due(ts: int) -> bool:
+    t = time.gmtime(ts)
+    return t.tm_hour == BAZAAR_HOUR_UTC and _BAZAAR_STATE["last_day"] != time.strftime("%Y-%m-%d", t)
+
+
+def _maybe_bazaar() -> None:
+    now = int(time.time())
+    if not _bazaar_due(now):
+        return
+    _BAZAAR_STATE["last_day"] = time.strftime("%Y-%m-%d", time.gmtime(now))
+    try:
+        r = bazaar_snapshot()
+        _BAZAAR_STATE.update(resources=r["resources"], own=r["own"], seconds=r["seconds"], error=None)
+    except Exception as exc:  # noqa: BLE001
+        _BAZAAR_STATE["error"] = str(exc)[:160]
+
+
+def _archive_loop() -> None:
+    time.sleep(60)
+    while True:
+        try:
+            archive_once()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            _maybe_bazaar()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            alert_watch_once()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(max(60, ARCHIVE_EVERY_SEC - (int(time.time()) % ARCHIVE_EVERY_SEC)))
+
+
+def start_archiver() -> None:
+    if ARCHIVE_ON:
+        threading.Thread(target=_archive_loop, name="archiver", daemon=True).start()
+
+
+if __name__ == "__main__":
+    if "--check" in sys.argv:
+        sys.exit(run_discovery_check())
+    _startup_warnings()
+    server = BoundedThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    start_archiver()
+    load_home_readings()
+    start_eu_refresher()
+    print("{} {} listening on 0.0.0.0:{} -> {}".format(SERVICE_NAME, VERSION, PORT, PAY_TO))
+    print("Facilitator: {}   Public URL: {}".format(FACILITATOR_BASE, PUBLIC_BASE_URL or "(unset)"))
+    print("Feeds: " + "  ".join(f["path"] for f in FEEDS))
+    server.serve_forever()
