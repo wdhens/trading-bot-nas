@@ -67,7 +67,15 @@ a{color:var(--g)}
 <label>Terugleververgoeding vast (EUR/kWh)<input id="ffi" type="number" step="0.005" value="0.005"></label>
 <label>Teruglever&shy;kosten dynamisch (EUR/kWh)<input id="dfee" type="number" step="0.005" value="0"></label>
 </div>
-<div class="kpi" id="cout"></div><div id="ctable"></div></section>
+<div class="kpi" id="cout"></div><div id="ctable"></div><div id="dynexp"><h3>Dynamisch met teruglevering tegen beursprijs per kwartier <span class="tag">9 maanden, 7 mrt tot 9 dec 2026</span></h3>
+<p class="note">Op een dynamisch contract is ook je teruglevering dynamisch: elk kwartier tegen de beursprijs van dat kwartier, minus kosten van de leverancier. De &euro;0,005 geldt alleen voor je huidige vaste contract. Hieronder is elk teruggeleverd kwartier zo geprijsd (3.321 kWh, gemiddeld &euro;0,048 per kWh).</p>
+<table><tr><th>Scenario</th><th>Dynamisch min vast, &euro;</th></tr>
+<tr><td>Teruglevering tegen beursprijs, geen leveranciers&shy;kosten, negatieve prijzen genegeerd</td><td>+133</td></tr>
+<tr><td>Idem, negatieve kwartieren tellen mee (887 kWh teruglevering in 1.617 kwartieren met negatieve prijs)</td><td>+158</td></tr>
+<tr><td>Plus leveranciers&shy;kosten op teruglevering van &euro;0,01 / &euro;0,02 / &euro;0,04 per kWh (bereik gekozen, niet gecontroleerd per leverancier)</td><td>+191 / +224 / +290</td></tr>
+<tr><td>Vast <b>met</b> thuisbatterij (3,3 kWh, zonne-overschot naar de avond): kosten &euro;557 in plaats van &euro;704</td><td>vergelijkingsbasis</td></tr>
+<tr><td>Dynamisch met dezelfde batterij, leveranciers&shy;kosten &euro;0 / &euro;0,02: kosten &euro;690 / &euro;742</td><td>+133 / +185</td></tr></table>
+<p class="note"><b>Wat drijft de +&euro;132?</b> De inkoop: dynamisch betaalt in deze periode ongeveer &euro;274 meer voor afname (vooral november +&euro;131 en december +&euro;52, met warmtepomp en weinig zon). De teruglevering levert op dynamisch ongeveer &euro;141 meer op dan de &euro;0,005 (daardoor niet &euro;274 maar &euro;132). De opslag van de leverancier telt ook mee: elke &euro;0,01 per kWh kost ongeveer &euro;33 over deze periode. Een batterij helpt op dynamisch iets meer (ongeveer &euro;172 tot &euro;186) dan op vast (&euro;148), maar keert de uitkomst niet. Deze simulatie gebruikt één cyclus per dag en 85% rendement: meer cycli zouden dynamisch iets helpen, een lager rendement juist niet. De uitkomst draait pas als de vaste terugleverkosten hoger zijn dan nu, of de winterprijzen lager.</p></div></section>
 
 <section id="ev"><h2>5. EV of je huidige auto houden</h2>
 <p>Een bestaande auto zonder afschrijvingsdruk is moeilijk te verslaan. Een EV wordt pas interessant bij veel kilometers, lage laadkosten en een lange gebruiksduur.</p>
@@ -143,4 +151,3 @@ runBattery();runContract();runEV();runFit();
 </script>
 </body>
 </html>
-

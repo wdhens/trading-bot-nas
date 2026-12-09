@@ -86,6 +86,13 @@ def build(d: dict) -> dict:
             v = base["battery_value_eur_year"]
             s["payback_years"] = round(d["battery_price"] / v, 1) if v > 0 else None
         out["scenarios"][name] = s
+    # Same method as the laptop's dynamic_export_battery.py (2026-12-09): on a dynamic contract every exported
+    # quarter-hour is priced at that quarter's spot minus a supplier fee, and negative-price quarters are charged.
+    out["dynamic_contract"] = {"export_pricing": "per quarter-hour at day-ahead spot minus supplier export fee",
+                               "supplier_fee_range_eur_kwh": [0.0, 0.04], "fee_range_verified": False,
+                               "negative_prices": "charged (export during negative quarters costs money)",
+                               "note": "This report values the battery on your contract inputs; a fixed versus dynamic "
+                                       "comparison needs quarter-hour meter data and is not part of this report."}
     out["assumptions"] = base["assumptions"] + [
         "sensitivity: buy price -/+ 0.03 EUR/kWh and 160/280 surplus days for low/high",
         "both export-fee scenarios shown: check whether your contract charges a tiered daily export fee"]

@@ -46,6 +46,10 @@ class EnergyRoutes(unittest.TestCase):
         self.assertIn("geen financieel advies", r["footer"]["text"])
         self.assertIn("handmatige", r["footer"]["refunds"])
         self.assertIn("Regeltabel gecontroleerd", r["html"])
+        dc = r["dynamic_contract"]   # same method as the laptop's dynamic_export_battery.py
+        self.assertEqual(dc["supplier_fee_range_eur_kwh"], [0.0, 0.04])
+        self.assertFalse(dc["fee_range_verified"])
+        self.assertIn("charged", dc["negative_prices"])
 
     def test_report_refuses_extra_or_personal_fields(self):
         self.assertIsNone(m.validate_battery_report(dict(Q, postcode=["1234AB"]))[0])
