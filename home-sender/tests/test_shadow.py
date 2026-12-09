@@ -73,3 +73,28 @@ class ContractTests(unittest.TestCase):
         note = sh.compare_note(st, t0 + 3600)
         self.assertIn("dynamic vs fixed", note)
         self.assertLess(st["cmp"]["dyn"], st["cmp"]["fixed"])
+
+
+class DailyTests(unittest.TestCase):
+    def test_optimise_day_battery_and_preheat(self):
+        hours = [{"h": h, "spot": 0.05 if h < 6 else (0.30 if 17 <= h <= 20 else 0.12), "imp": 0.6, "exp": 0.0,
+                  "hp_kwh": 0.5, "fixed": 0.16, "dyn": 0.1} for h in range(24)]
+        sav, ch, dis, pre = sh.optimise_day(hours)
+        self.assertGreater(sav, 0)
+        self.assertTrue(all(h < 6 for h in ch))
+        self.assertTrue(all(17 <= h <= 20 for h in dis))
+        self.assertTrue(pre and all(h < 6 for h in pre))
+        flat = [dict(x, spot=0.10) for x in hours]
+        self.assertEqual(sh.optimise_day(flat)[:3], (0.0, [], []))  # nothing pays on a flat day
+
+    def test_rollup_writes_daily_row(self):
+        d = tempfile.mkdtemp()
+        st = {"hours": {"2026-12-09": [{"h": h, "spot": 0.1, "imp": 0.5, "exp": 0.0, "hp_kwh": 0.0,
+                                         "fixed": 0.135, "dyn": 0.1} for h in range(24)]}}
+        with mock.patch.object(sh, "DAILY", os.path.join(d, "daily.csv")):
+            note = sh.daily_rollup(st, 1_796_860_800 + 3600)  # 2026-12-10 01:00 UTC
+        self.assertIn("day 2026-12-09 (24h logged): fixed 3.24 EUR, dynamic 2.40", note)
+        rows = open(os.path.join(d, "daily.csv")).read().splitlines()
+        self.assertEqual(rows[0] + "\n", sh.DAILY_HEADER)
+        self.assertTrue(rows[1].startswith("2026-12-09,3.24,2.40,2.40,0.84"))
+        self.assertNotIn("2026-12-09", st["hours"])
