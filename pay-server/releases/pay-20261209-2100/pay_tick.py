@@ -85,6 +85,7 @@ ENERGY_FILES = {
     "ev_scenario.py": "d0d3f9ad988a347ac6f79ca87576cad4a6e5361a1b43453a625f487cda37559e",
     "heat_hybrid.py": "ecc1d4beffb7edb89a791947229ac0ed0367ccb7f7c833951d5d253f2e4dddef",
     "p1_vs_dynamic.py": "f14c5d75b1333d1c16fadab7506c00fdc8c9e85633c4645bd29c5e1979a3a7dc",
+    "partners-approved.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
     "report_core.py": "43bc98ec6818d7b692f1b805f3b4353ca22c60f0c9b9706a61396623595f02db",
     "rules.json": "8bdaf6caa818044734474f6aae2750b2eb26aa8df9082ebd4372d23ca0476ddd",
     "rules.py": "ee74efebe308e09ec12d1cf7e76d684745e90e849bf5acbcfeebf30ad5d9fa3b",

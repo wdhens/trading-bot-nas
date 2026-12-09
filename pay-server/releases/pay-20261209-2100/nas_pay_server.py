@@ -4798,8 +4798,7 @@ HIDDEN_FEEDS = [
           "changes": [{"article": "Artikel 8.11", "change": "changed"}]}))
 ]
 # ─────────────────────────────────────────────────────────────
-# HOME ENERGY DECISIONS (3.43.0): built DARK. Nothing below answers until ENERGY_LIVE=1 is set in the NAS task,
-# which waits for the person's go-live OK. Logic lives in energy-calc/ next to this file (every file sha256-pinned
+# HOME ENERGY DECISIONS (3.43.0 built dark; 3.45.0 live after the person's review of the full demo). Logic lives in energy-calc/ next to this file (every file sha256-pinned
 # by pay_tick), so the paid report, the weekly card and the laptop share one engine.
 # Pre-publish rules (consolidation 2026-12-09): no personal data stored (yearly kWh only; partners give business
 # data, no e-mail); every report has rules version, sensitivity range and "schatting, geen advies"; both export-fee
@@ -4807,7 +4806,7 @@ HIDDEN_FEEDS = [
 # "Aanbevolen partner (betaald)" and appear only after a human approved them (KvK checked by hand) in the weekly
 # batch card -> energy-calc/partners-approved.json.
 # ─────────────────────────────────────────────────────────────
-ENERGY_LIVE = os.getenv("ENERGY_LIVE", "") == "1"
+ENERGY_LIVE = os.getenv("ENERGY_LIVE", "1") != "0"   # 3.45.0: LIVE (person approved go-live 2026-12-09 17:48 UTC); ENERGY_LIVE=0 switches it off
 ENERGY_DIR = os.getenv("ENERGY_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "energy-calc"))
 PARTNERS_PENDING = os.path.join(DATA_DIR, "partners-pending.json")
 PARTNER_LABEL = "Aanbevolen partner (betaald)"
@@ -4991,6 +4990,12 @@ HIDDEN_FEEDS += [
      "example": {"application_id": "3f2a9c1b7d4e", "status": "pending_review", "label": "Aanbevolen partner (betaald)"}},
 ]
 HIDDEN_FEEDS_BY_PATH = {f["path"]: f for f in HIDDEN_FEEDS}
+if ENERGY_LIVE:   # the paid report is listed for agents (catalog, llms.txt, openapi, Bazaar); partner-apply stays unlisted
+    _br = HIDDEN_FEEDS_BY_PATH.pop("/v1/battery-report")
+    HIDDEN_FEEDS = [f for f in HIDDEN_FEEDS if f is not _br]
+    _br.update(tier="premium", tags=["home-battery", "netherlands", "saldering", "net-metering", "energy"])
+    FEEDS.append(_br)
+    FEEDS_BY_PATH[_br["path"]] = _br
 FEEDS_BY_KEY = {f["key"]: f for f in FEEDS}
 for _dep in ("fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins"):
     assert _dep in FEEDS_BY_KEY, _dep
@@ -5380,7 +5385,7 @@ def _b64json(obj: Any) -> str:
 # 3.40.0 (own discoverability checklist applied): Bazaar search ranks on serviceName, tags and description. Top
 # hits use a route-specific serviceName (<=32 chars) and tags in the buyer's own words, so each route gets both.
 ROUTE_NAMES = {
-    "/v1/defi": "DeFi TVL", "/v1/ask": "Ask a Data Question", "/v1/home-solar": "Home Solar Output (beta)",
+    "/v1/battery-report": "Dutch Home Battery Report", "/v1/defi": "DeFi TVL", "/v1/ask": "Ask a Data Question", "/v1/home-solar": "Home Solar Output (beta)",
     "/v1/as-of": "Point-in-Time Data Record", "/v1/discoverability-checklist": "Agent Discoverability Checklist",
     "/v1/credit": "Prepaid Data Credit", "/v1/event-risk": "Crypto Event Calendar",
     "/v1/nl-energy": "Dutch Electricity Prices", "/v1/nl-energy-cost": "EV Charging Cost NL",
@@ -5400,6 +5405,7 @@ ROUTE_NAMES = {
     "/v1/dependency-risk": "Dependency Security Scan", "/v1/ns-trains": "Dutch Train Disruptions",
 }
 SEARCH_TAGS = {
+    "/v1/battery-report": ["home battery", "thuisbatterij", "net metering netherlands", "saldering", "battery payback"],
     "/v1/funding": ["funding rate", "crypto funding rate", "perp funding rate", "perpetual futures", "binance"],
     "/v1/fear-greed": ["fear and greed", "fear greed index", "crypto sentiment", "market sentiment", "crypto"],
     "/v1/defi": ["defi tvl", "tvl", "total value locked", "defi", "chains"],
@@ -6268,6 +6274,10 @@ def llms_txt() -> str:
               "- [Free MCP endpoint, Streamable HTTP]({}/mcp)".format(PUBLIC_BASE_URL) + ": tool get_data returns full answers (5 free per client, then credit_token)",
               "- [A2A agent card]({}/.well-known/agent-card.json)".format(PUBLIC_BASE_URL),
               "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
+              *(["- [Thuisbatterij na saldering (free Dutch calculator, runs in the browser)]({}/energie/thuisbatterij-na-saldering)".format(PUBLIC_BASE_URL),
+                 "- [Home energy demo, example household (battery, fixed vs dynamic contract, EV vs current car)]({}/energie/demo)".format(PUBLIC_BASE_URL),
+                 "- [Installer partners, paid listings labelled 'Aanbevolen partner (betaald)', human-approved]({}/partners)".format(PUBLIC_BASE_URL)]
+                if ENERGY_LIVE else []),
               "- [Install as an agent skill]({}/skill.md)".format(PUBLIC_BASE_URL),
               "- [Example agent: cheapest time to charge an EV or run appliances (EU/NL, x402, copyable)]({})".format(EXAMPLE_AGENT_URL),
               "- Charging: " + CHARGING_POLICY,

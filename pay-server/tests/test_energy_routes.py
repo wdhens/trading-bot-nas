@@ -10,7 +10,7 @@ TMP = tempfile.mkdtemp()
 
 
 def load(live):
-    os.environ.update(ENERGY_LIVE="1" if live else "", ENERGY_DIR=os.path.join(ROOT, "energy-calc"), PAY_DATA_DIR=TMP)
+    os.environ.update(ENERGY_LIVE="1" if live else "0", ENERGY_DIR=os.path.join(ROOT, "energy-calc"), PAY_DATA_DIR=TMP)
     sp = importlib.util.spec_from_file_location("nas_pay_server_energy_%d" % live, os.path.join(REL, "nas_pay_server.py"))
     m = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(m)
@@ -25,7 +25,18 @@ P = {"company": ["Voorbeeld Installatie BV"], "kvk": ["12345678"], "website": ["
 
 
 class EnergyRoutes(unittest.TestCase):
-    def test_dark_by_default(self):
+    def test_live_by_default_and_listed(self):
+        os.environ.pop("ENERGY_LIVE", None)
+        sp = importlib.util.spec_from_file_location("nas_pay_server_energy_default", os.path.join(REL, "nas_pay_server.py"))
+        d = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(d)
+        self.assertTrue(d.ENERGY_LIVE)
+        self.assertIn("/v1/battery-report", d.FEEDS_BY_PATH)
+        self.assertNotIn("/v1/partner-apply", d.FEEDS_BY_PATH)   # unlisted, linked from /partners and llms.txt
+        self.assertIn("/energie/demo", d.llms_txt())
+        self.assertEqual(d._partners_approved(), [])                 # nobody listed until a human approves
+
+    def test_off_switch(self):
         self.assertEqual(dark.validate_battery_report(Q), (None, "not live yet"))
         self.assertEqual(dark.validate_partner_apply(P), (None, "not live yet"))
         for path in ("/v1/battery-report", "/v1/partner-apply"):
