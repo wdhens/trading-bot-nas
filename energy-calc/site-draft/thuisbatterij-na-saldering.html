@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thuisbatterij na saldering: loont het? Gratis berekening</title>
+<meta name="description" content="Het saldeerregime stopt op 1 januari 2027. Bereken in je browser of een thuisbatterij nog loont, met een bandbreedte en wat het antwoord kan veranderen. Er verlaat geen data je apparaat.">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebApplication","name":"Thuisbatterij na saldering","applicationCategory":"FinanceApplication","operatingSystem":"Any","inLanguage":"nl","isAccessibleForFree":true,"description":"Schat de jaarwaarde en terugverdientijd van een thuisbatterij na het einde van de salderingsregeling."}
+</script>
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45;color:#1b1b1b}
+h1{font-size:1.6rem}label{display:block;margin:.6rem 0 .1rem;font-weight:600}
+small{display:block;color:#555;font-weight:400}input{width:100%;padding:.4rem;font-size:1rem;box-sizing:border-box}
+button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
+#out{background:#f3f6f4;border-radius:8px;padding:1rem;margin-top:1rem;display:none}
+.note{font-size:.9rem;color:#444}table{border-collapse:collapse}td,th{padding:.2rem .7rem;border-bottom:1px solid #ccc;text-align:left}
+</style>
+</head>
+<body>
+<h1>Thuisbatterij na saldering: loont het?</h1>
+<p>Vanaf 1 januari 2027 wordt teruggeleverde stroom niet meer weggestreept tegen je verbruik. Dit rekent uit wat een thuisbatterij nog oplevert. Vul wat je weet in; de standaardwaarden zijn gokjes.</p>
+<form id="f" onsubmit="return false">
+<label>Stroom die je per jaar afneemt (kWh)<small>Jaarverbruik van je energienota of meter</small><input id="imp" type="number" value="4000"></label>
+<label>Stroom die je per jaar teruglevert (kWh)<small>Teruglevering van je energienota of meter</small><input id="exp" type="number" value="3500"></label>
+<label>Wat je betaalt per afgenomen kWh (EUR, incl. btw)<small>Alles inclusief: levering, energiebelasting, btw</small><input id="buy" type="number" step="0.01" value="0.27"></label>
+<label>Wat je krijgt per teruggeleverde kWh, netto (EUR)<small>Na aftrek van terugleverkosten van je leverancier</small><input id="fi" type="number" step="0.001" value="0.005"></label>
+<label>Gebruikte batterijcapaciteit (kWh)<small>Bruikbaar, niet het typeplaatje</small><input id="cap" type="number" step="0.1" value="3.3"></label>
+<label>Rendement heen en terug<small>Meestal 0,85 tot 0,92</small><input id="eff" type="number" step="0.01" value="0.85"></label>
+<label>Dagen per jaar met zonne-overschot<small>Meestal 150 tot 250</small><input id="days" type="number" value="220"></label>
+<label>Prijs batterij inclusief installatie (EUR)<input id="price" type="number" value="1500"></label>
+<label>Heeft je leverancier een vaste teruglever&shy;vergoeding per dag die stijgt met de teruglevering?
+<small>Sommige leveranciers rekenen een vast bedrag per dag, gestaffeld op jaarlijkse teruglevering. Zo niet, kies 'nee'.</small>
+<select id="tiered"><option value="1">Ja, gestaffeld (sommige leveranciers doen dit)</option><option value="0">Nee</option></select></label>
+<button id="go">Bereken</button>
+</form>
+<div id="out"></div>
+<h2>Waar dit op rust</h2>
+<ul class="note">
+<li>Saldering stopt per 1 januari 2027; tot 2030 geldt een wettelijke ondergrens van 50% van de kale leveringsprijs voor teruglevering (<a href="https://www.rijksoverheid.nl/onderwerpen/energie-thuis/salderingsregeling">Rijksoverheid</a>, gecontroleerd 9 dec 2026).</li>
+<li>Leveranciers mogen alleen daadwerkelijk gemaakte kosten als terugleverkosten rekenen; de ACM houdt toezicht. Het bedrag per leverancier moet je zelf invullen.</li>
+<li>Het kabinet wil dubbele belasting op thuisbatterijen vanaf 2027 voorkomen, maar leveranciers hoeven dit niet toe te passen; vraag het na (<a href="https://www.rijksoverheid.nl/actueel/nieuws/2026/12/07/dubbele-belasting-thuisbatterijen-te-voorkomen-vanaf-2027">bron</a>).</li>
+<li>Dit is een schatting en geen financieel advies. Er wordt gerekend met jaargemiddelden; er is geen seizoensopslag en geen slijtagekosten meegenomen. Er verlaat geen data je browser.</li>
+</ul>
+<script>
+var TIERS=[[5,0],[1000,.13],[2000,.41],[3000,.69],[4000,.95],[5000,1.23],[1e12,1.51]];
+function feeYear(x,on){if(!on)return 0;for(var i=0;i<TIERS.length;i++)if(x<=TIERS[i][0])return TIERS[i][1]*365;return 0}
+function calc(p){
+  var shifted=Math.min(p.cap*p.days,p.exp);
+  var span=Math.min(1000,p.exp)||1;
+  var marg=(feeYear(p.exp,p.on)-feeYear(Math.max(0,p.exp-span),p.on))/span;
+  var self=p.buy+marg-p.fi;
+  var val=shifted*p.eff*p.buy-shifted*p.fi+(feeYear(p.exp,p.on)-feeYear(p.exp-shifted,p.on));
+  return {val:val,self:self,fee:feeYear(p.exp,p.on)};
+}
+function read(){var g=function(i){return parseFloat(document.getElementById(i).value)||0};
+  return {imp:g('imp'),exp:g('exp'),buy:g('buy'),fi:g('fi'),cap:g('cap'),eff:g('eff'),days:g('days'),price:g('price'),on:document.getElementById('tiered').value==='1'}}
+function eur(x){return '€'+Math.round(x).toLocaleString('nl-NL')}
+function pay(price,v){return v>0?(price/v).toFixed(1).replace('.',',')+' jaar':'nooit'}
+document.getElementById('go').onclick=function(){
+  var p=read(),b=calc(p);
+  var lo=calc(Object.assign({},p,{buy:p.buy-.03,days:Math.max(0,p.days-60)}));
+  var hi=calc(Object.assign({},p,{buy:p.buy+.03,days:p.days+60}));
+  var o=document.getElementById('out');o.style.display='block';
+  o.innerHTML='<h2>Uitkomst (schatting)</h2><table>'+
+   '<tr><th></th><th>Laag</th><th>Basis</th><th>Hoog</th></tr>'+
+   '<tr><td>Waarde batterij per jaar</td><td>'+eur(lo.val)+'</td><td><b>'+eur(b.val)+'</b></td><td>'+eur(hi.val)+'</td></tr>'+
+   '<tr><td>Terugverdientijd</td><td>'+pay(p.price,lo.val)+'</td><td><b>'+pay(p.price,b.val)+'</b></td><td>'+pay(p.price,hi.val)+'</td></tr></table>'+
+   '<p>Elke kWh die je zelf gebruikt in plaats van teruglevert is ongeveer <b>€'+b.self.toFixed(2).replace('.',',')+'</b> waard.'+
+   (p.on?' Je teruglever&shy;kosten zijn nu ongeveer '+eur(b.fee)+' per jaar; een batterij kan je naar een lagere staffel brengen.':'')+'</p>'+
+   '<h3>Wat zou dit antwoord veranderen?</h3><ul><li>Je werkelijke teruglevering en aantal zonnige dagen (meet het, gok het niet).</li>'+
+   '<li>Of je leverancier de dubbele belasting op batterijen toepast.</li><li>Een dynamisch contract: de batterij verdient dan ook aan prijsverschillen.</li>'+
+   '<li>Het werkelijke rendement en de slijtage van jouw batterij.</li></ul>'+
+   '<p class="note">Betrouwbaarheid: laag zolang je gokt, middel als je meterwaarden invult.</p>';
+};
+</script>
+</body>
+</html>

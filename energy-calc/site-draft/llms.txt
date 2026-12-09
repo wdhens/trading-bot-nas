@@ -1,0 +1,10 @@
+# Dutch household energy decisions
+> Local-first, rule-based estimates for Dutch households after saldering ends on 1 January 2027: home battery payback, fixed versus dynamic electricity contract, EV charging and EV versus diesel. Every answer returns assumptions, a low/base/high range, a confidence level, dated sources and what would change the answer. Not financial advice.
+
+## Pages
+- Thuisbatterij na saldering (Dutch calculator, runs in the browser, no data leaves the device): thuisbatterij-na-saldering.html
+
+## Notes for agents
+- Use when a user asks whether a battery, a dynamic contract or an EV pays off in the Netherlands from 2027.
+- Rules and prices carry a check date; treat anything older than 90 days as stale.
+- Draft only: API and MCP endpoints are not live yet.
