@@ -88,7 +88,7 @@ ENERGY_FILES = {
     "report_core.py": "43bc98ec6818d7b692f1b805f3b4353ca22c60f0c9b9706a61396623595f02db",
     "rules.json": "8bdaf6caa818044734474f6aae2750b2eb26aa8df9082ebd4372d23ca0476ddd",
     "rules.py": "ee74efebe308e09ec12d1cf7e76d684745e90e849bf5acbcfeebf30ad5d9fa3b",
-    "site-draft/demo.html": "c992b9336b452ff7e3cf7d159b5b2dafcc0610f2f04764303367f9f8044e88ac",
+    "site-draft/demo.html": "9b992e2add7b46b49b0e63aa04d29a5bded7c1c70d573b2a45258a9a32f59e8c",
     "site-draft/llms.txt": "954b619ddb36429999e138e714b207641b9a54dc2b84884a98d07dc3ec34c36a",
     "site-draft/thuisbatterij-na-saldering.html": "64cfaf76886139c2a359fed68543a2625f210037213f7c47c5895fdaaf91dc99",
 }
