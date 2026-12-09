@@ -849,3 +849,26 @@ class PaymentHeaderSizeTests(unittest.TestCase):
         m.attach_discovery(p, 2, f)
         self.assertEqual(p["resource"], dict({"url": "x"}, **m.resource_info(f)))
         self.assertIn("bazaar", p["extensions"])
+
+
+class StroomprijsPageTests(unittest.TestCase):
+    def test_page_renders_from_cached_feed(self):
+        import time as _t
+        now = int(_t.time()) // 3600 * 3600
+        rows = [{"readingDate": _t.strftime("%Y-%m-%dT%H:00:00Z", _t.gmtime(now + i * 3600)), "price": 0.1 + i / 100}
+                for i in range(-3, 20)]
+        data = m.nl_energy_summary(rows, None, now + 60)
+        orig = m._cached
+        m._cached = lambda key, ttl, builder: (data, {"age_sec": 0})
+        try:
+            page = m.stroomprijs_page()
+        finally:
+            m._cached = orig
+        self.assertIn("<h1>Stroomprijs vandaag</h1>", page)
+        self.assertIn("X-Trial: 1", page)
+        self.assertIn("CC BY 4.0", page)
+        self.assertIn("/v1/nl-energy", page)
+        self.assertIn("/stroomprijs-vandaag", m.llms_txt())
+
+    def test_402_trial_hint_only_where_trial_exists(self):
+        self.assertTrue(m.FEEDS_BY_PATH["/v1/discoverability-checklist"].get("no_trial"))
