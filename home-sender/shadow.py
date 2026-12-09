@@ -19,7 +19,8 @@ ASSUMPTIONS (env-overridable, echoed in the status line):
 
 Daily summary (person 2026-12-09): after each UTC day, one row in shadow-daily.csv and a STATUS line: the day's
 cost on the fixed contract, on a dynamic contract as the home ran, and on a dynamic contract WITH the optimiser:
-  battery: SHADOW_BAT_KWH usable (default 1.92, one Zendure AB2000 pack), SHADOW_BAT_KW max (0.8), round trip
+  battery: usable kWh = SHADOW_BAT_KWH if set, else packNum from the Zendure report x SHADOW_PACK_KWH (1.92),
+    else 3.3 (the person's SolarFlow 2400 AC with two packs); SHADOW_BAT_KW max (2.4), round trip
     SHADOW_BAT_EFF (0.85); charge in the cheapest hours, discharge in the dearest ones, never more than the home
     imported in that hour; only pairs that still pay after losses.
   heat pump: SHADOW_HP_SHIFT (0.3) of the day's heat-pump kWh moved from the dearest to the cheapest hours (pre-heat).
@@ -48,8 +49,16 @@ DYN_TAX = float(os.environ.get("SHADOW_DYN_TAX", "0.09161"))
 VAT = 1.21
 DAILY = os.path.join(DIR, "shadow-daily.csv")
 DAILY_HEADER = "day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,mode\n"
-BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH", "1.92"))
-BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "0.8"))
+PACK_KWH = float(os.environ.get("SHADOW_PACK_KWH", "1.92"))
+BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH") or 3.3)
+BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "2.4"))
+
+
+def battery_kwh(st):
+    if os.environ.get("SHADOW_BAT_KWH"):
+        return BAT_KWH
+    n = st.get("packs")
+    return round(n * PACK_KWH, 2) if n else BAT_KWH
 BAT_EFF = float(os.environ.get("SHADOW_BAT_EFF", "0.85"))
 HP_SHIFT = float(os.environ.get("SHADOW_HP_SHIFT", "0.3"))
 
@@ -58,13 +67,13 @@ def dyn_import_price(spot):
     return (spot + DYN_MARKUP + DYN_TAX) * VAT
 
 
-def optimise_day(hours):
+def optimise_day(hours, cap_kwh=None):
     """hours: list of {h, spot, imp, exp, hp_kwh}. Returns (saving_eur, charge_hours, discharge_hours, preheat_hours)."""
     if len(hours) < 12:
         return 0.0, [], [], []
     by_price = sorted(hours, key=lambda x: x["spot"])
     # battery: pair the cheapest charge hour with the dearest discharge hour while it pays after losses
-    room, saving, ch, dis = BAT_KWH, 0.0, [], []
+    room, saving, ch, dis = (cap_kwh or BAT_KWH), 0.0, [], []
     lo, hi = 0, len(by_price) - 1
     while room > 0.01 and lo < hi:
         c, d = by_price[lo], by_price[hi]
@@ -112,7 +121,7 @@ def daily_rollup(st, now):
         hours = hrs.pop(d)
         fixed = sum(x["fixed"] for x in hours)
         dyn = sum(x["dyn"] for x in hours)
-        sav, ch, dis, pre = optimise_day(hours)
+        sav, ch, dis, pre = optimise_day(hours, battery_kwh(st))
         opt = dyn - sav
         hh = lambda xs: "+".join("{:02d}".format(x) for x in xs)  # noqa: E731
         row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},shadow-only{}\n".format(
@@ -122,8 +131,8 @@ def daily_rollup(st, now):
             f.write(DAILY_HEADER if new else "")
             f.write(row)
         st["last_day"] = ("day {} ({}h logged): fixed {:.2f} EUR, dynamic {:.2f}, dynamic+optimiser {:.2f} "
-                          "(battery charge {} / discharge {} UTC, pre-heat {})").format(
-            d, len(hours), fixed, dyn, opt, hh(ch) or "-", hh(dis) or "-", hh(pre) or "-")
+                          "(battery {} kWh: charge {} / discharge {} UTC, pre-heat {})").format(
+            d, len(hours), fixed, dyn, opt, battery_kwh(st), hh(ch) or "-", hh(dis) or "-", hh(pre) or "-")
         note = st["last_day"]
     return note
 MAX_BYTES = 2_000_000  # ~1.5 years of hourly rows; then the oldest half is dropped
@@ -292,6 +301,11 @@ def main():
             raise RuntimeError("not found")
         z = get_json("http://{}/properties/report".format(zh))
         got["soc"] = num(find(z, "electricLevel"))
+        packs = find(z, "packNum")
+        if packs is None and isinstance(z.get("packData"), list):
+            packs = len(z["packData"])
+        if packs:
+            st["packs"] = int(packs)
         out, inp = find(z, "outputHomePower", "packOutputPower"), find(z, "gridInputPower", "outputPackPower")
         got["bat_w"] = num((float(out or 0) - float(inp or 0))) if (out is not None or inp is not None) else ""
     except Exception:  # noqa: BLE001

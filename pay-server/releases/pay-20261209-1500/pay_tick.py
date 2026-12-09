@@ -63,7 +63,7 @@ HOME = os.path.join(D, "home_sender.py")
 # Shadow run of a home energy optimiser (person-approved 2026-12-09): READ-ONLY GETs on P1, Zendure and Quatt,
 # one CSV row per hour in home-sender/shadow.csv with what it WOULD do. Never writes to a device.
 SHADOW_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/shadow.py"
-SHADOW_SHA256 = "9c55564f9de208d78a1df7c14b34bc3ada39e935623a2aaf11ede9ac88345a17"
+SHADOW_SHA256 = "84b9c6930399b3d02ac3cbfe8449d3f6dfbe1dbe8dac2eebb5b12fdaf1d57c47"
 SHADOW = os.path.join(D, "home_shadow.py")
 
 

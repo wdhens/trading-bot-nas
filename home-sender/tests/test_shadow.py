@@ -79,13 +79,18 @@ class DailyTests(unittest.TestCase):
     def test_optimise_day_battery_and_preheat(self):
         hours = [{"h": h, "spot": 0.05 if h < 6 else (0.30 if 17 <= h <= 20 else 0.12), "imp": 0.6, "exp": 0.0,
                   "hp_kwh": 0.5, "fixed": 0.16, "dyn": 0.1} for h in range(24)]
-        sav, ch, dis, pre = sh.optimise_day(hours)
+        sav, ch, dis, pre = sh.optimise_day(hours, 1.92)
         self.assertGreater(sav, 0)
         self.assertTrue(all(h < 6 for h in ch))
         self.assertTrue(all(17 <= h <= 20 for h in dis))
         self.assertTrue(pre and all(h < 6 for h in pre))
         flat = [dict(x, spot=0.10) for x in hours]
         self.assertEqual(sh.optimise_day(flat)[:3], (0.0, [], []))  # nothing pays on a flat day
+
+    def test_battery_from_pack_count(self):
+        with mock.patch.dict(os.environ, {"SHADOW_BAT_KWH": ""}):
+            self.assertEqual(sh.battery_kwh({"packs": 2}), 3.84)
+            self.assertEqual(sh.battery_kwh({}), sh.BAT_KWH)
 
     def test_rollup_writes_daily_row(self):
         d = tempfile.mkdtemp()
