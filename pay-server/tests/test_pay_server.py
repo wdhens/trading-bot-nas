@@ -839,6 +839,9 @@ class PaymentHeaderSizeTests(unittest.TestCase):
             self.assertLessEqual(len(h), m.PR_HEADER_MAX + 400, f["path"])
             back = json.loads(__import__("base64").b64decode(h))
             self.assertEqual(back["accepts"][0]["amount"], f["price"])
+            self.assertIn("bazaar", back.get("extensions", {}), f["path"])   # 3.42.3: validator needs it
+            self.assertIn("schema", back["extensions"]["bazaar"], f["path"])
+            self.assertEqual(back["extensions"]["bazaar"]["info"]["input"]["method"], "GET")
 
     def test_attach_discovery_restores_full_resource(self):
         f = m.FEEDS_BY_PATH["/v1/regime"]
