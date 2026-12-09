@@ -59,8 +59,9 @@ class Integration(T):
         self.assertFalse([p for p in paths if "nl-tax" in p])
         for doc in (json.dumps(A.openapi_doc()), A.llms_txt(), json.dumps(A.well_known_x402())):
             self.assertNotIn("nl-tax", doc)
-        self.assertEqual(sorted(A.HIDDEN_FEEDS_BY_PATH), ["/v1/nl-tax/changes", "/v1/nl-tax/parameters", "/v1/nl-tax/table"])
-        self.assertEqual({p.rsplit("/", 1)[1]: f["price"] for p, f in A.HIDDEN_FEEDS_BY_PATH.items()},
+        tax = {p: f for p, f in A.HIDDEN_FEEDS_BY_PATH.items() if "/nl-tax/" in p}   # 3.43.0 adds dark energy routes
+        self.assertEqual(sorted(tax), ["/v1/nl-tax/changes", "/v1/nl-tax/parameters", "/v1/nl-tax/table"])
+        self.assertEqual({p.rsplit("/", 1)[1]: f["price"] for p, f in tax.items()},
                          {"parameters": "3000", "table": "3000", "changes": "10000"})
 
     def test_hook_validates_before_payment(self):

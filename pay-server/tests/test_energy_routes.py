@@ -1,0 +1,77 @@
+"""3.43.0 home-energy routes: dark by default, pre-publish rules enforced (no personal data, footer, both outcomes,
+manual refunds, paid-partner label, human approval)."""
+import importlib.util, json, os, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+REL = os.environ.get("PAY_RELEASE_DIR") or os.path.join(
+    HERE, "..", "releases", json.load(open(os.path.join(HERE, "..", "latest.json")))["version"])
+TMP = tempfile.mkdtemp()
+
+
+def load(live):
+    os.environ.update(ENERGY_LIVE="1" if live else "", ENERGY_DIR=os.path.join(ROOT, "energy-calc"), PAY_DATA_DIR=TMP)
+    sp = importlib.util.spec_from_file_location("nas_pay_server_energy_%d" % live, os.path.join(REL, "nas_pay_server.py"))
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+m = load(True)
+dark = load(False)
+Q = {"import_kwh_year": ["4300"], "export_kwh_year": ["3500"], "battery_kwh_usable": ["3.3"], "feed_in": ["0.005"]}
+P = {"company": ["Voorbeeld Installatie BV"], "kvk": ["12345678"], "website": ["https://example.nl"],
+     "services": ["battery,solar"], "provinces": ["Utrecht"], "accepts_label": ["yes"]}
+
+
+class EnergyRoutes(unittest.TestCase):
+    def test_dark_by_default(self):
+        self.assertEqual(dark.validate_battery_report(Q), (None, "not live yet"))
+        self.assertEqual(dark.validate_partner_apply(P), (None, "not live yet"))
+        for path in ("/v1/battery-report", "/v1/partner-apply"):
+            self.assertNotIn(path, dark.FEEDS_BY_PATH)  # never in catalogs, llms.txt or openapi
+            for doc in (json.dumps(dark.openapi_doc()), dark.llms_txt(), json.dumps(dark.well_known_x402())):
+                self.assertNotIn(path, doc)
+
+    def test_report_has_footer_range_and_both_outcomes(self):
+        p, err = m.validate_battery_report(Q)
+        self.assertEqual(err, "")
+        r = m.build_battery_report(p)
+        self.assertEqual(set(r["scenarios"]), {"with_tiered_export_fee", "without_export_fee"})
+        b = r["scenarios"]["with_tiered_export_fee"]["battery_value_eur_year"]
+        self.assertLess(b["low"], b["base"])
+        self.assertLess(b["base"], b["high"])
+        self.assertAlmostEqual(b["base"], 257.89, places=2)   # same as golden test
+        self.assertTrue(r["footer"]["rules_version"])
+        self.assertIn("geen financieel advies", r["footer"]["text"])
+        self.assertIn("handmatige", r["footer"]["refunds"])
+        self.assertIn("Regeltabel gecontroleerd", r["html"])
+
+    def test_report_refuses_extra_or_personal_fields(self):
+        self.assertIsNone(m.validate_battery_report(dict(Q, postcode=["1234AB"]))[0])
+        self.assertIsNone(m.validate_battery_report(dict(Q, import_kwh_year=["999999"]))[0])
+
+    def test_partner_flow_label_and_human_approval(self):
+        self.assertIsNone(m.validate_partner_apply(dict(P, accepts_label=["no"]))[0])
+        self.assertIsNone(m.validate_partner_apply(dict(P, contact_email=["a@b.nl"]))[0])
+        self.assertIsNone(m.validate_partner_apply(dict(P, provinces=["Atlantis"]))[0])
+        p, err = m.validate_partner_apply(P)
+        self.assertEqual(err, "")
+        data = m.build_partner_apply(p)
+        self.assertEqual(data["label"], "Aanbevolen partner (betaald)")
+        self.assertFalse(os.path.exists(m.PARTNERS_PENDING))       # nothing stored before payment
+        m.partner_after_paid(p, {"transaction": "0xabc"}, data)
+        pend = m.partners_pending_public()
+        self.assertEqual(pend["count"], 1)
+        self.assertNotIn("tx", pend["pending"][0])
+        self.assertEqual(m.partners_public({})["count"], 0)          # not shown until a human approves
+        self.assertIsNone(m.validate_partner_apply(P)[0])            # duplicate refused before any charge
+        feed = m.HIDDEN_FEEDS_BY_PATH["/v1/partner-apply"]
+        self.assertTrue(feed["no_trial"] and feed["no_credit"])
+
+    def test_refund_is_a_request_type(self):
+        self.assertIn("refund", m.REQUEST_TYPES)
+
+
+if __name__ == "__main__":
+    unittest.main()
