@@ -26,8 +26,8 @@ cost on the fixed contract, on a dynamic contract as the home ran, and on a dyna
   heat pump: SHADOW_HP_SHIFT (0.3) of the day's heat-pump kWh moved from the dearest to the cheapest hours (pre-heat).
 A model, not a measurement: it says what the optimiser WOULD have done; nothing is switched.
 
-Electric hot-water boiler (person 2026-12-09): it sits behind a HomeWizard Energy Socket (BOILER_HOST, else the
-first socket with the local API on). Read only: GET /api/v1/data only, never PUT/switch. Hot water it makes
+Electric hot-water boiler (person 2026-12-09): it sits behind a HomeWizard Energy Socket (BOILER_HOST, default
+192.168.0.150). Read only: GET /api/v1/data only, never PUT/switch. Hot water it makes
 replaces gas: gas EUR SHADOW_GAS_EUR_M3 (1.284) / 9.8 kWh per m3 / SHADOW_GAS_EFF (0.9 gas boiler efficiency)
 = about EUR 0.146 per kWh of heat. Hourly "boiler" column: run when the home exports (solar surplus) or the dynamic
 import price is below that gas value. Daily: boiler kWh, gas it replaced, its value on the fixed contract as run,
@@ -257,9 +257,13 @@ def _probe_socket(ip):
 
 
 def boiler_host(st):
-    """The HomeWizard Energy Socket the boiler is on: BOILER_HOST, else the first socket with its local API on."""
-    if os.environ.get("BOILER_HOST"):
-        return None if os.environ["BOILER_HOST"].lower() == "off" else os.environ["BOILER_HOST"]
+    """The HomeWizard Energy Socket the boiler is on: BOILER_HOST (default 192.168.0.150, the person's boiler socket;
+    socket 2 feeds the battery, so the order is never trusted), 'auto' = first socket with its local API on."""
+    host = os.environ.get("BOILER_HOST", "192.168.0.150")
+    if host.lower() == "off":
+        return None
+    if host.lower() != "auto":
+        return host
     if st.get("boiler") or time.time() - st.get("boiler_probe", 0) < 86400:
         return st.get("boiler")
     st["boiler_probe"] = time.time()
