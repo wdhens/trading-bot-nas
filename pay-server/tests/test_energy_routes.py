@@ -106,3 +106,15 @@ class EnergyRoutes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlexSampleTests(unittest.TestCase):
+    def test_page_renders_with_credit_and_table(self):
+        h = m.flex_sample_page()
+        self.assertIn("<table>", h)
+        self.assertIn("CC BY 4.0", h)
+        self.assertIn("/flex-sample.json", h)
+        self.assertNotIn("**", h)
+
+    def test_listed_in_llms_txt(self):
+        self.assertIn("/flex-sample", m.llms_txt())
