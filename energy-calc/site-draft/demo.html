@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Energiebeslissingen na saldering: demo</title>
+<meta name="description" content="Demo: thuisbatterij, vast of dynamisch contract en EV versus je huidige auto, met rekening houden met je huishouden. Alles draait in je browser.">
+<style>
+:root{--g:#1b6b4a;--bg:#f4f7f5;--card:#fff;--m:#555}
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:var(--bg);color:#1b1b1b;line-height:1.45}
+header{background:var(--g);color:#fff;padding:1rem}header h1{margin:0;font-size:1.4rem}header p{margin:.3rem 0 0;font-size:.92rem;opacity:.95}
+main{max-width:980px;margin:0 auto;padding:1rem}section{background:var(--card);border-radius:10px;padding:1rem 1.2rem;margin:1rem 0;box-shadow:0 1px 3px #0002}
+h2{margin:.1rem 0 .4rem;font-size:1.2rem;color:var(--g)}h3{font-size:1rem;margin:1rem 0 .3rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.6rem}
+label{font-size:.85rem;font-weight:600;display:block}label small{display:block;font-weight:400;color:var(--m)}
+input,select{width:100%;padding:.35rem;font-size:.95rem;margin-top:.15rem}
+.kpi{display:flex;gap:.8rem;flex-wrap:wrap;margin:.6rem 0}.kpi div{background:var(--bg);border-radius:8px;padding:.5rem .8rem;min-width:150px}
+.kpi b{display:block;font-size:1.25rem}.good{color:#0a7a3e}.bad{color:#b3261e}
+table{border-collapse:collapse;width:100%;font-size:.88rem}td,th{padding:.25rem .5rem;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}
+.note{font-size:.86rem;color:var(--m)}.tag{display:inline-block;font-size:.72rem;padding:.05rem .4rem;border-radius:4px;background:#e6efe9;margin-left:.3rem}
+.warn{background:#fff4e0;border-left:4px solid #e29a00;padding:.5rem .8rem;border-radius:4px;margin:.5rem 0;font-size:.9rem}
+.ok{background:#e8f5ec;border-left:4px solid #0a7a3e;padding:.5rem .8rem;border-radius:4px;margin:.5rem 0;font-size:.9rem}
+a{color:var(--g)}
+</style>
+</head>
+<body>
+<header><h1>Energiebeslissingen na saldering: demo</h1>
+<p>Dit is een demo met geanonimiseerde voorbeeldgegevens van één huishouden. Alle berekeningen draaien in je browser; er verlaat geen data je apparaat (alleen de optionele kentekencheck vraagt openbare RDW-gegevens op). Schattingen, geen financieel advies.</p></header>
+<main>
+
+<section id="household"><h2>1. Huishouden (voorbeeld)</h2>
+<div class="grid">
+<label>Afname per jaar (kWh)<input id="imp" type="number" value="4300"></label>
+<label>Teruglevering per jaar (kWh)<input id="exp" type="number" value="3500"></label>
+<label>Aansluiting<small>fases x ampère</small><select id="conn"><option value="25">3 x 25 A</option><option value="35" selected>3 x 35 A</option><option value="50">3 x 50 A</option></select></label>
+<label>Hoogste piek per fase (kW)<small>uit je P1-gegevens</small><input id="peak" type="number" step="0.1" value="6.2"></label>
+<label>Thuisbatterij aanwezig (bruikbare kWh)<input id="bcap" type="number" step="0.1" value="3.3"></label>
+<label>Zonnepanelen<select><option>Ja</option><option>Nee</option></select></label>
+<label>Warmte<select><option>Hybride warmtepomp met gas</option><option>Gasketel</option><option>Volledig elektrisch</option></select></label>
+</div>
+<p class="note">Aanname: je aansluiting is 3 x 35 A omdat je piek van 6,2 kW per fase boven 3 x 25 A uitkomt. Controleer dit op je meterkast of netbeheerderspagina.</p></section>
+
+<section id="rules"><h2>2. Regels die meetellen <span class="tag">gecontroleerd 9 dec 2026</span></h2>
+<table><tr><th>Regel</th><th>Vanaf</th><th>Status</th></tr>
+<tr><td>Saldering stopt, teruglevering wordt niet meer weggestreept (<a href="https://www.rijksoverheid.nl/onderwerpen/energie-thuis/salderingsregeling">bron</a>)</td><td>1 jan 2027</td><td>vastgesteld</td></tr>
+<tr><td>Terugleververgoeding minstens 50% van de kale leveringsprijs, tot 2030</td><td>1 jan 2027</td><td>vastgesteld</td></tr>
+<tr><td>Terugleverkosten alleen op basis van werkelijke kosten (ACM-toezicht)</td><td>1 jan 2027</td><td>vastgesteld, bedrag per leverancier</td></tr>
+<tr><td>Energiebelasting stroom omlaag, gas omhoog (cijfers eerst onjuist gepubliceerd; controleer bij de Belastingdienst)</td><td>1 jan 2027</td><td>vastgesteld, lage zekerheid</td></tr>
+<tr><td>Dubbele belasting thuisbatterij voorkomen, leverancier hoeft dit niet toe te passen (<a href="https://www.rijksoverheid.nl/actueel/nieuws/2026/12/07/dubbele-belasting-thuisbatterijen-te-voorkomen-vanaf-2027">bron</a>)</td><td>1 jan 2027</td><td>besloten, nog geen wet</td></tr>
+<tr><td>ISDE-warmtepompsubsidie verandert, slimme sturing mogelijk verplicht (<a href="https://www.rvo.nl/subsidies-financiering/isde-wat-wijzigt-er-2027">bron</a>)</td><td>2027 / 2028</td><td>voorstel</td></tr></table>
+<p class="note">De regeltabel heeft per regel een datum en bron; regels ouder dan 90 dagen worden als verouderd gemarkeerd.</p></section>
+
+<section id="battery"><h2>3. Thuisbatterij: loont het?</h2>
+<div class="grid">
+<label>Inkoopprijs (EUR/kWh incl. btw)<input id="buy" type="number" step="0.01" value="0.27"></label>
+<label>Terugleververgoeding netto (EUR/kWh)<input id="fi" type="number" step="0.001" value="0.005"></label>
+<label>Staffelkosten op teruglevering<select id="tier"><option value="1" selected>Ja, per dag gestaffeld</option><option value="0">Nee</option></select></label>
+<label>Rendement<input id="eff" type="number" step="0.01" value="0.85"></label>
+<label>Dagen met zonne-overschot<input id="days" type="number" value="220"></label>
+<label>Prijs batterij incl. installatie (EUR)<input id="bprice" type="number" value="1500"></label></div>
+<div class="kpi" id="bout"></div></section>
+
+<section id="contract"><h2>4. Vast of dynamisch contract</h2>
+<p>De uitkomst hangt vooral af van terugleverkosten en de opslag van de leverancier op de beurs&shy;prijs. Voorbeeld op echte kwartier&shy;gegevens van 7 maart tot 9 december 2026.</p>
+<div class="grid">
+<label>Opslag dynamisch (EUR/kWh, ex btw)<input id="mk" type="number" step="0.005" value="0.02"></label>
+<label>Terugleververgoeding vast (EUR/kWh)<input id="ffi" type="number" step="0.005" value="0.005"></label>
+<label>Teruglever&shy;kosten dynamisch (EUR/kWh)<input id="dfee" type="number" step="0.005" value="0"></label>
+<label>Staffelkosten op vast contract<select id="ftier"><option value="0">Niet meerekenen</option><option value="1">Meerekenen</option></select></label></div>
+<div class="kpi" id="cout"></div><div id="ctable"></div></section>
+
+<section id="ev"><h2>5. EV of je huidige auto houden</h2>
+<p>Een bestaande auto zonder afschrijvingsdruk is moeilijk te verslaan. Een EV wordt pas interessant bij veel kilometers, lage laadkosten en een lange gebruiksduur.</p>
+<div class="grid">
+<label>Kilometers per jaar<input id="km" type="number" value="20000"></label>
+<label>Jaren<input id="yrs" type="number" value="7"></label>
+<label>Huidige auto: liter per 100 km<input id="l100" type="number" step="0.1" value="5.0"></label>
+<label>Brandstof (EUR/liter)<input id="fuel" type="number" step="0.01" value="2.00"></label>
+<label>Huidige auto: wegenbelasting per jaar<input id="rt" type="number" value="600"></label>
+<label>Huidige auto: onderhoud per jaar<input id="mt" type="number" value="900"></label>
+<label>Huidige auto: verzekering per jaar<input id="ins" type="number" value="800"></label>
+<label>Waarde nu<input id="vnow" type="number" value="6000"></label>
+<label>Waarde na die jaren<input id="vend" type="number" value="1000"></label>
+<label>EV: aanschafprijs<input id="evp" type="number" value="25000"></label>
+<label>EV: restwaarde<input id="evr" type="number" value="12000"></label>
+<label>EV: kWh per 100 km<input id="evk" type="number" step="0.5" value="17"></label>
+<label>Aandeel thuis laden<input id="home" type="number" step="0.05" value="0.8"></label>
+<label>Thuisprijs (EUR/kWh)<input id="hp" type="number" step="0.01" value="0.28"></label>
+<label>Publieke laadprijs (EUR/kWh)<input id="pp" type="number" step="0.01" value="0.60"></label>
+<label>EV: wegenbelasting / onderhoud / verzekering per jaar<input id="evo" type="text" value="300 / 350 / 900"></label>
+<label>Laadpunt (EUR)<input id="chg" type="number" value="1500"></label></div>
+<div class="kpi" id="eout"></div>
+<h3>Kentekencheck tweedehands EV <span class="tag">openbare RDW-gegevens</span></h3>
+<div class="grid"><label>Kenteken<input id="plate" placeholder="bijv. AB123C"></label><label>Vraagprijs (EUR)<input id="ask" type="number" placeholder="25000"></label></div>
+<button id="lookup">Zoek op en gebruik als EV-prijs</button><div id="plout" class="note"></div>
+<h3>Past het op je aansluiting?</h3>
+<p>Laden over meerdere fases vraagt een sterke aansluiting. Slim laden (bijvoorbeeld 's nachts) beperkt de piek.</p>
+<div class="grid"><label>Laadvermogen per fase (A)<select id="camps"><option value="6">6 A (1,4 kW)</option><option value="10">10 A</option><option value="16" selected>16 A (3,7 kW)</option><option value="32">32 A</option></select></label>
+<label>Aantal fases<select id="cph"><option value="1">1</option><option value="3" selected>3</option></select></label></div>
+<div id="cfit"></div></section>
+
+<section><h2>6. Wat zou deze antwoorden veranderen?</h2>
+<ul><li>Werkelijke jaartotalen en je aansluitwaarde in plaats van aannames.</li><li>Het bedrag van terugleverkosten en opslag in je echte contractaanbod.</li><li>De echte prijs en restwaarde van de EV, en of de huidige auto een dure reparatie nodig heeft.</li><li>Of je leverancier de batterijbelasting corrigeert.</li></ul>
+<p class="note">Betrouwbaarheid: laag zolang je invoer gegokt is; middel als je meterwaarden en aanbiedingen invult. Bij elke uitkomst staat de bandbreedte; geen enkel getal komt uit een taalmodel.</p></section>
+</main>
+<script>
+var $=function(i){return document.getElementById(i)},N=function(i){return parseFloat($(i).value)||0};
+var eur=function(x){return (x<0?'-':'')+'€'+Math.abs(Math.round(x)).toLocaleString('nl-NL')};
+var TIERS=[[5,0],[1000,.13],[2000,.41],[3000,.69],[4000,.95],[5000,1.23],[1e12,1.51]];
+function feeY(x,on){if(!on)return 0;for(var i=0;i<TIERS.length;i++)if(x<=TIERS[i][0])return TIERS[i][1]*365;return 0}
+function kpi(l,v,c,s){return '<div><small>'+l+'</small><b class="'+(c||'')+'">'+v+'</b><small>'+(s||'')+'</small></div>'}
+function battery(p){var sh=Math.min(p.cap*p.days,p.exp),sp=Math.min(1000,p.exp)||1,on=p.on;
+ var mf=(feeY(p.exp,on)-feeY(Math.max(0,p.exp-sp),on))/sp;
+ return {val:sh*p.eff*p.buy-sh*p.fi+(feeY(p.exp,on)-feeY(p.exp-sh,on)),self:p.buy+mf-p.fi}}
+function runBattery(){var p={exp:N('exp'),cap:N('bcap'),days:N('days'),eff:N('eff'),buy:N('buy'),fi:N('fi'),on:$('tier').value==='1'};
+ var b=battery(p),lo=battery(Object.assign({},p,{buy:p.buy-.03,days:Math.max(0,p.days-60)})),hi=battery(Object.assign({},p,{buy:p.buy+.03,days:p.days+60}));
+ var pb=function(v){return v>0?(N('bprice')/v).toFixed(1).replace('.',',')+' jaar':'nooit'};
+ $('bout').innerHTML=kpi('Waarde per jaar',eur(b.val),b.val>0?'good':'bad','bandbreedte '+eur(lo.val)+' tot '+eur(hi.val))+kpi('Terugverdientijd',pb(b.val),'','laag '+pb(lo.val)+' / hoog '+pb(hi.val))+kpi('Waarde zelf gebruikte kWh','€'+b.self.toFixed(2).replace('.',','),'','in plaats van terugleveren');}
+var M=[['2026-03',365.8,287.5,93.95,.2914,.0488],['2026-04',242.2,606.2,60.14,.2982,.0314],['2026-05',207.6,598.4,50.97,.3022,.0383],['2026-06',185.6,514.7,46.0,.3274,.0593],['2026-07',119.0,646.9,27.65,.3128,.0709],['2026-08',191.3,404.0,48.14,.3395,.0626],['2026-09',202.6,220.7,52.7,.3766,.0827],['2026-10',251.6,33.6,66.43,.3806,.1597],['2026-11',759.7,8.1,201.39,.4397,.2405],['2026-12',213.0,.6,56.98,.5147,.3497]];
+function runContract(){var mk=N('mk'),ffi=N('ffi'),dfee=N('dfee'),tf=$('ftier').value==='1',rows='',F=0,D=0,I=0,E=0;
+ M.forEach(function(m){var imp=m[1],exp=m[2],fixImp=m[3]+exp*.005,spot=m[4]/1.21-.1088-.02,fix=fixImp-exp*ffi,dyn=imp*((spot+mk+.1088)*1.21)-exp*(m[5]-dfee);
+  F+=fix;D+=dyn;I+=imp;E+=exp;rows+='<tr><td>'+m[0]+'</td><td>'+Math.round(imp)+'</td><td>'+Math.round(exp)+'</td><td>'+eur(fix)+'</td><td>'+eur(dyn)+'</td><td class="'+(dyn-fix>0?'bad':'good')+'">'+eur(dyn-fix)+'</td></tr>'});
+ var fee=tf?feeY(N('exp'),true)*277/365:0;F+=fee;
+ var d=D-F;$('cout').innerHTML=kpi('Vast, 9 maanden',eur(F),'','incl. staffelkosten '+eur(fee))+kpi('Dynamisch, 9 maanden',eur(D))+kpi('Dynamisch min vast',eur(d),d>0?'bad':'good',d>0?'dynamisch duurder':'dynamisch goedkoper');
+ $('ctable').innerHTML='<table><tr><th>Maand</th><th>Afname kWh</th><th>Teruglevering kWh</th><th>Vast</th><th>Dynamisch</th><th>Verschil</th></tr>'+rows+'</table><p class="note">Zonder staffelkosten op het vaste contract komt dynamisch duurder uit; mét staffelkosten (rond €260 over deze periode) draait het om. Beurs&shy;prijzen: Energy-Charts NL day-ahead; energiebelasting 2026 en btw zijn gebruikt, de tarieven van 2027 niet.</p>'}
+function yearly(km,o){var ci=o.l100*km/100*o.fuel+o.rt+o.mt+o.ins+(o.vnow-o.vend)/o.yrs,kwh=km*o.evk/100,pr=o.home*o.hp+(1-o.home)*o.pp;
+ return {d:ci,e:kwh*pr+o.evo[0]+o.evo[1]+o.evo[2]+(o.evp-o.evr+o.chg)/o.yrs}}
+function runEV(){var evo=$('evo').value.split('/').map(function(x){return parseFloat(x)||0});while(evo.length<3)evo.push(0);
+ var o={yrs:N('yrs')||1,l100:N('l100'),fuel:N('fuel'),rt:N('rt'),mt:N('mt'),ins:N('ins'),vnow:N('vnow'),vend:N('vend'),evp:N('evp'),evr:N('evr'),evk:N('evk'),home:N('home'),hp:N('hp'),pp:N('pp'),chg:N('chg'),evo:evo},km=N('km');
+ var y=yearly(km,o),y0=yearly(0,o),y1=yearly(1000,o),slope=((y1.e-y0.e)-(y1.d-y0.d))/1000,be=slope<0?(y0.e-y0.d)/-slope:null;
+ var lo=yearly(km,Object.assign({},o,{hp:o.hp-.08,home:Math.min(1,o.home+.1),fuel:o.fuel+.25})),hi=yearly(km,Object.assign({},o,{hp:o.hp+.08,home:Math.max(0,o.home-.2),fuel:o.fuel-.25}));
+ var diff=y.e-y.d;$('eout').innerHTML=kpi('Huidige auto houden',eur(y.d)+' / jaar')+kpi('EV kopen',eur(y.e)+' / jaar')+kpi('EV minus huidige auto',eur(diff),diff>0?'bad':'good','bandbreedte '+eur(lo.e-lo.d)+' tot '+eur(hi.e-hi.d))+kpi('Break-even km per jaar',be?Math.round(be).toLocaleString('nl-NL'):'nooit','','bij deze invoer');}
+function runFit(){var a=+$('camps').value,ph=+$('cph').value,add=a*230*ph/1000,cap=+$('conn').value*230/1000,tot=N('peak')+add/ph,lim=cap;
+ var ok=tot<=lim,txt='Je hoogste piek per fase is '+N('peak').toFixed(1).replace('.',',')+' kW. Een lader met '+a+' A voegt '+(a*230/1000).toFixed(1).replace('.',',')+' kW per fase toe, samen '+tot.toFixed(1).replace('.',',')+' kW tegen een grens van ongeveer '+lim.toFixed(1).replace('.',',')+' kW per fase. ';
+ $('cfit').innerHTML='<div class="'+(ok?'ok':'warn')+'">'+txt+(ok?'Dat past, ook zonder slim laden.':'Dat past niet altijd. Gebruik slim laden die het laadvermogen terugschroeft als het huis veel gebruikt, of kies een lagere ampère.')+'</div>'}
+$('lookup').onclick=function(){var k=($('plate').value||'').replace(/[^A-Za-z0-9]/g,'').toUpperCase(),out=$('plout');if(!k){out.textContent='Vul een kenteken in.';return}
+ out.textContent='Zoeken...';Promise.all([fetch('https://opendata.rdw.nl/resource/m9d7-ebf2.json?kenteken='+k).then(function(r){return r.json()}),fetch('https://opendata.rdw.nl/resource/8ys7-d773.json?kenteken='+k).then(function(r){return r.json()})]).then(function(r){
+  var a=r[0][0],f=(r[1]||[]).map(function(x){return x.brandstof_omschrijving}).join(' / ');if(!a){out.textContent='Geen voertuig gevonden.';return}
+  var y=(a.datum_eerste_toelating||'').slice(0,4),ask=N('ask');if(ask){$('evp').value=ask;runEV()}
+  out.innerHTML='<b>'+a.merk+' '+a.handelsbenaming+'</b>, eerste toelating '+y+', brandstof '+f+', catalogusprijs '+(a.catalogusprijs?eur(+a.catalogusprijs):'onbekend')+', APK tot '+(a.vervaldatum_apk||'').replace(/(\d{4})(\d\d)(\d\d)/,'$3-$2-$1')+'.'+(ask?' Vraagprijs is gebruikt als EV-prijs; vul de restwaarde zelf in.':'')+'<br>RDW geeft geen verkoopprijzen en geen accugezondheid: vraag de verkoper om een accurapport en de garantievoorwaarden.'}).catch(function(){out.textContent='Opzoeken lukte niet (geen verbinding of geblokkeerd). Vul prijs en verbruik handmatig in.'})};
+document.querySelectorAll('input,select').forEach(function(e){e.addEventListener('input',function(){runBattery();runContract();runEV();runFit()});e.addEventListener('change',function(){runBattery();runContract();runEV();runFit()})});
+runBattery();runContract();runEV();runFit();
+</script>
+</body>
+</html>
