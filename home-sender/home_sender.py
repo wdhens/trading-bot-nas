@@ -277,6 +277,19 @@ def _watts_from(url, j):
     raise KeyError("no production watts in " + url)
 
 
+def env_names_note(env):
+    """Return a short one-line note naming which settings the process sees, never values."""
+    keys = ["HOME_SOLAR_SOURCE", "HOME_SOLAR_KWP", "ENPHASE_EMAIL", "ENPHASE_PASSWORD", "ENVOY_TOKEN", "ENVOY_HOST"]
+    seen = [k for k in keys if str(env.get(k) or "").strip()]
+    missing = [k for k in keys if k not in seen]
+    similar = sorted(k for k in env if k not in keys
+                     and any(sub in k.lower() for sub in ("enphase", "envoy", "enlighten")))
+    parts = ["seen: " + ", ".join(sorted(seen)), "missing: " + ", ".join(sorted(missing))]
+    if similar:
+        parts.append("similar: " + ", ".join(similar))
+    return "; ".join(parts)
+
+
 def read_enphase(env, st):
     host = device_host(env, st, "envoy", "ENVOY_HOST")
     if not host:
@@ -312,7 +325,7 @@ def read_enphase(env, st):
         if src in ("none", "ENVOY_TOKEN") or attempt == 1:
             break
     if src == "none":
-        raise RuntimeError("Enphase gateway needs a token: ENPHASE_EMAIL/ENPHASE_PASSWORD not seen by the task")
+        raise RuntimeError("Enphase gateway needs a token; task env " + env_names_note(env))
     raise RuntimeError("Enphase gateway refused: " + last)
 
 
@@ -432,7 +445,7 @@ def tick(env=None, now=None, reader=None, sender=post, volt_reader=read_p1_volta
         w = (reader or READERS[src])(env, st)
         samples = samples + [max(0.0, float(w))]
     except Exception as e:  # noqa: BLE001 - a bad read never breaks the tick
-        note = "home solar: read failed ({})".format(str(e)[:100])
+        note = "home solar: read failed ({})".format(str(e)[:300])
     try:
         v = volt_reader(env, st) if volt_reader else None
         if v and 190 <= v <= 260:

@@ -58,7 +58,7 @@ LEDGER_SHA256 = "4b261ed648b7e8a364287a2e36cf9267d520359a891dbbb648af37a23eca570
 LEDGER_HOUR = int(os.environ.get("EDGE_LEDGER_HOUR", "13"))  # UTC; after 14:00 Amsterdam (D+1 prices known)
 LEDGER = os.path.join(D, "edge_ledger.py")
 HOME_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/home_sender.py"
-HOME_SHA256 = "43477ce5019ea7667e27d7e5efcbf325fbe23a33ed7d79d6125f3c0c02ac4bf0"
+HOME_SHA256 = "f077d93b0ab07e61b037c27153acaafe7d57f2982d99a52bfc660e047471ad5d"
 HOME = os.path.join(D, "home_sender.py")
 # Shadow run of a home energy optimiser (person-approved 2026-12-09): READ-ONLY GETs on P1, Zendure and Quatt,
 # one CSV row per hour in home-sender/shadow.csv with what it WOULD do. Never writes to a device.
@@ -349,7 +349,7 @@ def home_run(st):
     env = dict(os.environ, HOME_SENDER_DIR=os.path.join(D, "home-sender"), PORT=str(PORT))
     p = subprocess.run([PY, HOME], cwd=D, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150)
     lines = p.stdout.decode(errors="replace").strip().splitlines()
-    return (lines[-1] if lines else "home solar: rc {}".format(p.returncode))[:160]
+    return (lines[-1] if lines else "home solar: rc {}".format(p.returncode))[:340]
 
 
 def shadow_run(st, now):
@@ -376,7 +376,7 @@ def shadow_run(st, now):
     p = subprocess.run([PY, SHADOW], cwd=D, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     lines = p.stdout.decode(errors="replace").strip().splitlines()
     keep = [x[:300] for x in lines if x.startswith("shadow")][-2:]  # hourly line + daily summary line
-    return "\n".join(keep) if keep else (lines[-1] if lines else "shadow: rc {}".format(p.returncode))[:160]
+    return "\n".join(keep) if keep else (lines[-1] if lines else "shadow: rc {}".format(p.returncode))[:340]
 
 
 def energy_run(st, now):
@@ -416,7 +416,7 @@ def energy_run(st, now):
     if os.path.exists(card):
         with open(card, "rb") as f, open(os.path.join(D, "energy-weekly-card.md"), "wb") as g:
             g.write(f.read())
-    return "energy weekly {}: {}".format(week, (lines[-1] if lines else "rc {}".format(p.returncode))[:160])
+    return "energy weekly {}: {}".format(week, (lines[-1] if lines else "rc {}".format(p.returncode))[:340])
 
 
 def listing_check():
