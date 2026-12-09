@@ -38,7 +38,7 @@ class ShadowTests(unittest.TestCase):
             if "properties/report" in url:
                 return {"properties": {"electricLevel": 64, "outputHomePower": 300, "gridInputPower": 0}}
             return {"hp1": {"power": 950, "temperatureOutside": 4.2}}
-        env = {"HOME_SENDER_DIR": d, "HOME_P1_HOST": "10.0.0.2", "ZENDURE_HOST": "10.0.0.3"}
+        env = {"HOME_SENDER_DIR": d, "HOME_P1_HOST": "10.0.0.2", "ZENDURE_HOST": "10.0.0.3", "BOILER_HOST": "10.0.0.4"}
         with mock.patch.dict(os.environ, env), mock.patch.object(sh, "DIR", d), \
                 mock.patch.object(sh, "CSV", os.path.join(d, "shadow.csv")), \
                 mock.patch.object(sh, "STATE", os.path.join(d, "s.json")), mock.patch.object(sh, "get_json", fake):
@@ -47,7 +47,7 @@ class ShadowTests(unittest.TestCase):
         lines = open(os.path.join(d, "shadow.csv")).read().splitlines()
         self.assertEqual(lines[0] + "\n", sh.HEADER)
         self.assertEqual(len(lines), 3)
-        self.assertLess(len(lines[2]), 150)
+        self.assertLess(len(lines[2]), 170)
         self.assertNotEqual(lines[2].split(",")[12], "")  # second run prices the meter delta
         self.assertTrue(lines[1].endswith(",hold,shadow-only") or "shadow-only" in lines[1])
         self.assertIn(",64,300,950,4.2,", lines[1])
@@ -103,3 +103,20 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(rows[0] + "\n", sh.DAILY_HEADER)
         self.assertTrue(rows[1].startswith("2026-12-09,3.24,2.40,2.40,0.84"))
         self.assertNotIn("2026-12-09", st["hours"])
+
+
+class BoilerTests(unittest.TestCase):
+    def test_decision(self):
+        self.assertEqual(sh.boiler_decision(0.20, -900), "run(surplus)")
+        self.assertEqual(sh.boiler_decision(-0.01, 300), "run(cheap)")  # (-0.01+0.11161)*1.21 < 0.146
+        self.assertEqual(sh.boiler_decision(0.15, 300), "off")
+
+    def test_day_value(self):
+        hours = [{"h": h, "spot": 0.10, "imp": 0.5, "exp": 1.0 if 11 <= h <= 13 else 0.0,
+                  "boiler_kwh": 2.0 if h == 7 else 0.0} for h in range(24)]
+        kwh, m3, vf, vd, used = sh.boiler_day(hours)
+        self.assertEqual((kwh, m3), (2.0, round(2 / 9.8 / 0.9, 2)))
+        self.assertAlmostEqual(vf, round(2 * sh.GAS_EUR_KWH_HEAT - 2 * 0.27, 2))
+        self.assertGreater(vd, vf)          # steering into the solar hours beats running at 07:00 on fixed
+        self.assertEqual(used, [11, 12])
+        self.assertEqual(sh.boiler_day([dict(x, boiler_kwh=0.0) for x in hours])[0], 0.0)

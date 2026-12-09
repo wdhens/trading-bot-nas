@@ -25,6 +25,13 @@ cost on the fixed contract, on a dynamic contract as the home ran, and on a dyna
     imported in that hour; only pairs that still pay after losses.
   heat pump: SHADOW_HP_SHIFT (0.3) of the day's heat-pump kWh moved from the dearest to the cheapest hours (pre-heat).
 A model, not a measurement: it says what the optimiser WOULD have done; nothing is switched.
+
+Electric hot-water boiler (person 2026-12-09): it sits behind a HomeWizard Energy Socket (BOILER_HOST, else the
+first socket with the local API on). Read only: GET /api/v1/data only, never PUT/switch. Hot water it makes
+replaces gas: gas EUR SHADOW_GAS_EUR_M3 (1.284) / 9.8 kWh per m3 / SHADOW_GAS_EFF (0.9 gas boiler efficiency)
+= about EUR 0.146 per kWh of heat. Hourly "boiler" column: run when the home exports (solar surplus) or the dynamic
+import price is below that gas value. Daily: boiler kWh, gas it replaced, its value on the fixed contract as run,
+and on a dynamic contract with the same kWh moved to surplus/cheapest hours.
 """
 import concurrent.futures
 import json
@@ -41,14 +48,18 @@ STATE = os.path.join(DIR, "shadow-state.json")
 HS_STATE = os.path.join(DIR, "state.json")
 PRICES = os.environ.get("SHADOW_PRICE_URL", "https://api.energy-charts.info/price?bzn=NL")
 HEADER = ("utc,price_eur_kwh,rank_pct,grid_w,bat_soc_pct,bat_w,hp_w,outside_c,would_do,"
-          "imp_kwh,exp_kwh,fixed_eur,dyn_eur,mode\n")
+          "imp_kwh,exp_kwh,fixed_eur,dyn_eur,boiler_w,boiler,mode\n")
+GAS_EUR_M3 = float(os.environ.get("SHADOW_GAS_EUR_M3", "1.284"))
+GAS_EFF = float(os.environ.get("SHADOW_GAS_EFF", "0.9"))
+GAS_EUR_KWH_HEAT = GAS_EUR_M3 / 9.8 / GAS_EFF
 FIX_IMP = float(os.environ.get("SHADOW_FIXED_IMPORT", "0.27"))
 FIX_EXP = float(os.environ.get("SHADOW_FIXED_EXPORT", "0.005"))
 DYN_MARKUP = float(os.environ.get("SHADOW_DYN_MARKUP", "0.02"))
 DYN_TAX = float(os.environ.get("SHADOW_DYN_TAX", "0.09161"))
 VAT = 1.21
 DAILY = os.path.join(DIR, "shadow-daily.csv")
-DAILY_HEADER = "day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,mode\n"
+DAILY_HEADER = ("day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,"
+                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,mode\n")
 PACK_KWH = float(os.environ.get("SHADOW_PACK_KWH", "1.92"))
 BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH") or 3.3)
 BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "2.4"))
@@ -111,6 +122,44 @@ def optimise_day(hours, cap_kwh=None):
     return round(saving, 3), sorted(ch), sorted(dis), sorted(pre)
 
 
+def boiler_decision(price, grid_w):
+    if grid_w != "" and grid_w is not None and float(grid_w) < -200:
+        return "run(surplus)"
+    if price is not None and dyn_import_price(price) < GAS_EUR_KWH_HEAT:
+        return "run(cheap)"
+    return "off"
+
+
+def boiler_day(hours):
+    """(kwh, gas m3 saved, value fixed as run, value dynamic optimised, hours used). Value = gas avoided - power cost."""
+    kwh = sum(x.get("boiler_kwh", 0.0) for x in hours)
+    if kwh <= 0.01:
+        return 0.0, 0.0, 0.0, 0.0, []
+    gas = kwh * GAS_EUR_KWH_HEAT
+    # as run on the fixed contract: own-solar kWh cost the forgone export price, the rest the import price
+    cost_fixed = sum(min(x.get("boiler_kwh", 0.0), x["exp"]) * FIX_EXP
+                     + max(0.0, x.get("boiler_kwh", 0.0) - x["exp"]) * FIX_IMP for x in hours)
+    # optimised on a dynamic contract: fill surplus hours first (forgone spot), then the cheapest hours
+    left, cost_dyn, used = kwh, 0.0, []
+    for x in sorted(hours, key=lambda x: -x["exp"]):
+        if left <= 0 or x["exp"] <= 0.05:
+            break
+        k = min(left, x["exp"])
+        cost_dyn += k * x["spot"]
+        left -= k
+        used.append(x["h"])
+    power = float(os.environ.get("SHADOW_BOILER_KW", "2.0"))
+    for x in sorted(hours, key=lambda x: x["spot"]):
+        if left <= 0:
+            break
+        k = min(left, power)
+        cost_dyn += k * dyn_import_price(x["spot"])
+        left -= k
+        used.append(x["h"])
+    return round(kwh, 2), round(kwh / 9.8 / GAS_EFF, 2), round(gas - cost_fixed, 2), round(gas - cost_dyn, 2), \
+        sorted(set(used))
+
+
 def daily_rollup(st, now):
     """When the UTC day changed, summarise the finished day. Returns the STATUS text or ''."""
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
@@ -123,9 +172,11 @@ def daily_rollup(st, now):
         dyn = sum(x["dyn"] for x in hours)
         sav, ch, dis, pre = optimise_day(hours, battery_kwh(st))
         opt = dyn - sav
+        bk, bm3, bvf, bvd, bh = boiler_day(hours)
         hh = lambda xs: "+".join("{:02d}".format(x) for x in xs)  # noqa: E731
-        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},shadow-only{}\n".format(
-            d, fixed, dyn, opt, fixed - opt, hh(ch), hh(dis), hh(pre), "" if len(hours) >= 20 else "(partial day)")
+        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},shadow-only{}\n".format(
+            d, fixed, dyn, opt, fixed - opt, hh(ch), hh(dis), hh(pre), bk, bm3, bvf, bvd, hh(bh),
+            "" if len(hours) >= 20 else "(partial day)")
         new = not os.path.exists(DAILY)
         with open(DAILY, "a") as f:
             f.write(DAILY_HEADER if new else "")
@@ -133,6 +184,9 @@ def daily_rollup(st, now):
         st["last_day"] = ("day {} ({}h logged): fixed {:.2f} EUR, dynamic {:.2f}, dynamic+optimiser {:.2f} "
                           "(battery {} kWh: charge {} / discharge {} UTC, pre-heat {})").format(
             d, len(hours), fixed, dyn, opt, battery_kwh(st), hh(ch) or "-", hh(dis) or "-", hh(pre) or "-")
+        if bk:
+            st["last_day"] += "; boiler {} kWh = {} m3 gas saved, worth {:+.2f} EUR as run (fixed), {:+.2f} if " \
+                              "steered on dynamic (hours {})".format(bk, bm3, bvf, bvd, hh(bh) or "-")
         note = st["last_day"]
     return note
 MAX_BYTES = 2_000_000  # ~1.5 years of hourly rows; then the oldest half is dropped
@@ -192,6 +246,29 @@ def _probe_zendure(ip):
         return ip if isinstance(j, dict) and find(j, "electricLevel") is not None else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _probe_socket(ip):
+    try:
+        j = get_json("http://{}/api".format(ip), timeout=1.5)
+        return ip if str(j.get("product_type", "")).upper().startswith("HWE-SKT") else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def boiler_host(st):
+    """The HomeWizard Energy Socket the boiler is on: BOILER_HOST, else the first socket with its local API on."""
+    if os.environ.get("BOILER_HOST"):
+        return None if os.environ["BOILER_HOST"].lower() == "off" else os.environ["BOILER_HOST"]
+    if st.get("boiler") or time.time() - st.get("boiler_probe", 0) < 86400:
+        return st.get("boiler")
+    st["boiler_probe"] = time.time()
+    with concurrent.futures.ThreadPoolExecutor(48) as ex:
+        for ip in ex.map(_probe_socket, ["{}.{}".format(_subnet(), i) for i in range(1, 255)]):
+            if ip:
+                st["boiler"] = ip
+                break
+    return st.get("boiler")
 
 
 def zendure_host(st):
@@ -316,23 +393,41 @@ def main():
         got["out_c"] = num(find(q, "temperatureOutside", "outsideTemperature"), 1)
     except Exception:  # noqa: BLE001
         miss.append("quatt")
+    bh = boiler_host(st)
+    if bh:
+        try:
+            bd = get_json("http://{}/api/v1/data".format(bh))
+            got["boiler_w"] = num(bd.get("active_power_w"))
+            got["boiler_total"] = float(bd.get("total_power_import_kwh") or 0.0)
+        except Exception:  # noqa: BLE001
+            miss.append("boiler")
+    else:
+        miss.append("boiler")
     price = got.get("price")
     would = decide(price, got.get("rank"), got.get("soc", ""))
     cmp = None
     if price is not None and "imp_total" in got:
         cmp = compare_update(st, now, got["imp_total"], got["exp_total"], rows)
     imp, exp, fixed, dyn = cmp if cmp else ("", "", "", "")
+    boiler_kwh = 0.0
+    if "boiler_total" in got:
+        prev = st.get("boiler_total")
+        if prev is not None and 0 <= got["boiler_total"] - prev < 10:
+            boiler_kwh = round(got["boiler_total"] - prev, 3)
+        st["boiler_total"] = got["boiler_total"]
     daily_rollup(st, now)
     if cmp:
         hp_kwh = max(0.0, float(got.get("hp_w") or 0)) / 1000.0
         last_ts = now - 3600
         st.setdefault("hours", {}).setdefault(time.strftime("%Y-%m-%d", time.gmtime(last_ts)), []).append(
             {"h": int(time.strftime("%H", time.gmtime(last_ts))), "spot": round(price_at(rows, last_ts) or price, 5),
-             "imp": imp, "exp": exp, "hp_kwh": round(hp_kwh, 3), "fixed": fixed, "dyn": dyn})
+             "imp": imp, "exp": exp, "hp_kwh": round(hp_kwh, 3), "fixed": fixed, "dyn": dyn,
+             "boiler_kwh": boiler_kwh})
     row = ",".join(str(x) for x in (
         time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now)), "" if price is None else round(price, 4),
         got.get("rank", ""), got.get("grid_w", ""), got.get("soc", ""), got.get("bat_w", ""),
-        got.get("hp_w", ""), got.get("out_c", ""), would, imp, exp, fixed, dyn, "shadow-only")) + "\n"
+        got.get("hp_w", ""), got.get("out_c", ""), would, imp, exp, fixed, dyn, got.get("boiler_w", ""),
+        boiler_decision(price, got.get("grid_w", "")), "shadow-only")) + "\n"
     if os.path.exists(CSV):
         with open(CSV) as f:
             first = f.readline()
