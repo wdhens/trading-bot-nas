@@ -32,7 +32,7 @@ def rules_meta() -> dict:
 
 def validate(params: dict):
     """-> (inputs, '') or (None, error). Unknown keys are refused so nothing else can be sent in."""
-    allowed = set(LIMITS) | set(OPTIONAL)
+    allowed = set(LIMITS) | set(OPTIONAL) | {"feed_in_is_net"}
     extra = set(params) - allowed
     if extra:
         return None, "unknown parameter(s): {}".format(sorted(extra))
@@ -49,6 +49,12 @@ def validate(params: dict):
         if not lo <= v <= hi:
             return None, "{} must be between {} and {}".format(k, lo, hi)
         d[k] = v
+    net = str(params.get("feed_in_is_net", "")).strip().lower()
+    net = {"true": "yes", "false": "no"}.get(net, net)
+    if net not in ("", "yes", "no"):
+        return None, "feed_in_is_net must be yes or no"
+    if net:
+        d["feed_in_is_net"] = net == "yes"
     return d, ""
 
 
@@ -57,7 +63,7 @@ def _run(d: dict, tiered_fee: bool, **over) -> dict:
          "battery_kwh_usable": d["battery_kwh_usable"], "measured": True}
     if "buy_price" in d:
         x["buy_price"] = d["buy_price"]
-    if "feed_in" in d:
+    if "feed_in" in d:  # feed_in_is_net only picks the verdict; both scenarios are always computed
         x["feed_in_tiers"] = [[calc.INF, d["feed_in"]]]
     if not tiered_fee:
         x["export_fee_tiers"] = [[calc.INF, 0.0]]
@@ -83,7 +89,16 @@ def build(d: dict) -> dict:
     out["assumptions"] = base["assumptions"] + [
         "sensitivity: buy price -/+ 0.03 EUR/kWh and 160/280 surplus days for low/high",
         "both export-fee scenarios shown: check whether your contract charges a tiered daily export fee"]
-    out["verdict"] = "depends on your contract: compare the two scenarios"
+    net = d.get("feed_in_is_net")
+    if net is True:     # a net feed-in rate already contains any export fee (laptop engine, person 2026-12-09)
+        out["applies"] = "without_export_fee"
+        out["verdict"] = "your feed-in rate is net of export fees: use the scenario without_export_fee"
+    elif net is False:
+        out["applies"] = "with_tiered_export_fee"
+        out["verdict"] = "your contract charges a tiered export fee on top: use the scenario with_tiered_export_fee"
+    else:
+        out["applies"] = None
+        out["verdict"] = "depends on your contract: compare the two scenarios (send feed_in_is_net=yes|no to pick one)"
     out["footer"] = {"text": FOOTER, "refunds": REFUNDS,
                      "rules_version": out["rules"]["table_checked"], "engine_version": ENGINE_VERSION}
     return out

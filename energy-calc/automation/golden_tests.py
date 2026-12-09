@@ -12,6 +12,9 @@ CASES = [
     ("battery 3.3kWh, feed-in 0.005", lambda: calc.post_saldering(
         {"import_kwh_year": 4000, "export_kwh_year": 3500, "battery_kwh_usable": 3.3,
          "feed_in_tiers": [[calc.INF, 0.005]]})["battery_value_eur_year"], 257.89),
+    ("battery 3.3kWh, 0.005 NET (no extra fee)", lambda: calc.post_saldering(
+        {"import_kwh_year": 4000, "export_kwh_year": 3500, "battery_kwh_usable": 3.3,
+         "feed_in_tiers": [[calc.INF, 0.005]], "export_fee_tiers": [[calc.INF, 0.0]]})["battery_value_eur_year"], 163.0),
     ("self-consumed kWh value at 0.005 feed-in", lambda: calc.post_saldering(
         {"import_kwh_year": 4000, "export_kwh_year": 3500, "feed_in_tiers": [[calc.INF, 0.005]]})["value_per_self_consumed_kwh"], 0.36),
     ("export fee at 3500 kWh export", lambda: calc.post_saldering({"export_kwh_year": 3500})["export_fee_eur_year"], 346.75),

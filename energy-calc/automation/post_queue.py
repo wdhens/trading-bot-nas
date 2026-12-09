@@ -27,7 +27,7 @@ def candidates():
         out.append((f"Nog {days} dagen tot het einde van de salderingsregeling. Wat levert een thuisbatterij daarna op? Reken het zelf na", {days}))
     for imp, exp, bat in HOUSES:
         r = calc.post_saldering({"import_kwh_year": imp, "export_kwh_year": exp, "battery_kwh_usable": bat,
-                                 "feed_in_tiers": [[calc.INF, 0.005]]})
+                                 "feed_in_tiers": [[calc.INF, 0.005]], "export_fee_tiers": [[calc.INF, 0.0]]})  # 0.005 is NET of fee (user confirmed)
         v = round(r["battery_value_eur_year"])
         out.append((f"Huishouden met {imp} kWh afname, {exp} kWh teruglevering en een batterij van {bat} kWh: "
                     f"ongeveer {v} euro per jaar waarde na saldering", {imp, exp, bat, v}))

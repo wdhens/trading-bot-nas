@@ -54,7 +54,7 @@ a{color:var(--g)}
 <div class="grid">
 <label>Inkoopprijs (EUR/kWh incl. btw)<input id="buy" type="number" step="0.01" value="0.27"></label>
 <label>Terugleververgoeding netto (EUR/kWh)<input id="fi" type="number" step="0.001" value="0.005"></label>
-<label>Staffelkosten op teruglevering<select id="tier"><option value="1" selected>Ja, per dag gestaffeld</option><option value="0">Nee</option></select></label>
+<label>Staffelkosten op teruglevering<select id="tier"><option value="1">Ja, per dag gestaffeld</option><option value="0" selected>Nee (je netto-vergoeding bevat die al)</option></select></label>
 <label>Rendement<input id="eff" type="number" step="0.01" value="0.85"></label>
 <label>Dagen met zonne-overschot<input id="days" type="number" value="220"></label>
 <label>Prijs batterij incl. installatie (EUR)<input id="bprice" type="number" value="1500"></label></div>
@@ -74,20 +74,20 @@ a{color:var(--g)}
 <div class="grid">
 <label>Kilometers per jaar<input id="km" type="number" value="15000"></label>
 <label>Jaren<input id="yrs" type="number" value="7"></label>
-<label>Huidige auto: liter per 100 km<input id="l100" type="number" step="0.1" value="5.0"></label>
+<label>Huidige auto (benzine-hybride): liter per 100 km<input id="l100" type="number" step="0.1" value="4.8"></label>
 <label>Brandstof (EUR/liter)<input id="fuel" type="number" step="0.01" value="2.00"></label>
-<label>Huidige auto: wegenbelasting per jaar<input id="rt" type="number" value="600"></label>
+<label>Huidige auto: wegenbelasting per jaar<input id="rt" type="number" value="900"></label>
 <label>Huidige auto: onderhoud per jaar<input id="mt" type="number" value="900"></label>
 <label>Huidige auto: verzekering per jaar<input id="ins" type="number" value="800"></label>
-<label>Waarde nu<input id="vnow" type="number" value="6000"></label>
-<label>Waarde na die jaren<input id="vend" type="number" value="1000"></label>
+<label>Waarde nu<input id="vnow" type="number" value="4000"></label>
+<label>Waarde na die jaren<input id="vend" type="number" value="500"></label>
 <label>EV: aanschafprijs<input id="evp" type="number" value="25000"></label>
 <label>EV: restwaarde<input id="evr" type="number" value="12000"></label>
 <label>EV: kWh per 100 km<input id="evk" type="number" step="0.5" value="17"></label>
-<label>Aandeel thuis laden<input id="home" type="number" step="0.05" value="0.8"></label>
-<label>Thuisprijs (EUR/kWh)<input id="hp" type="number" step="0.01" value="0.28"></label>
+<label>Aandeel thuis laden<input id="home" type="number" step="0.05" value="0.85"></label>
+<label>Thuisprijs (EUR/kWh)<input id="hp" type="number" step="0.01" value="0.22"></label>
 <label>Publieke laadprijs (EUR/kWh)<input id="pp" type="number" step="0.01" value="0.60"></label>
-<label>EV: wegenbelasting / onderhoud / verzekering per jaar<input id="evo" type="text" value="300 / 350 / 900"></label>
+<label>EV: wegenbelasting / onderhoud / verzekering per jaar<input id="evo" type="text" value="450 / 350 / 800"></label>
 <label>Laadpunt (EUR)<input id="chg" type="number" value="1500"></label></div>
 <div class="kpi" id="eout"></div>
 <h3>Kentekencheck tweedehands EV <span class="tag">openbare RDW-gegevens</span></h3>
@@ -143,3 +143,4 @@ runBattery();runContract();runEV();runFit();
 </script>
 </body>
 </html>
+

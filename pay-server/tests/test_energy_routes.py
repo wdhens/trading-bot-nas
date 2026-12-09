@@ -69,6 +69,21 @@ class EnergyRoutes(unittest.TestCase):
         feed = m.HIDDEN_FEEDS_BY_PATH["/v1/partner-apply"]
         self.assertTrue(feed["no_trial"] and feed["no_credit"])
 
+    def test_net_feed_in_matches_laptop_engine(self):
+        p, err = m.validate_battery_report(dict(Q, import_kwh_year=["4000"], feed_in_is_net=["yes"]))
+        self.assertEqual(err, "")
+        r = m.build_battery_report(p)   # params pass through str() between validate and build
+        self.assertEqual(r["applies"], "without_export_fee")
+        b = r["scenarios"]["without_export_fee"]["battery_value_eur_year"]
+        self.assertEqual((round(b["low"]), round(b["base"]), round(b["high"])), (105, 163, 231))  # laptop demo numbers
+
+    def test_ev_advice_matches_laptop(self):
+        sys.path.append(os.path.join(ROOT, "energy-calc"))
+        import ev_advice
+        best = min(ev_advice.run(), key=lambda x: x["ev_minus_current_per_year"])
+        self.assertTrue(best["option"].startswith("Gebruikte kleine EV"))
+        self.assertEqual(best["ev_minus_current_per_year"], -589)
+
     def test_refund_is_a_request_type(self):
         self.assertIn("refund", m.REQUEST_TYPES)
 
