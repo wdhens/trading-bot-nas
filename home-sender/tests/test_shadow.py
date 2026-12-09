@@ -34,7 +34,7 @@ class ShadowTests(unittest.TestCase):
                 t = int(time.time()) // 3600 * 3600
                 return {"unix_seconds": [t + 3600 * i for i in range(-1, 24)], "price": [100.0 + i for i in range(25)]}
             if "/api/v1/data" in url:
-                return {"active_power_w": -812.4}
+                return {"active_power_w": -812.4, "total_power_import_kwh": 1000.0 + len(calls) / 10, "total_power_export_kwh": 500.0}
             if "properties/report" in url:
                 return {"properties": {"electricLevel": 64, "outputHomePower": 300, "gridInputPower": 0}}
             return {"hp1": {"power": 950, "temperatureOutside": 4.2}}
@@ -47,7 +47,29 @@ class ShadowTests(unittest.TestCase):
         lines = open(os.path.join(d, "shadow.csv")).read().splitlines()
         self.assertEqual(lines[0] + "\n", sh.HEADER)
         self.assertEqual(len(lines), 3)
-        self.assertLess(len(lines[1]), 150)
+        self.assertLess(len(lines[2]), 150)
+        self.assertNotEqual(lines[2].split(",")[12], "")  # second run prices the meter delta
         self.assertTrue(lines[1].endswith(",hold,shadow-only") or "shadow-only" in lines[1])
         self.assertIn(",64,300,950,4.2,", lines[1])
         self.assertEqual(open(sh.__file__).read().count("method=\"GET\""), 1)
+
+
+class ContractTests(unittest.TestCase):
+    def test_costs(self):
+        f, d = sh.contract_costs(1.0, 0.0, 0.10)
+        self.assertAlmostEqual(f, 0.27)
+        self.assertAlmostEqual(d, round((0.10 + 0.02 + 0.09161) * 1.21, 4))
+        f, d = sh.contract_costs(0.0, 2.0, -0.01)
+        self.assertAlmostEqual(f, -0.01)
+        self.assertAlmostEqual(d, 0.02)  # paying to export at a negative price
+
+    def test_update_and_note(self):
+        st, t0 = {}, 1_800_000_000 // 3600 * 3600
+        rows = [(t0 + 3600 * i, 0.05) for i in range(-2, 5)]
+        self.assertIsNone(sh.compare_update(st, t0, 100.0, 50.0, rows))
+        r = sh.compare_update(st, t0 + 3600, 101.0, 50.5, rows)
+        self.assertEqual(r[:2], (1.0, 0.5))
+        self.assertIsNone(sh.compare_update(st, t0 + 6 * 3600, 102.0, 51.0, rows))  # gap > 3 h skipped
+        note = sh.compare_note(st, t0 + 3600)
+        self.assertIn("dynamic vs fixed", note)
+        self.assertLess(st["cmp"]["dyn"], st["cmp"]["fixed"])
