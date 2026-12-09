@@ -16,7 +16,7 @@ def _load(name, path):
 
 
 hs = _load("home_sender", os.path.join(ROOT, "home-sender", "home_sender.py"))
-srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261209-1900", "nas_pay_server.py"))
+srv = _load("nas_pay_server", os.path.join(ROOT, "pay-server", "releases", "pay-20261209-2100", "nas_pay_server.py"))
 
 
 class SenderTest(unittest.TestCase):
