@@ -1,0 +1,57 @@
+{
+ "window_utc": [
+  "2026-12-08T18:05:00",
+  "2026-12-09T18:04:00"
+ ],
+ "co2_g_per_kwh": {
+  "min": 75.9,
+  "max": 146.8,
+  "mean": 112.8,
+  "last": 114.0
+ },
+ "wind_offshore_mw": {
+  "min": 328.5,
+  "max": 2757.7,
+  "mean": 1633.5,
+  "last": 2220.6
+ },
+ "wind_onshore_mw": {
+  "min": 123.2,
+  "max": 1177.4,
+  "mean": 841.6,
+  "last": 857.3
+ },
+ "exchange_dk1_nl_mw_positive_is_import_to_dk": {
+  "min": 323.2,
+  "max": 701.1,
+  "mean": 658.7,
+  "last": 699.6
+ },
+ "afrr_dk1_mw": {
+  "min": -453.7,
+  "max": 14139.0,
+  "mean": 22.7,
+  "last": 10.0
+ },
+ "afrr_dk1_active_minutes_pct": 93.1,
+ "dk1_day_ahead_eur_mwh": {
+  "2026-12-08": {
+   "min": 143.4,
+   "max": 358.7,
+   "mean": 253.3,
+   "n": 96
+  },
+  "2026-12-09": {
+   "min": 155.6,
+   "max": 224.3,
+   "mean": 193.2,
+   "n": 96
+  },
+  "2026-12-10": {
+   "min": 139.4,
+   "max": 230.8,
+   "mean": 183.6,
+   "n": 96
+  }
+ }
+}
