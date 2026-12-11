@@ -1672,6 +1672,128 @@ class BlsTests(unittest.TestCase):
             self.assertTrue(any(e["event"] == "US Consumer Price Index" for e in ev))
 
 
+class ReliabilityTests(unittest.TestCase):
+    def setUp(self):
+        m._FEED_HEALTH.clear()
+
+    def test_feed_health_states(self):
+        now = 1797000000.0
+        m.feed_health_note("fear_greed", "ok", now=now - 100)
+        r = m.feed_health_row("fear_greed", 300, now)
+        self.assertEqual(r["state"], "ok")
+        self.assertEqual(r["success_rate_7d"], 1.0)
+        m.feed_health_note("fear_greed", "fail", "timeout", now=now - 50)
+        r = m.feed_health_row("fear_greed", 300, now)
+        self.assertEqual(r["state"], "failing")
+        self.assertEqual(r["failed_7d"], 1)
+        self.assertEqual(r["last_error"], "timeout")
+        self.assertEqual(m.feed_health_row("nothing", 300, now)["state"], "no_calls_yet")
+
+    def test_feed_health_save_load(self):
+        m.feed_health_note("regime", "ok")
+        p = os.path.join(tempfile.mkdtemp(), "fh.json")
+        m.feed_health_save(p)
+        m._FEED_HEALTH.clear()
+        m.feed_health_load(p)
+        self.assertIn("regime", m._FEED_HEALTH)
+
+    def test_cached_records_ok_and_stale(self):
+        key = "test_rel_key"
+        m._CACHE.pop(key, None)
+        m._cached(key, 1, lambda: {"v": 1})
+        self.assertEqual(sum(d["ok"] for d in m._FEED_HEALTH[key]["days"].values()), 1)
+        m._CACHE[key]["ts"] -= 5
+
+        def boom():
+            raise RuntimeError("down")
+        data, meta = m._cached(key, 1, boom)
+        self.assertTrue(meta["stale"])
+        self.assertEqual(sum(d["stale"] for d in m._FEED_HEALTH[key]["days"].values()), 1)
+
+    def test_answer_meta(self):
+        feed = {"path": "/v1/liquidation-levels", "ttl": 300}
+        data = {"venues": {"binance": {"oi_usd": 1}, "bybit": {"oi_usd": 2}}, "venue_errors": {"okx": "timeout"}}
+        mt = m.answer_meta(feed, data, {"age_sec": 30, "stale": False}, billable=True, now=1797000000)
+        self.assertEqual(mt["staleness_seconds"], 30)
+        self.assertEqual(mt["as_of_utc"], m._utc(1797000000 - 30))
+        self.assertEqual([s["name"] for s in mt["sources"]], ["binance", "bybit"])
+        self.assertEqual(mt["missing_sources"], [{"name": "okx", "reason": "timeout"}])
+        self.assertTrue(mt["billable"])
+        self.assertEqual(mt["max_staleness_seconds"], 300 + m.MAX_STALE_SEC)
+        mt = m.answer_meta(feed, {"provenance": {"sources": ["Binance public futures API"]}},
+                           {"age_sec": 0, "stale": True}, billable=False)
+        self.assertEqual(mt["sources"], ["Binance public futures API"])
+        self.assertTrue(mt["stale"])
+        self.assertFalse(mt["billable"])
+
+    def test_infer_fields_units(self):
+        f = m.infer_fields({"price_usd": 1.5, "change_24h_pct": -2.0, "label": "risk_on",
+                            "rows": [{"apy": 4.1, "updated_ts": 1}]})
+        by = {r["path"]: r for r in f}
+        self.assertEqual(by["price_usd"]["unit"], "USD")
+        self.assertEqual(by["change_24h_pct"]["unit"], "percent")
+        self.assertNotIn("unit", by["label"])
+        self.assertEqual(by["rows[].apy"]["unit"], "percent per year")
+        self.assertEqual(by["rows[].updated_ts"]["type"], "integer")
+
+    def test_preview_from_tape_then_example(self):
+        root = tempfile.mkdtemp()
+        feed = m.FEEDS_BY_KEY["fear_greed"]
+        doc = m.preview_doc(feed, root)
+        self.assertTrue(doc["preview"])
+        self.assertIn("example", doc["sample_kind"])
+        with gzip.open(m.feedtape_path("2026-12-11", root), "wt") as fh:
+            json.dump({"taken_utc": "2026-12-11T00:05:00Z",
+                       "feeds": {"fear_greed": {"data": {"value": 40, "fetched_ts": 1}}}}, fh)
+        doc = m.preview_doc(feed, root)
+        self.assertIn("feed tape", doc["sample_kind"])
+        self.assertEqual(doc["data"]["value"], 40)
+        self.assertTrue(any(r["path"] == "value" for r in doc["fields"]))
+
+    def test_watchdog_uptime(self):
+        now = calendar.timegm((2026, 12, 11, 12, 0, 0))
+        st = {"uptime_since": "2026-12-10T00:00:00+00:00", "uptime": {"2026-12-10": 288, "2026-12-11": 140}}
+        up = m.watchdog_uptime(st, 7, now, 5)
+        # 36 h = 432 ticks + 1 expected, 428 seen
+        self.assertAlmostEqual(up, round(100 * 428 / 433, 2))
+        self.assertIsNone(m.watchdog_uptime({}, 7, now))
+
+    def test_status_doc_and_html(self):
+        d = tempfile.mkdtemp()
+        inc = os.path.join(d, "incidents.jsonl")
+        with open(inc, "w") as fh:
+            fh.write(json.dumps({"ts": int(time.time()) - 60, "kind": "update", "detail": "installed x"}) + "\n")
+            fh.write(json.dumps({"ts": int(time.time()) - 40 * 86400, "kind": "down", "detail": "old"}) + "\n")
+        old = m.INCIDENTS_PATH
+        m.INCIDENTS_PATH = inc
+        try:
+            doc = m.status_doc()
+        finally:
+            m.INCIDENTS_PATH = old
+        self.assertEqual([i["kind"] for i in doc["incidents_30d"]], ["update"])
+        self.assertIn("/v1/regime", doc["feeds"])
+        html = m.status_html(doc)
+        self.assertIn("<table>", html)
+        self.assertIn("installed x", html)
+
+    def test_charging_policy_mentions_stale(self):
+        self.assertIn("billable=false", m.CHARGING_POLICY)
+        self.assertIn("/preview", m.llms_txt())
+        self.assertIn("/status", m.llms_txt())
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_incident_and_gap(self):
+        sp = importlib.util.spec_from_file_location("pay_tick_t", os.path.join(REL, "pay_tick.py"))
+        t = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(t)
+        d = tempfile.mkdtemp()
+        t.INCIDENTS = os.path.join(d, "inc.jsonl")
+        t.incident("down", "x", 100, gap_min=3)
+        row = json.loads(open(t.INCIDENTS).read().strip())
+        self.assertEqual(row, {"ts": 100, "kind": "down", "detail": "x", "gap_min": 3})
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
