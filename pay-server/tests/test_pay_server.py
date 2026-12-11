@@ -1364,6 +1364,24 @@ class FundingHistoryTests(unittest.TestCase):
         self.assertEqual(d["series"], [{"day": "2026-12-11", "daily_return_pct": -0.05, "share_price": 1.0005}])
 
 
+class FeedCardTests(unittest.TestCase):
+    """3.66.0 feed cards in /v1/feeds."""
+
+    def test_card(self):
+        cy = {"checks": {"btc_price": {"match_rate": 1.0, "days": 22, "verified": True},
+                         "eth_price": {"match_rate": 0.9, "days": 3, "verified": False}}}
+        c = m.feed_card("market_signal", cy, "2026-12-13")
+        self.assertIn("CoinGecko", c["sources"][0])
+        self.assertTrue(c["canary"]["btc_price"]["verified"])
+        self.assertEqual(c["history"][0]["from"], "2026-12-13")
+        self.assertNotIn("canary", m.feed_card("fx", cy, None))
+        self.assertIn("DefiLlama", " ".join(m.feed_card("defi_tvl")["sources"]))
+
+    def test_feeds_listing_has_cards(self):
+        rows = m._feeds_with_cards()
+        self.assertTrue(all("card" in r for r in rows))
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
