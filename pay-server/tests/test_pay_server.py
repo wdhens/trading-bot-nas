@@ -796,8 +796,13 @@ class ParkUsdTests(unittest.TestCase):
             os.unlink(path)
 
     def test_ranking(self):
-        oc, ob, os_ = m._cached, m.build_best_place, m.savings_token_read
+        oc, ob, os_, ol, oh = m._cached, m.build_best_place, m.savings_token_read, m.vault_llp, m.vault_hlp
         m._cached = lambda key, ttl, fn: (fn(), {})
+        m.vault_llp = lambda: {"kind": "mm_vault", "name": "Lighter LLP", "chain": "lighter", "asset": "USDC",
+                               "risk_tier": "high", "exit": "e", "apy_pct": 6.0,
+                               "risk": {"vol_ann_pct": 3.0, "max_drawdown_all_pct": 9.0}}
+        m.vault_hlp = lambda: {"kind": "mm_vault", "name": "Hyperliquid HLP", "chain": "hyperliquid", "asset": "USDC",
+                               "risk_tier": "high", "exit": "e", "apy_pct": None, "risk": {}}
         m.build_best_place = lambda asset, side: {"markets": [
             {"protocol": "aave-v3", "chain": "base", "asset": "USDC", "supply_apy_pct": 4.0, "label": "safe_to_park",
              "available_usd": 5e6, "util_after_10pct_outflow_pct": 70.0},
@@ -809,11 +814,45 @@ class ParkUsdTests(unittest.TestCase):
         try:
             r = m.build_park_usd()
         finally:
-            m._cached, m.build_best_place, m.savings_token_read = oc, ob, os_
+            m._cached, m.build_best_place, m.savings_token_read, m.vault_llp, m.vault_hlp = oc, ob, os_, ol, oh
         self.assertEqual(r["answer"]["best_low_risk"]["name"], "sUSDS")
         self.assertEqual(r["answer"]["best_any_risk"]["name"], "sUSDe")
         self.assertAlmostEqual(r["answer"]["risk_premium_pct"], 2.5)
         self.assertNotIn("bnb", [o["chain"] for o in r["options"]])
+        # risk-adjusted: sUSDS 4.5 (low) beats sUSDe 7-2=5? no: sUSDe 5.0 > 4.5 > base 4.0 > LLP 6-9=-3
+        self.assertEqual(r["answer"]["best_risk_adjusted"]["name"], "sUSDe")
+        llp = [o for o in r["options"] if o["name"] == "Lighter LLP"][0]
+        self.assertEqual(llp["risk_adjusted_apy_pct"], -3.0)
+
+
+class VaultRiskTests(unittest.TestCase):
+    # 3.55.0. Drafted by local GPT-OSS 20B (used as written); apy_windows/reconciliation test added by Claude.
+    def test_stats(self):
+        res = m.return_stats([0.001] * 30)
+        self.assertAlmostEqual(res["apy_30d_pct"], 100 * (1.001 ** 365 - 1), places=1)
+        self.assertEqual(res["vol_ann_pct"], 0.0)
+        self.assertEqual(res["max_drawdown_90d_pct"], 0.0)
+        self.assertIsNone(m.return_stats([0.01] * 3)["apy_30d_pct"])
+
+    def test_drawdown(self):
+        self.assertEqual(m.max_drawdown_pct([0.1, -0.5, 0.2]), 50.0)
+        self.assertIsNone(m.max_drawdown_pct([]))
+
+    def test_risk_adjusted(self):
+        self.assertEqual(m.risk_adjusted({"apy_pct": 5.0, "risk_tier": "low"}), 5.0)
+        self.assertEqual(m.risk_adjusted({"apy_pct": 7.0, "risk_tier": "medium"}), 5.0)
+        self.assertAlmostEqual(m.risk_adjusted({"apy_pct": 40.0, "risk_tier": "high", "risk": {
+            "vol_ann_pct": 3.5, "max_drawdown_all_pct": 8.9}}), 31.1, places=3)
+        self.assertIsNone(m.risk_adjusted({"apy_pct": 5.0, "risk_tier": "high", "risk": {
+            "vol_ann_pct": None, "max_drawdown_all_pct": None}}))
+        self.assertIsNone(m.risk_adjusted({"apy_pct": None, "risk_tier": "low"}))
+
+    def test_apy_windows_and_sharpe(self):
+        w = m.apy_windows([0.001] * 100, (7, 90, 365))
+        self.assertAlmostEqual(w["90d"]["simple_pct"], 36.5)
+        self.assertAlmostEqual(w["90d"]["compounded_pct"], 100 * (1.001 ** 365 - 1), places=2)
+        self.assertNotIn("365d", w)  # not enough history
+        self.assertIsNone(m.sharpe([0.001] * 30))  # zero volatility
 
 
 class BazaarArchiveTests(unittest.TestCase):
