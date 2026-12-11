@@ -497,6 +497,35 @@ class YieldsParamTests(unittest.TestCase):
         self.assertEqual(m.lend_label(0.97, 5e6, None)[0], "withdrawal_risk")
         self.assertEqual(m.lend_label(0.5, 5e6, 40)[0], "safe_to_park")
 
+    def test_aave_risk_params_and_kink(self):
+        def w(x): return hex(x)[2:].rjust(64, "0")
+        config = 8000 | (8300 << 16) | (10500 << 32) | (6 << 48) | (1 << 56) | (1 << 58)
+        strat = int("1111111111111111111111111111111111111111", 16)
+        atoken = int("4e65fE4DbA92790696d040ac24Aa414708F5c0AB", 16)
+        reserve = w(config) + w(10**27) + w(int(0.04 * 10**27)) + w(0) + w(int(0.06 * 10**27)) + w(0) * 3 + \
+            w(atoken) + w(0) * 2 + w(strat) + w(0) * 3
+        def fake(chain, to, data):
+            if data.startswith("0x35ea6a75"):
+                return reserve
+            if data.startswith("0x131e889c"):
+                return w(int(0.92 * 10**27)) + w(0) + w(int(0.055 * 10**27)) + w(int(0.6 * 10**27))
+            if data.startswith("0x18160ddd"):
+                return w(1_000_000_000 * 10**6)
+            return w(100_000_000 * 10**6)
+        orig = m._eth_call
+        m._eth_call = fake
+        try:
+            r = m.aave_reserve("base", "USDC")
+        finally:
+            m._eth_call = orig
+        self.assertEqual(r["risk_params"], {"ltv_pct": 80.0, "liquidation_threshold_pct": 83.0, "liquidation_bonus_pct": 5.0})
+        self.assertTrue(r["reserve_flags"]["borrowing_enabled"])
+        self.assertEqual(r["rate_kink"]["optimal_usage_pct"], 92.0)
+        self.assertEqual(r["rate_kink"]["distance_to_kink_pts"], 2.0)
+        self.assertAlmostEqual(r["rate_kink"]["slope2_pct"], 60.0)
+        self.assertEqual(r["withdrawal_stress"]["utilization_after_10pct_outflow_pct"], 100.0)
+        self.assertTrue(r["withdrawal_stress"]["crosses_95pct"])
+
     def test_il(self):
         self.assertAlmostEqual(m.expected_il_pct(0.04), 0.14)
         self.assertEqual(m.ratio_sigma([], []), 0.0)
@@ -1110,6 +1139,70 @@ class PoolFeeTests(unittest.TestCase):
     def test_factories_verified_shape(self):
         for ch, a in m.UNI_V3_FACTORY.items():
             self.assertRegex(a, r"^0x[0-9a-fA-F]{40}$", ch)
+
+
+class LoopTests(unittest.TestCase):
+    """3.62.0 liquidation distance + loop (drafted by local GPT-OSS 20B, fixed by Claude)."""
+
+    @staticmethod
+    def _res(asset, supply, borrow, ltv, lt, enabled=True, kink=None):
+        return {"asset": asset, "supply_apy_pct": supply, "borrow_apr_pct": borrow,
+                "risk_params": {"ltv_pct": ltv, "liquidation_threshold_pct": lt, "liquidation_bonus_pct": 5.0},
+                "reserve_flags": {"borrowing_enabled": enabled, "frozen": False, "paused": False},
+                "withdrawal_stress": {}, "rate_kink": {"distance_to_kink_pts": kink} if kink is not None else None}
+
+    def _run(self, c, b, ltv=None):
+        orig = m.aave_reserve
+        m.aave_reserve = lambda chain, asset: c if asset == "C" else b
+        try:
+            return m.build_aave_loop("ethereum", "C", "B", ltv)
+        finally:
+            m.aave_reserve = orig
+
+    def test_default_ltv(self):
+        out = self._run(self._res("C", 2.0, 1.0, 80, 83), self._res("B", 1.0, 1.0, 80, 80, kink=20))
+        self.assertEqual(out["ltv_used_pct"], 64.0)
+        self.assertEqual(out["price_fall_to_liquidation_pct"], round((1 - 64 / 83) * 100, 2))
+        self.assertEqual(out["loop_leverage"], 2.78)
+        lev = 1 / 0.36
+        self.assertAlmostEqual(out["loop_net_apy_pct"], 2.0 * lev - 1.0 * (lev - 1), places=2)
+        self.assertEqual(out["answer"]["label"], "viable")
+        self.assertAlmostEqual(out["health_factor_at_start"], 83 / 64, places=2)
+
+    def test_not_worth_it(self):
+        out = self._run(self._res("C", 2.0, 1.0, 80, 83), self._res("B", 1.0, 3.5, 80, 80, kink=20))
+        self.assertEqual(out["answer"]["label"], "not_worth_it")
+
+    def test_risky(self):
+        out = self._run(self._res("C", 2.0, 1.0, 80, 83), self._res("B", 1.0, 1.0, 80, 80, kink=20), ltv=80)
+        self.assertEqual(out["price_fall_to_liquidation_pct"], round((1 - 80 / 83) * 100, 2))
+        self.assertEqual(out["answer"]["label"], "risky")
+
+    def test_ltv_capped_at_max(self):
+        out = self._run(self._res("C", 2.0, 1.0, 70, 83), self._res("B", 1.0, 1.0, 80, 80, kink=20), ltv=90)
+        self.assertEqual(out["ltv_used_pct"], 70)
+
+    def test_caution(self):
+        out = self._run(self._res("C", 2.0, 1.0, 80, 83), self._res("B", 1.0, 1.0, 80, 80, kink=1))
+        self.assertEqual(out["answer"]["label"], "caution")
+
+    def test_not_allowed(self):
+        self.assertEqual(self._run(self._res("C", 2.0, 1.0, 0, 83), self._res("B", 1.0, 1.0, 80, 80))
+                         ["answer"]["label"], "not_allowed")
+        self.assertEqual(self._run(self._res("C", 2.0, 1.0, 80, 83), self._res("B", 1.0, 1.0, 80, 80, enabled=False))
+                         ["answer"]["label"], "not_allowed")
+
+    def test_validator(self):
+        self.assertEqual(m.validate_yields_params({"collateral": ["weth"], "borrow": ["usdc"], "chain": ["base"]}),
+                         ({"collateral": "WETH", "borrow": "USDC", "chain": "base"}, ""))
+        r, err = m.validate_yields_params({"collateral": ["weth"], "chain": ["base"]})
+        self.assertIsNone(r)
+        self.assertIn("borrow", err)
+        r, err = m.validate_yields_params({"collateral": ["weth"], "borrow": ["usdc"], "ltv": ["99"]})
+        self.assertIsNone(r)
+        self.assertIn("ltv", err)
+        f = m.FEEDS_BY_PATH["/v1/liquidation-distance"]
+        self.assertEqual(f["validate"]({}), ({"collateral": "WETH", "borrow": "USDC", "chain": "ethereum"}, ""))
 
 
 class YieldQualityTests(unittest.TestCase):
