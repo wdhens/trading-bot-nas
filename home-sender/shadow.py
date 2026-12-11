@@ -64,7 +64,7 @@ DYN_TAX = float(os.environ.get("SHADOW_DYN_TAX", "0.09161"))
 VAT = 1.21
 DAILY = os.path.join(DIR, "shadow-daily.csv")
 DAILY_HEADER = ("day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,"
-                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,arb_eur,arb_margin_eur_kwh,arb_relief_eur,arb_relief_margin_eur_kwh,mode\n")
+                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,arb_eur,arb_margin_eur_kwh,arb_relief_eur,arb_relief_margin_eur_kwh,dynamic_opt_2027_eur,mode\n")
 PACK_KWH = float(os.environ.get("SHADOW_PACK_KWH", "1.92"))
 BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH") or 3.3)
 BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "2.4"))
@@ -81,6 +81,9 @@ HP_SHIFT = float(os.environ.get("SHADOW_HP_SHIFT", "0.3"))
 
 def dyn_import_price(spot):
     return (spot + DYN_MARKUP + DYN_TAX) * VAT
+
+
+LAST_SELF_USE_KWH = 0.0   # battery kWh the last optimise_day() used for own consumption
 
 
 def optimise_day(hours, cap_kwh=None):
@@ -106,6 +109,8 @@ def optimise_day(hours, cap_kwh=None):
         dis.append(d["h"])
         room -= out_kwh
         lo, hi = lo + 1, hi - 1
+    global LAST_SELF_USE_KWH
+    LAST_SELF_USE_KWH = (cap_kwh or BAT_KWH) - room
     # heat pump pre-heat: move a share of its energy from the dearest to the cheapest hours
     hp_total = sum(x["hp_kwh"] for x in hours)
     pre = []
@@ -212,10 +217,15 @@ def daily_rollup(st, now):
         bk, bm3, bvf, bvd, bh = boiler_day(hours)
         arb, marg, ach, ase = grid_arbitrage(hours, battery_kwh(st), BAT_KW, BAT_EFF, dyn_import_price, EXPORT_FEE)
         rarb, rmarg, rch, rse = grid_arbitrage(hours, battery_kwh(st), BAT_KW, BAT_EFF, relief_import_price, EXPORT_FEE)
+        # 2027 view (person 2026-12-11): optimiser for own use first, then sell back with the leftover battery
+        # capacity under the home-battery tax relief. Shared capacity, so the two are never double-counted.
+        left = max(0.0, battery_kwh(st) - LAST_SELF_USE_KWH)
+        extra = grid_arbitrage(hours, left, BAT_KW, BAT_EFF, relief_import_price, EXPORT_FEE)[0] if left > 0.01 else 0.0
+        opt27 = opt - extra
         hh = lambda xs: "+".join("{:02d}".format(x) for x in xs)  # noqa: E731
-        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},{:.2f},{},{:.2f},{},shadow-only{}\n".format(
+        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},{:.2f},{},{:.2f},{},{:.2f},shadow-only{}\n".format(
             d, fixed, dyn, opt, fixed - opt, hh(ch), hh(dis), hh(pre), bk, bm3, bvf, bvd, hh(bh),
-            arb, "" if marg is None else marg, rarb, "" if rmarg is None else rmarg,
+            arb, "" if marg is None else marg, rarb, "" if rmarg is None else rmarg, opt27,
             "" if len(hours) >= 20 else "(partial day)")
         if os.path.exists(DAILY):
             with open(DAILY) as f:
@@ -233,6 +243,8 @@ def daily_rollup(st, now):
         st["last_day"] += ("; sell-back to grid ({:.0%} round trip): with double energy tax {}; with 2027 battery tax "
                            "relief (supplier must join) {}").format(BAT_EFF, res(arb, marg, ach, ase),
                                                                    res(rarb, rmarg, rch, rse))
+        st["last_day"] += "; 2027 view (optimiser + sell-back with tax relief): dynamic {:.2f} EUR vs fixed {:.2f}".format(
+            opt27, fixed)
         if bk:
             st["last_day"] += "; boiler {} kWh = {} m3 gas saved, worth {:+.2f} EUR as run (fixed), {:+.2f} if " \
                               "steered on dynamic (hours {})".format(bk, bm3, bvf, bvd, hh(bh) or "-")

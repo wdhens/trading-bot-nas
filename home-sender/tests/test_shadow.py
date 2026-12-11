@@ -144,3 +144,21 @@ class TaxReliefTest(unittest.TestCase):
         relief = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.relief_import_price)[0]
         self.assertEqual(plain, 0.0)
         self.assertGreater(relief, 0)
+
+
+class View2027Test(unittest.TestCase):
+    def test_daily_row_has_2027_column_and_never_double_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            daily = os.path.join(d, "shadow-daily.csv")
+            hours = [{"h": i, "spot": 0.05 if i < 6 else (0.25 if i > 17 else 0.15), "imp": 0.3, "exp": 0.0,
+                      "hp_kwh": 0.0, "fixed": 0.081, "dyn": 0.1, "boiler_kwh": 0.0, "grid_w": 300}
+                     for i in range(24)]
+            st = {"hours": {"2026-12-10": hours}, "packs": 2}
+            with mock.patch.object(sh, "DAILY", daily):
+                note = sh.daily_rollup(st, 1797000000)
+            head, row = open(daily).read().splitlines()[:2]
+            cols = dict(zip(head.split(","), row.split(",")))
+            self.assertIn("2027 view", note)
+            opt, o27 = float(cols["dynamic_opt_eur"]), float(cols["dynamic_opt_2027_eur"])
+            self.assertLessEqual(o27, opt)
+            self.assertGreaterEqual(o27, opt - float(cols["arb_relief_eur"]) - 1e-9)
