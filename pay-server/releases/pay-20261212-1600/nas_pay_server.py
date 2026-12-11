@@ -7419,8 +7419,8 @@ def venue_bars(bars: List[Dict[str, float]], oi: Dict[int, float], coins: bool =
 # ─────────────────────────────────────────────────────────────
 # 3.69.0 BLS RELEASE DATES (CPI, jobs): the official iCalendar file https://www.bls.gov/schedule/news_release/bls.ics
 # (US government work). BLS asks automated clients to identify themselves with a contact address in the User-Agent;
-# the address is NOT in this public code: it comes from env BLS_CONTACT (set in the NAS task) or the file
-# DATA_DIR/bls_contact.txt. Without it BLS is skipped and listed as not covered. Fetched at most once a day and cached
+# the address is env BLS_CONTACT, else DATA_DIR/bls_contact.txt, else LEGAL_SUPPORT_EMAIL (the support alias already
+# published on our legal pages; the person approved it for BLS on 2026-12-11). Fetched at most once a day and cached
 # in DATA_DIR/bls-schedule.json (format checked 2026-12-11: VEVENT DTSTART;TZID=US-Eastern:YYYYMMDDTHHMMSS + SUMMARY).
 # ─────────────────────────────────────────────────────────────
 BLS_ICS_URL = "https://www.bls.gov/schedule/news_release/bls.ics"
@@ -7438,6 +7438,7 @@ def bls_contact() -> str:
                 c = fh.read().strip()
         except OSError:
             c = ""
+    c = c or LEGAL_SUPPORT_EMAIL  # the public support alias already on our legal pages; approved for BLS 2026-12-11
     return c if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", c or "") else ""
 
 

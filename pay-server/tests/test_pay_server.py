@@ -1656,12 +1656,14 @@ class BlsTests(unittest.TestCase):
         self.assertEqual(len(ev2), 1)
         self.assertIn("not yet published", note2)
 
-    def test_no_contact_skips(self):
+    def test_contact_defaults_to_support_alias(self):
         os.environ.pop("BLS_CONTACT", None)
-        self.assertEqual(m.bls_contact(), "")
-        ev, note = m.bls_events(1_800_000_000, path=os.path.join(tempfile.mkdtemp(), "x.json"))
-        self.assertEqual(ev, [])
-        self.assertIn("contact", note)
+        self.assertEqual(m.bls_contact(), m.LEGAL_SUPPORT_EMAIL)
+        os.environ["BLS_CONTACT"] = "not-an-address"
+        try:
+            self.assertEqual(m.bls_contact(), "")
+        finally:
+            os.environ.pop("BLS_CONTACT", None)
 
     def test_real_file_shape(self):
         p = "/tmp/bls.ics"
