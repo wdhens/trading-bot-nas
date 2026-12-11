@@ -118,3 +118,27 @@ class FlexSampleTests(unittest.TestCase):
 
     def test_listed_in_llms_txt(self):
         self.assertIn("/flex-sample", m.llms_txt())
+
+
+class EngineCacheTests(unittest.TestCase):
+    def test_engine_recovers_when_file_appears_after_first_failed_import(self):
+        import shutil, sys as _sys
+        d = tempfile.mkdtemp()
+        old_dir, old_mods = m.ENERGY_DIR, dict(m._ENERGY_MODS)
+        try:
+            m.ENERGY_DIR = os.path.join(d, "energy-calc")   # does not exist yet, like right after a restart
+            m._ENERGY_MODS.pop("flexprobe_mod", None)
+            with self.assertRaises(ModuleNotFoundError):
+                m._energy("flexprobe_mod")
+            os.makedirs(m.ENERGY_DIR)
+            with open(os.path.join(m.ENERGY_DIR, "flexprobe_mod.py"), "w") as fh:
+                fh.write("X = 1\n")
+            self.assertEqual(m._energy("flexprobe_mod").X, 1)
+        finally:
+            m.ENERGY_DIR = old_dir
+            m._ENERGY_MODS.clear(); m._ENERGY_MODS.update(old_mods)
+            _sys.modules.pop("flexprobe_mod", None)
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_health_reports_engine(self):
+        self.assertEqual(m.energy_engine_status(), "ok")
