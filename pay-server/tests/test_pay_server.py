@@ -1307,6 +1307,63 @@ class TokenRiskTests(unittest.TestCase):
         self.assertEqual(m.FEEDS_BY_PATH["/v1/token-risk"]["price"], "10000")
 
 
+class FundingHistoryTests(unittest.TestCase):
+    """3.65.0 funding history + lighter pool (GPT-OSS 20B draft was mostly wrong; rewritten by Claude)."""
+
+    def test_daily_sum(self):
+        t0 = 1796947200  # 2026-12-11 00:00 UTC
+        self.assertEqual(m._daily_sum([(t0, 1e-4), (t0 + 8 * 3600, 1e-4), (t0 + 16 * 3600, 1e-4)]),
+                         {"2026-12-11": 10.95})
+
+    def test_once_and_build(self):
+        import json, os, tempfile
+        now = 1796947200 + 12 * 3600
+        ov, oc = m.FUNDING_HIST_VENUES, m.FUNDING_HIST_COINS
+        def down(coin, start):
+            raise RuntimeError("down")
+        m.FUNDING_HIST_COINS = ("BTC",)
+        m.FUNDING_HIST_VENUES = {
+            "a": lambda coin, start: {"2026-12-01": 5.0, "2026-12-09": 10.0, "2026-12-10": 20.0, "2026-12-11": 99.0},
+            "b": lambda coin, start: {"2026-12-09": 4.0, "2026-12-10": 6.0}, "c": down}
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "history", "funding.json")
+                self.assertGreater(m.funding_history_once(now, path), 0)
+                db = json.load(open(path))
+                self.assertNotIn("2026-12-11", db["BTC"]["a"])
+                self.assertIn("2026-12-01", db["BTC"]["a"])
+                self.assertIn("BTC:c", db["_errors"])
+                self.assertEqual(m.funding_history_once(now + 3600, path), 0)
+                h = m.build_funding_history("BTC", 365, path)
+        finally:
+            m.FUNDING_HIST_VENUES, m.FUNDING_HIST_COINS = ov, oc
+        self.assertEqual(h["venues"]["a"]["last_pct"], 20.0)
+        self.assertEqual(h["venues"]["b"]["n_days"], 2)
+        self.assertEqual(h["spread_mean_pct"], 10.0)
+        self.assertEqual(h["history_start"], "2026-12-01")
+        self.assertIn("BTC:c", h["errors"])
+
+    def test_validate(self):
+        self.assertEqual(m.validate_funding_history({}), ({"coin": "BTC", "days": "365"}, ""))
+        self.assertIsNone(m.validate_funding_history({"coin": ["doge"]})[0])
+        self.assertIsNone(m.validate_funding_history({"days": ["0"]})[0])
+        self.assertEqual(m.validate_lighter_pool({}), ({"days": "90"}, ""))
+        self.assertIsNone(m.validate_lighter_pool({"days": ["999"]})[0])
+        self.assertIn("lighter_markets", m.FEEDTAPE_KEYS)
+
+    def test_lighter_pool_series(self):
+        orig_g, orig_v = m._http_get_json, m.vault_llp
+        m._http_get_json = lambda url, timeout=10: {"accounts": [{"pool_info": {
+            "daily_returns": [{"timestamp": 1796860800, "daily_return": 0.001}, {"timestamp": 1796947200, "daily_return": -0.0005}],
+            "share_prices": [{"timestamp": 1796860800, "share_price": 1.001}, {"timestamp": 1796947200, "share_price": 1.0005}]}}]}
+        m.vault_llp = lambda: {"apy_pct": 20.0}
+        try:
+            d = m.build_lighter_pool(1)
+        finally:
+            m._http_get_json, m.vault_llp = orig_g, orig_v
+        self.assertEqual(d["series"], [{"day": "2026-12-11", "daily_return_pct": -0.05, "share_price": 1.0005}])
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
