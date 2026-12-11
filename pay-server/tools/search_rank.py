@@ -30,6 +30,8 @@ QUESTIONS = [
     # 3.58.0 DeFi buyer phrases (none found us on 2026-12-11 before the alias routes)
     "aave apy", "usdc lending rate", "stablecoin peg", "where to park usdc", "impermanent loss", "lending rates",
     "depeg", "hyperliquid vault",
+    # 3.67.0 new decision routes
+    "eth staking yield", "health factor", "aerodrome apr", "liquidation levels", "macro calendar",
 ]
 
 
