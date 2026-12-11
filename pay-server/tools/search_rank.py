@@ -27,6 +27,9 @@ QUESTIONS = [
     "dutch train disruptions", "netherlands public holidays", "point in time historical data",
     "ask a data question", "prepaid credit data api", "price alert", "agent discoverability checklist",
     "x402 seller guide", "mcp server data feeds",
+    # 3.58.0 DeFi buyer phrases (none found us on 2026-12-11 before the alias routes)
+    "aave apy", "usdc lending rate", "stablecoin peg", "where to park usdc", "impermanent loss", "lending rates",
+    "depeg", "hyperliquid vault",
 ]
 
 

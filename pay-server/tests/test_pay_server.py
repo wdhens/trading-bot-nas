@@ -887,6 +887,89 @@ class FeedTapeTests(unittest.TestCase):
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
+class AliasRouteTests(unittest.TestCase):
+    """3.58.0: searchable DeFi routes over the /v1/yields and /v1/stablecoins answers."""
+
+    def test_defaults_and_params(self):
+        f = m.FEEDS_BY_PATH
+        self.assertEqual(f["/v1/lending-rates"]["validate"]({}), ({"asset": "USDC", "side": "supply"}, ""))
+        self.assertEqual(f["/v1/lending-rates"]["validate"]({"asset": ["usdt"], "side": ["borrow"]}),
+                         ({"asset": "USDT", "side": "borrow"}, ""))
+        self.assertEqual(f["/v1/park-usd"]["validate"]({}), ({"park": "usd"}, ""))
+        self.assertEqual(f["/v1/stablecoin-peg"]["validate"]({}), ({"coin": "USDC", "chain": "ethereum"}, ""))
+        self.assertEqual(f["/v1/aave"]["validate"]({"chain": ["base"]})[0]["protocol"], "aave")
+        self.assertEqual(f["/v1/impermanent-loss"]["validate"]({}), ({"pool": "ETH-USDC"}, ""))
+        self.assertEqual(f["/v1/impermanent-loss"]["validate"]({"pool": ["eth-usdc"]}), ({"pool": "ETH-USDC"}, ""))
+        self.assertIsNone(f["/v1/park-usd"]["validate"]({"foo": ["1"]})[0])
+
+    def test_prices_names_tags(self):
+        want = {"/v1/lending-rates": "10000", "/v1/stablecoin-peg": "10000", "/v1/park-usd": "20000",
+                "/v1/impermanent-loss": "20000", "/v1/aave": "10000"}
+        for p, price in want.items():
+            feed = m.FEEDS_BY_PATH[p]
+            self.assertEqual(feed["price"], price, p)
+            self.assertLessEqual(len(feed["description"]), 500, p)
+            info = m.resource_info(feed)
+            self.assertLessEqual(len(info["serviceName"]), 32, p)
+            self.assertEqual(len(info["tags"]), 5, p)
+
+    def test_qbuilder_routes_to_yields(self):
+        calls = []
+        orig = m.build_park_usd
+        m.build_park_usd = lambda *a, **k: calls.append(1) or {"feed": "park_usd"}
+        try:
+            m._CACHE.pop("park:usd", None) if hasattr(m, "_CACHE") else None
+            d = m.FEEDS_BY_PATH["/v1/park-usd"]["qbuilder"]({"park": "usd"})
+        finally:
+            m.build_park_usd = orig
+        self.assertIn("feed", d)
+
+
+class YieldQualityTests(unittest.TestCase):
+    # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
+    def test_yield_quality(self):
+        self.assertEqual(m.yield_quality(10.0, "90d", "m", worst_drawdown_pct=4.0)["risk_adjusted_pct"], 6.0)
+        r = m.yield_quality(10.0, "now", "m")
+        self.assertIsNone(r["risk_adjusted_pct"])
+        self.assertTrue(r["drawdown_basis"].startswith("unknown"))
+
+    def test_series_windows(self):
+        now = 1_000_000_000
+        w = m.series_windows([[now - d * 86400, 4.0 if d > 30 else 6.0] for d in range(0, 100)], now, "rate")
+        self.assertAlmostEqual(w["7d"]["pct"], 6.0)
+        self.assertNotIn("365d", w)
+        self.assertTrue(4.0 <= w["90d"]["pct"] <= 6.0)
+        self.assertNotIn("30d", m.series_windows([[now - 10 * 86400, 1.0], [now, 1.01]], now, "price"))
+        self.assertEqual(m.series_windows([[now, 1.0]], now, "price"), {})
+
+    def test_price_drawdown(self):
+        self.assertEqual(m.price_drawdown_pct([[0, 1.0], [1, 1.2], [2, 0.9], [3, 1.3]]), 25.0)
+        self.assertIsNone(m.price_drawdown_pct([[0, 1.0]]))
+
+    def test_lending_quality(self):
+        now = int(time.time())
+        orig = m.LEND_RATES_PATH
+        paths = []
+        try:
+            for content in ({"aave-v3:base:USDC": [[now - d * 86400, 5.0] for d in range(0, 95)]}, {}):
+                fd, path = tempfile.mkstemp(suffix=".json")
+                os.close(fd)
+                paths.append(path)
+                with open(path, "w") as fh:
+                    json.dump(content, fh)
+                m.LEND_RATES_PATH = path
+                q = m.lending_quality("aave-v3", "base", "USDC", 7.0, 2_000_000)
+                if content:
+                    self.assertEqual((q["headline_window"], q["headline_pct"], q["risk_adjusted_pct"]), ("90d", 5.0, 5.0))
+                    self.assertEqual(q["windows"]["now"]["pct"], 7.0)
+                else:
+                    self.assertEqual((q["headline_window"], q["headline_pct"]), ("now", 7.0))
+        finally:
+            m.LEND_RATES_PATH = orig
+            for p in paths:
+                os.unlink(p)
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
