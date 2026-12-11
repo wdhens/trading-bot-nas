@@ -134,3 +134,13 @@ class GridArbitrageTest(unittest.TestCase):
         gain, marg, ch, se = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.dyn_import_price)
         self.assertGreater(gain, 0)
         self.assertEqual(len(ch), 2)
+
+
+class TaxReliefTest(unittest.TestCase):
+    def test_relief_lowers_break_even(self):
+        self.assertLess(sh.relief_import_price(0.10), sh.dyn_import_price(0.10))
+        h = [{"h": i, "spot": 0.10 if i < 6 else (0.22 if i > 17 else 0.15)} for i in range(24)]
+        plain = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.dyn_import_price)[0]
+        relief = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.relief_import_price)[0]
+        self.assertEqual(plain, 0.0)
+        self.assertGreater(relief, 0)

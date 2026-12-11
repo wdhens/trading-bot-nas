@@ -26,6 +26,8 @@ cost on the fixed contract, on a dynamic contract as the home ran, and on a dyna
   sell-back (person 2026-12-11): separately, a grid-to-grid cycle on a dynamic contract: buy the battery full in
     the cheapest hours at the all-in import price, sell at spot minus SHADOW_DYN_EXPORT_FEE (0) in the dearest ones.
     Energy tax and VAT are paid on import but not earned on export, so it only pays on very wide spreads.
+    Second figure: with the 2027 home-battery tax relief (government 7 Dec 2026; only if the supplier takes part):
+    no energy tax on stored-and-fed-back kWh, tax stays on the round-trip losses.
   heat pump: SHADOW_HP_SHIFT (0.3) of the day's heat-pump kWh moved from the dearest to the cheapest hours (pre-heat).
 A model, not a measurement: it says what the optimiser WOULD have done; nothing is switched.
 
@@ -62,7 +64,7 @@ DYN_TAX = float(os.environ.get("SHADOW_DYN_TAX", "0.09161"))
 VAT = 1.21
 DAILY = os.path.join(DIR, "shadow-daily.csv")
 DAILY_HEADER = ("day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,"
-                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,arb_eur,arb_margin_eur_kwh,mode\n")
+                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,arb_eur,arb_margin_eur_kwh,arb_relief_eur,arb_relief_margin_eur_kwh,mode\n")
 PACK_KWH = float(os.environ.get("SHADOW_PACK_KWH", "1.92"))
 BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH") or 3.3)
 BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "2.4"))
@@ -126,6 +128,13 @@ def optimise_day(hours, cap_kwh=None):
 
 
 EXPORT_FEE = float(os.environ.get("SHADOW_DYN_EXPORT_FEE", "0"))
+
+
+def relief_import_price(spot):
+    """From 2027 (government, 7 Dec 2026, supplier must take part): no energy tax on electricity that is only stored
+    in a home battery and fed back. Tax (with its VAT) remains on the round-trip losses only, so per kWh bought:
+    (spot + markup) x VAT + tax x VAT x (1 - eff). Used with grid_arbitrage, which divides by eff."""
+    return (spot + DYN_MARKUP) * VAT + DYN_TAX * VAT * (1 - BAT_EFF)
 
 
 def grid_arbitrage(hours, cap_kwh, bat_kw, eff, import_price, export_fee=0.0):
@@ -202,10 +211,12 @@ def daily_rollup(st, now):
         opt = dyn - sav
         bk, bm3, bvf, bvd, bh = boiler_day(hours)
         arb, marg, ach, ase = grid_arbitrage(hours, battery_kwh(st), BAT_KW, BAT_EFF, dyn_import_price, EXPORT_FEE)
+        rarb, rmarg, rch, rse = grid_arbitrage(hours, battery_kwh(st), BAT_KW, BAT_EFF, relief_import_price, EXPORT_FEE)
         hh = lambda xs: "+".join("{:02d}".format(x) for x in xs)  # noqa: E731
-        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},{:.2f},{},shadow-only{}\n".format(
+        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},{:.2f},{},{:.2f},{},shadow-only{}\n".format(
             d, fixed, dyn, opt, fixed - opt, hh(ch), hh(dis), hh(pre), bk, bm3, bvf, bvd, hh(bh),
-            arb, "" if marg is None else marg, "" if len(hours) >= 20 else "(partial day)")
+            arb, "" if marg is None else marg, rarb, "" if rmarg is None else rmarg,
+            "" if len(hours) >= 20 else "(partial day)")
         if os.path.exists(DAILY):
             with open(DAILY) as f:
                 if f.readline() != DAILY_HEADER:   # columns changed: keep the old file, start a new one
@@ -217,9 +228,11 @@ def daily_rollup(st, now):
         st["last_day"] = ("day {} ({}h logged): fixed {:.2f} EUR, dynamic {:.2f}, dynamic+optimiser {:.2f} "
                           "(battery {} kWh: charge {} / discharge {} UTC, pre-heat {})").format(
             d, len(hours), fixed, dyn, opt, battery_kwh(st), hh(ch) or "-", hh(dis) or "-", hh(pre) or "-")
-        st["last_day"] += ("; sell-back to grid (buy cheapest, sell dearest, {:.0%} round trip): {}".format(
-            BAT_EFF, "{:+.2f} EUR (buy {} / sell {} UTC)".format(arb, hh(ach), hh(ase)) if arb > 0 else
-            "did not pay (best hour pair {} EUR/kWh)".format("n/a" if marg is None else "{:+.3f}".format(marg))))
+        res = lambda g, m, c, x: ("{:+.2f} EUR (buy {} / sell {} UTC)".format(g, hh(c), hh(x)) if g > 0 else  # noqa: E731
+                                  "did not pay (best pair {} EUR/kWh)".format("n/a" if m is None else "{:+.3f}".format(m)))
+        st["last_day"] += ("; sell-back to grid ({:.0%} round trip): with double energy tax {}; with 2027 battery tax "
+                           "relief (supplier must join) {}").format(BAT_EFF, res(arb, marg, ach, ase),
+                                                                   res(rarb, rmarg, rch, rse))
         if bk:
             st["last_day"] += "; boiler {} kWh = {} m3 gas saved, worth {:+.2f} EUR as run (fixed), {:+.2f} if " \
                               "steered on dynamic (hours {})".format(bk, bm3, bvf, bvd, hh(bh) or "-")

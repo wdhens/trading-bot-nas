@@ -36,10 +36,11 @@ def shadow_summary(path=None):
     if not rows:
         return "Shadow daily file has no rows yet."
     fx, dy, op = (sum(num(r, k) for r in rows) for k in ("fixed_eur", "dynamic_eur", "dynamic_opt_eur"))
-    bk, gm, ar = (sum(num(r, k) for r in rows) for k in ("boiler_kwh", "gas_m3_saved", "arb_eur"))
+    bk, gm, ar, rr = (sum(num(r, k) for r in rows) for k in ("boiler_kwh", "gas_m3_saved", "arb_eur", "arb_relief_eur"))
     return (f"{len(rows)} days {rows[0].get('day_utc', '?')}..{rows[-1].get('day_utc', '?')}: fixed EUR {fx:.2f}, "
             f"dynamic EUR {dy:.2f}, dynamic+optimiser EUR {op:.2f} (dynamic+optimiser minus fixed {op - fx:+.2f}); "
-            f"boiler {bk:.1f} kWh, gas saved {gm:.1f} m3; battery sell-back to grid would have earned EUR {ar:.2f}.")
+            f"boiler {bk:.1f} kWh, gas saved {gm:.1f} m3; battery sell-back to grid would have earned EUR {ar:.2f} "
+            f"(EUR {rr:.2f} with the 2027 battery tax relief, if the supplier takes part).")
 
 
 def partner_section():
