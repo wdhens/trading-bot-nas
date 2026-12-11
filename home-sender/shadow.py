@@ -23,6 +23,9 @@ cost on the fixed contract, on a dynamic contract as the home ran, and on a dyna
     else 3.3 (the person's SolarFlow 2400 AC with two packs); SHADOW_BAT_KW max (2.4), round trip
     SHADOW_BAT_EFF (0.85); charge in the cheapest hours, discharge in the dearest ones, never more than the home
     imported in that hour; only pairs that still pay after losses.
+  sell-back (person 2026-12-11): separately, a grid-to-grid cycle on a dynamic contract: buy the battery full in
+    the cheapest hours at the all-in import price, sell at spot minus SHADOW_DYN_EXPORT_FEE (0) in the dearest ones.
+    Energy tax and VAT are paid on import but not earned on export, so it only pays on very wide spreads.
   heat pump: SHADOW_HP_SHIFT (0.3) of the day's heat-pump kWh moved from the dearest to the cheapest hours (pre-heat).
 A model, not a measurement: it says what the optimiser WOULD have done; nothing is switched.
 
@@ -59,7 +62,7 @@ DYN_TAX = float(os.environ.get("SHADOW_DYN_TAX", "0.09161"))
 VAT = 1.21
 DAILY = os.path.join(DIR, "shadow-daily.csv")
 DAILY_HEADER = ("day_utc,fixed_eur,dynamic_eur,dynamic_opt_eur,saving_vs_fixed_eur,charge_h,discharge_h,preheat_h,"
-                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,mode\n")
+                "boiler_kwh,gas_m3_saved,boiler_value_fixed_eur,boiler_value_dyn_opt_eur,boiler_h,arb_eur,arb_margin_eur_kwh,mode\n")
 PACK_KWH = float(os.environ.get("SHADOW_PACK_KWH", "1.92"))
 BAT_KWH = float(os.environ.get("SHADOW_BAT_KWH") or 3.3)
 BAT_KW = float(os.environ.get("SHADOW_BAT_KW", "2.4"))
@@ -122,6 +125,31 @@ def optimise_day(hours, cap_kwh=None):
     return round(saving, 3), sorted(ch), sorted(dis), sorted(pre)
 
 
+EXPORT_FEE = float(os.environ.get("SHADOW_DYN_EXPORT_FEE", "0"))
+
+
+def grid_arbitrage(hours, cap_kwh, bat_kw, eff, import_price, export_fee=0.0):
+    """Buy from the grid in the cheapest hours, sell back in the dearest (dynamic contract). Drafted by local
+    GPT-OSS, checked by Claude. Returns (gain_eur, best_pair_margin_eur_per_kwh, charge_hours, sell_hours);
+    the margin is shown even when negative so the report says how far from paying it was."""
+    if len(hours) < 2 or cap_kwh <= 0 or bat_kw <= 0 or not 0 < eff <= 1:
+        return 0.0, None, [], []
+    srt = sorted(((x["spot"], x["h"]) for x in hours), key=lambda t: t[0])
+    best = round((srt[-1][0] - export_fee) - import_price(srt[0][0]) / eff, 3)
+    i, j, room, gain, ch, se = 0, len(srt) - 1, cap_kwh, 0.0, [], []
+    while i < j and room > 0.01:
+        m = (srt[j][0] - export_fee) - import_price(srt[i][0]) / eff
+        if m <= 0:
+            break
+        k = min(bat_kw, room)
+        gain += k * m
+        ch.append(srt[i][1])
+        se.append(srt[j][1])
+        room -= k
+        i, j = i + 1, j - 1
+    return round(gain, 3), best, sorted(ch), sorted(se)
+
+
 def boiler_decision(price, grid_w):
     if grid_w != "" and grid_w is not None and float(grid_w) < -200:
         return "run(surplus)"
@@ -173,10 +201,15 @@ def daily_rollup(st, now):
         sav, ch, dis, pre = optimise_day(hours, battery_kwh(st))
         opt = dyn - sav
         bk, bm3, bvf, bvd, bh = boiler_day(hours)
+        arb, marg, ach, ase = grid_arbitrage(hours, battery_kwh(st), BAT_KW, BAT_EFF, dyn_import_price, EXPORT_FEE)
         hh = lambda xs: "+".join("{:02d}".format(x) for x in xs)  # noqa: E731
-        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},shadow-only{}\n".format(
+        row = "{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{},{},{},{},{},{},{:.2f},{},shadow-only{}\n".format(
             d, fixed, dyn, opt, fixed - opt, hh(ch), hh(dis), hh(pre), bk, bm3, bvf, bvd, hh(bh),
-            "" if len(hours) >= 20 else "(partial day)")
+            arb, "" if marg is None else marg, "" if len(hours) >= 20 else "(partial day)")
+        if os.path.exists(DAILY):
+            with open(DAILY) as f:
+                if f.readline() != DAILY_HEADER:   # columns changed: keep the old file, start a new one
+                    os.replace(DAILY, DAILY.replace(".csv", "-v1.csv"))
         new = not os.path.exists(DAILY)
         with open(DAILY, "a") as f:
             f.write(DAILY_HEADER if new else "")
@@ -184,6 +217,9 @@ def daily_rollup(st, now):
         st["last_day"] = ("day {} ({}h logged): fixed {:.2f} EUR, dynamic {:.2f}, dynamic+optimiser {:.2f} "
                           "(battery {} kWh: charge {} / discharge {} UTC, pre-heat {})").format(
             d, len(hours), fixed, dyn, opt, battery_kwh(st), hh(ch) or "-", hh(dis) or "-", hh(pre) or "-")
+        st["last_day"] += ("; sell-back to grid (buy cheapest, sell dearest, {:.0%} round trip): {}".format(
+            BAT_EFF, "{:+.2f} EUR (buy {} / sell {} UTC)".format(arb, hh(ach), hh(ase)) if arb > 0 else
+            "did not pay (best hour pair {} EUR/kWh)".format("n/a" if marg is None else "{:+.3f}".format(marg))))
         if bk:
             st["last_day"] += "; boiler {} kWh = {} m3 gas saved, worth {:+.2f} EUR as run (fixed), {:+.2f} if " \
                               "steered on dynamic (hours {})".format(bk, bm3, bvf, bvd, hh(bh) or "-")
