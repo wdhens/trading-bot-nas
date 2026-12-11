@@ -903,7 +903,12 @@ class FeedTapeTests(unittest.TestCase):
     def test_once_and_days(self):
         self.assertIsNone(m.feedtape_once(calendar.timegm((2026, 12, 12, 0, 3, 0)), self.tmp))
         t1 = calendar.timegm((2026, 12, 12, 0, 6, 0))
-        path = m.feedtape_once(t1, self.tmp)
+        orig_c = m.canary_build
+        m.canary_build = lambda now=None: {"day": "x", "ts": now, "checks": {}}  # no network in tests
+        try:
+            path = m.feedtape_once(t1, self.tmp)
+        finally:
+            m.canary_build = orig_c
         self.assertTrue(path.endswith("2026-12-12.json.gz"))
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["feeds"]["regime"]["data"]["a"], 1)
@@ -1203,6 +1208,38 @@ class LoopTests(unittest.TestCase):
         self.assertIn("ltv", err)
         f = m.FEEDS_BY_PATH["/v1/liquidation-distance"]
         self.assertEqual(f["validate"]({}), ({"collateral": "WETH", "borrow": "USDC", "chain": "ethereum"}, ""))
+
+
+class BriefTests(unittest.TestCase):
+    """3.63.0 /v1/brief composition."""
+
+    def test_compose_and_drop_stale(self):
+        fresh = {"regime": {"decision": {"label": "risk_on", "confidence": 0.7, "reason": "r"}},
+                 "market_signal": {"assets": {"BTC": {"usd": 1.0, "change_24h_pct": 2.0}}, "breadth": {"up_24h": 5}},
+                 "fear_greed": {"value": 40, "classification": "Fear", "avg_7d": 38}}
+        orig = m._cached
+        def fake(key, ttl, fn):
+            if key in fresh:
+                return fresh[key], {"age_sec": 10, "stale": False}
+            if key == "gas_pulse":
+                return {"evm": {"gas_price_gwei": 1}}, {"age_sec": 99999, "stale": False}
+            raise RuntimeError("down")
+        m._cached = fake
+        try:
+            d = m.build_brief()
+        finally:
+            m._cached = orig
+        self.assertEqual(d["components"]["regime"]["value"], "risk_on")
+        self.assertEqual(d["components"]["regime"]["source_feed"], "/v1/regime")
+        self.assertIn("gas_pulse", d["dropped"])
+        self.assertIn("stale", d["dropped"]["gas_pulse"])
+        self.assertIn("defi_tvl", d["dropped"])
+        self.assertTrue(d["headline"].startswith("Regime risk_on"))
+
+    def test_listed_and_priced(self):
+        f = m.FEEDS_BY_PATH["/v1/brief"]
+        self.assertEqual(f["price"], "10000")
+        self.assertLessEqual(len(f["description"]), 500)
 
 
 class YieldQualityTests(unittest.TestCase):
