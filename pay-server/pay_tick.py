@@ -63,7 +63,7 @@ HOME = os.path.join(D, "home_sender.py")
 # Shadow run of a home energy optimiser (person-approved 2026-12-09): READ-ONLY GETs on P1, Zendure and Quatt,
 # one CSV row per hour in home-sender/shadow.csv with what it WOULD do. Never writes to a device.
 SHADOW_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/shadow.py"
-SHADOW_SHA256 = "2d43407a7ffb0e7f75445cc306679e36ca28b44ba2f10a9cc5e5adbf081e3a55"
+SHADOW_SHA256 = "d64a142536c1574a4b4ddcdcc77a89e914e2abf9c45fa5f870afa6a92caf3b92"
 SHADOW = os.path.join(D, "home_shadow.py")
 # Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
 # hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,
@@ -75,7 +75,7 @@ ENERGY_FILES = {
     "automation/partner_check.py": "e0ad5ccc34f25863b9e13d46d2fae97525e3555a60cb2118211d866349f84cf2",
     "automation/post_queue.py": "57e8efc55d76467a5aaea63e3da7f5068936e064dba0db126959b15accd811eb",
     "automation/rules_watcher.py": "4a1b5807bc7fba5507b4a6bdce77c6d542c74d5df428dd7b9aebe80ceea83526",
-    "automation/run_all.py": "023803199fea8e94e69572bc565bec54223d4b34fb9ad27e147c7290b5e271aa",
+    "automation/run_all.py": "82ab86b4dbdcdec96efc808555f15a110f3546039232b929154e7ab0418d4c21",
     "automation/textgen.py": "2bb6f9896817bd56a3cd312da58b151eebf8cd5a614965fd42012fe94fe7ef98",
     "calc.py": "50574bc53f0d8a8f36491f36bff64f865616242ec4e80b0926f091473de4d8dc",
     "car_tco.py": "82188a913b3ab7156f6c5da2d4e669dd42d52add2a6716fcc325d97564f08173",

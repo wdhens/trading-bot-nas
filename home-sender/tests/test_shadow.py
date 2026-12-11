@@ -120,3 +120,17 @@ class BoilerTests(unittest.TestCase):
         self.assertGreater(vd, vf)          # steering into the solar hours beats running at 07:00 on fixed
         self.assertEqual(used, [11, 12])
         self.assertEqual(sh.boiler_day([dict(x, boiler_kwh=0.0) for x in hours])[0], 0.0)
+
+
+class GridArbitrageTest(unittest.TestCase):
+    def test_narrow_spread_does_not_pay_but_reports_margin(self):
+        h = [{"h": i, "spot": 0.135 + (0.079 if i > 16 else 0)} for i in range(24)]
+        gain, marg, ch, se = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.dyn_import_price)
+        self.assertEqual((gain, ch, se), (0.0, [], []))
+        self.assertLess(marg, 0)
+
+    def test_negative_night_and_high_peak_pays(self):
+        h = [{"h": i, "spot": -0.05 if i < 4 else (0.30 if i > 17 else 0.10)} for i in range(24)]
+        gain, marg, ch, se = sh.grid_arbitrage(h, 3.84, 2.4, 0.85, sh.dyn_import_price)
+        self.assertGreater(gain, 0)
+        self.assertEqual(len(ch), 2)
