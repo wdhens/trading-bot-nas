@@ -32,6 +32,7 @@ QUESTIONS = [
     "depeg", "hyperliquid vault",
     # 3.67.0 new decision routes
     "eth staking yield", "health factor", "aerodrome apr", "liquidation levels", "macro calendar",
+    "liquidations", "crypto liquidations",
 ]
 
 
