@@ -501,6 +501,65 @@ class YieldsParamTests(unittest.TestCase):
         self.assertGreater(m.ratio_sigma([100, 110, 99, 105, 98], []), 0.0)
 
 
+class AaveChainsTests(unittest.TestCase):
+    # 3.49.0. Drafted by local GPT-OSS 20B; Claude fixed the url->chain map (it keyed on the url list).
+    def test_validate_new_chains(self):
+        for chain in m.AAVE_POOL:
+            params, err = m.validate_yields_params({"protocol": ["aave"], "chain": [chain]})
+            self.assertEqual(params, {"protocol": "aave", "chain": chain}, err)
+        params, err = m.validate_yields_params({"protocol": ["compound"], "chain": ["polygon"]})
+        self.assertIsNone(params)
+        self.assertIn("compound chain must be one of", err)
+        params, err = m.validate_yields_params({"protocol": ["aave"], "chain": ["solana"]})
+        self.assertIsNone(params)
+        self.assertIn("chain must be one of", err)
+
+    def test_assets(self):
+        rx = r"^0x[0-9a-fA-F]{40}$"
+        for chain, addr in m.AAVE_POOL.items():
+            self.assertRegex(addr, rx, chain)
+        for chain, (_sym, addr) in m.AAVE_ASSET.items():
+            self.assertRegex(addr, rx, chain)
+        self.assertEqual(m.AAVE_ASSET["plasma"][0], "USDT0")
+        self.assertEqual(set(m.AAVE_POOL), set(m.LEND_RPCS))
+        self.assertEqual(set(m.AAVE_POOL), set(m.LEND_CHAIN_IDS))
+        self.assertEqual(set(m.AAVE_POOL), set(m.AAVE_ASSET))
+        self.assertEqual(m.AAVE_POOL["monad"], "0x69a5F9AD4f96ebf0a0C792dD42a01cC5C0102fef")
+
+    def test_probe(self):
+        url_to_chain = {u: c for c, urls in m.LEND_RPCS.items() for u in urls}
+        orig = m._rpc
+
+        def fake(url, method, params, timeout=6):
+            chain = url_to_chain[url]
+            if chain == "plasma":
+                raise RuntimeError("down")
+            if chain == "monad":
+                return "0x1"
+            return hex(m.LEND_CHAIN_IDS[chain])
+        m._rpc = fake
+        try:
+            res = m.lend_rpc_probe()
+        finally:
+            m._rpc = orig
+        self.assertEqual(res["base"], "ok")
+        self.assertTrue(res["monad"].startswith("wrong chain id 1 "))
+        self.assertEqual(res["plasma"], "no RPC answered")
+        self.assertEqual(m._LEND_PROBE["chains"], res)
+
+    def test_plasma_reports_usdt0(self):
+        def w(x): return hex(x)[2:].rjust(64, "0")
+        reserve = w(6 << 48) + w(10**27) + w(int(0.04 * 10**27)) + w(0) * 5 + w(0xABC) + w(0) * 6
+        orig = m._eth_call
+        m._eth_call = lambda chain, to, data: reserve if data.startswith("0x35ea6a75") else w(10**12)
+        try:
+            r = m.build_lending_safety("aave", "plasma")
+        finally:
+            m._eth_call = orig
+        self.assertEqual(r["evidence"]["asset"], "USDT0")
+        self.assertEqual(r["evidence"]["contracts"]["pool"], m.AAVE_POOL["plasma"])
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
