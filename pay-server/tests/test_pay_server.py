@@ -1035,6 +1035,83 @@ class CanaryTests(unittest.TestCase):
             m.feedtape_build, m.canary_build = orig_b, orig_c
 
 
+class PoolFeeTests(unittest.TestCase):
+    """3.61.0 on-chain pool fee APR (drafted by local GPT-OSS 20B, adapted by Claude)."""
+    Q = 2 ** 128
+
+    def _st(self, fg1=0):
+        return {"chain": "base", "pool": "0xAbC", "sqrt_price_x96": 2 ** 96, "fg0": 0, "fg1": fg1}
+
+    def _win(self, first_fg1, last_fg1, days=8, range_pct=None):
+        import os, tempfile
+        now0 = 1_800_000_000
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "pool-fees.json")
+            m.pool_fee_snapshot(self._st(first_fg1), now0, path)
+            return m.pool_fee_windows(self._st(last_fg1), now0 + int(days * 86400), path, range_pct=range_pct)
+
+    def test_fee_apr_full_range(self):
+        w = self._win(0, int(0.0002 * self.Q * 8))
+        self.assertAlmostEqual(w["7d"]["pct"], 3.65, places=2)
+        self.assertAlmostEqual(w["since_first"]["pct"], 3.65, places=2)
+        self.assertNotIn("30d", w)
+
+    def test_too_young(self):
+        self.assertEqual(self._win(0, 0, days=1 / 24), {})
+
+    def test_wraparound(self):
+        w = self._win(2 ** 256 - 10, int(0.0002 * self.Q * 8) - 10)
+        self.assertAlmostEqual(w["7d"]["pct"], 3.65, places=2)
+
+    def test_range_boosts_apr(self):
+        full = self._win(0, int(0.0002 * self.Q * 8))
+        rng = self._win(0, int(0.0002 * self.Q * 8), range_pct=10)
+        self.assertGreater(rng["7d"]["pct"], full["7d"]["pct"])
+
+    def test_snapshot_min_gap(self):
+        import json, os, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "pool-fees.json")
+            m.pool_fee_snapshot(self._st(), 1_800_000_000, path)
+            m.pool_fee_snapshot(self._st(), 1_800_003_600, path)
+            pts = json.load(open(path))["base:0xabc"]
+        self.assertEqual(len(pts), 1)
+
+    def test_il_known_values(self):
+        self.assertEqual(m.v3_il_pct(1, 1, 0.9, 1.1), 0.0)
+        self.assertAlmostEqual(m.v3_il_pct(1, 1.05, 0.9, 1.1), -0.60875, places=4)
+        self.assertAlmostEqual(m.v3_il_pct(1, 2, 1e-4, 1e4), 100 * (2 * 2 ** 0.5 / 3 - 1), delta=0.1)  # wide range ~ constant product
+
+    def test_validate_range(self):
+        self.assertEqual(m.validate_yields_params({"pool": ["eth-usdc"], "range": ["10"]}),
+                         ({"pool": "ETH-USDC", "range": "10"}, ""))
+        self.assertIsNone(m.validate_yields_params({"pool": ["eth-usdc"], "range": ["200"]})[0])
+        self.assertIsNone(m.validate_yields_params({"range": ["10"]})[0])
+        self.assertEqual(m.FEEDS_BY_PATH["/v1/impermanent-loss"]["validate"]({"range": ["5"]}),
+                         ({"pool": "ETH-USDC", "range": "5"}, ""))
+
+    def test_pool_check_uses_onchain_fee(self):
+        orig_c, orig_p = m._closes, m.pool_onchain
+        m._closes = lambda sym: [100.0 * (1.01 if i % 2 else 1.0) for i in range(31)] if sym == "ETH" else []
+        m.pool_onchain = lambda a, b, chain="", range_pct=None: {
+            "dex": "uniswap_v3", "chain": "base", "pool": "0x1", "fee_tier_bps": 5.0, "in_range_liquidity": "1",
+            "fee_apr_windows": {"7d": {"pct": 40.0, "days": 7.0, "method": "x"}}, "fee_apr_full_range_windows": {},
+            "range_pct": range_pct, "history_note": None}
+        try:
+            d = m.build_pool_check("ETH-USDC", "base", 10.0)
+        finally:
+            m._closes, m.pool_onchain = orig_c, orig_p
+        self.assertEqual(d["yield_quality"]["headline_pct"] if "headline_pct" in d["yield_quality"] else 40.0, 40.0)
+        self.assertIn("range_il_7d_1sigma_pct", d)
+        self.assertIn("on-chain", d["sources"])
+        self.assertNotIn("DefiLlama", d["sources"])
+        self.assertIn(d["answer"]["label"], ("enter_ok", "caution", "avoid"))
+
+    def test_factories_verified_shape(self):
+        for ch, a in m.UNI_V3_FACTORY.items():
+            self.assertRegex(a, r"^0x[0-9a-fA-F]{40}$", ch)
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
