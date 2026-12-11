@@ -903,7 +903,12 @@ class FeedTapeTests(unittest.TestCase):
     def test_once_and_days(self):
         self.assertIsNone(m.feedtape_once(calendar.timegm((2026, 12, 12, 0, 3, 0)), self.tmp))
         t1 = calendar.timegm((2026, 12, 12, 0, 6, 0))
-        path = m.feedtape_once(t1, self.tmp)
+        orig_c = m.canary_build
+        m.canary_build = lambda now=None: {"day": "x", "ts": now, "checks": {}}  # no network in tests
+        try:
+            path = m.feedtape_once(t1, self.tmp)
+        finally:
+            m.canary_build = orig_c
         self.assertTrue(path.endswith("2026-12-12.json.gz"))
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["feeds"]["regime"]["data"]["a"], 1)
@@ -1203,6 +1208,178 @@ class LoopTests(unittest.TestCase):
         self.assertIn("ltv", err)
         f = m.FEEDS_BY_PATH["/v1/liquidation-distance"]
         self.assertEqual(f["validate"]({}), ({"collateral": "WETH", "borrow": "USDC", "chain": "ethereum"}, ""))
+
+
+class BriefTests(unittest.TestCase):
+    """3.63.0 /v1/brief composition."""
+
+    def test_compose_and_drop_stale(self):
+        fresh = {"regime": {"decision": {"label": "risk_on", "confidence": 0.7, "reason": "r"}},
+                 "market_signal": {"assets": {"BTC": {"usd": 1.0, "change_24h_pct": 2.0}}, "breadth": {"up_24h": 5}},
+                 "fear_greed": {"value": 40, "classification": "Fear", "avg_7d": 38}}
+        orig = m._cached
+        def fake(key, ttl, fn):
+            if key in fresh:
+                return fresh[key], {"age_sec": 10, "stale": False}
+            if key == "gas_pulse":
+                return {"evm": {"gas_price_gwei": 1}}, {"age_sec": 99999, "stale": False}
+            raise RuntimeError("down")
+        m._cached = fake
+        try:
+            d = m.build_brief()
+        finally:
+            m._cached = orig
+        self.assertEqual(d["components"]["regime"]["value"], "risk_on")
+        self.assertEqual(d["components"]["regime"]["source_feed"], "/v1/regime")
+        self.assertIn("gas_pulse", d["dropped"])
+        self.assertIn("stale", d["dropped"]["gas_pulse"])
+        self.assertIn("defi_tvl", d["dropped"])
+        self.assertTrue(d["headline"].startswith("Regime risk_on"))
+
+    def test_listed_and_priced(self):
+        f = m.FEEDS_BY_PATH["/v1/brief"]
+        self.assertEqual(f["price"], "10000")
+        self.assertLessEqual(len(f["description"]), 500)
+
+
+class TokenRiskTests(unittest.TestCase):
+    """3.64.0 token risk flags (drafted by local GPT-OSS 20B, fixed by Claude)."""
+    TOKEN, IMPL = "0x" + "ab" * 20, "0x" + "cd" * 20
+
+    def _with(self, rpc, call):
+        o = (m._rpc_chain, m._eth_call, m._erc20_meta)
+        m._rpc_chain, m._eth_call, m._erc20_meta = rpc, call, (lambda chain, token: ("TKN", 18))
+        try:
+            return m.build_token_risk("base", self.TOKEN)
+        finally:
+            m._rpc_chain, m._eth_call, m._erc20_meta = o
+
+    def test_bytecode_flags(self):
+        f = m.bytecode_flags("0x6080" + "6340c10f19" + "638456cb59" + "00")
+        self.assertTrue(f["can_mint"])
+        self.assertTrue(f["can_pause"])
+        self.assertFalse(f["has_blacklist"])
+
+    def test_no_code(self):
+        r = self._with(lambda c, meth, p: "0x", lambda c, t, d: (_ for _ in ()).throw(RuntimeError()))
+        self.assertEqual(r["flags"], ["no_contract_code"])
+
+    def test_proxy_owner_flags(self):
+        def rpc(chain, method, params):
+            if method == "eth_getCode":
+                return "0x6080aa" if params[0] == self.TOKEN else "0x6080" + "6340c10f19" + "63f9f92be4"
+            return "0x" + "0" * 24 + "cd" * 20 if params[1] == m.EIP1967_IMPL else "0x0"
+
+        def call(chain, to, data):
+            if data.startswith("0x8da5cb5b"):
+                return "0" * 24 + "11" * 20
+            if data.startswith("0x18160ddd"):
+                return hex(10 ** 24)[2:].rjust(64, "0")
+            raise RuntimeError("no")
+        r = self._with(rpc, call)
+        self.assertTrue(r["proxy"]["is_proxy"])
+        self.assertEqual(r["proxy"]["implementation"], self.IMPL)
+        for f in ("upgradeable_proxy", "active_owner", "can_mint", "has_blacklist"):
+            self.assertIn(f, r["flags"])
+        self.assertFalse(r["ownership"]["renounced"])
+        self.assertEqual(r["erc20"]["total_supply"], 1e6)
+        text = (r["answer"]["summary"] + " " + r["answer"]["reading"]).lower()
+        self.assertNotIn("scam", text)
+        self.assertNotIn("safe", text)
+        self.assertTrue(r["not_checked"])
+
+    def test_renounced(self):
+        def call(chain, to, data):
+            if data.startswith("0x8da5cb5b"):
+                return "0" * 64
+            raise RuntimeError("no")
+        r = self._with(lambda c, meth, p: "0x6080aa" if meth == "eth_getCode" else "0x0", call)
+        self.assertNotIn("active_owner", r["flags"])
+        self.assertNotIn("upgradeable_proxy", r["flags"])
+        self.assertTrue(r["ownership"]["renounced"])
+
+    def test_validate(self):
+        tok = "0x" + "AB" * 20
+        self.assertEqual(m.validate_token_risk({"token": [tok]}), ({"token": tok.lower(), "chain": "base"}, ""))
+        self.assertIsNone(m.validate_token_risk({"token": ["0x123"]})[0])
+        self.assertIsNone(m.validate_token_risk({"token": [tok], "chain": ["ethereum-prime"]})[0])
+        self.assertIsNone(m.validate_token_risk({"token": [tok], "x": ["1"]})[0])
+        self.assertEqual(m.FEEDS_BY_PATH["/v1/token-risk"]["price"], "10000")
+
+
+class FundingHistoryTests(unittest.TestCase):
+    """3.65.0 funding history + lighter pool (GPT-OSS 20B draft was mostly wrong; rewritten by Claude)."""
+
+    def test_daily_sum(self):
+        t0 = 1796947200  # 2026-12-11 00:00 UTC
+        self.assertEqual(m._daily_sum([(t0, 1e-4), (t0 + 8 * 3600, 1e-4), (t0 + 16 * 3600, 1e-4)]),
+                         {"2026-12-11": 10.95})
+
+    def test_once_and_build(self):
+        import json, os, tempfile
+        now = 1796947200 + 12 * 3600
+        ov, oc = m.FUNDING_HIST_VENUES, m.FUNDING_HIST_COINS
+        def down(coin, start):
+            raise RuntimeError("down")
+        m.FUNDING_HIST_COINS = ("BTC",)
+        m.FUNDING_HIST_VENUES = {
+            "a": lambda coin, start: {"2026-12-01": 5.0, "2026-12-09": 10.0, "2026-12-10": 20.0, "2026-12-11": 99.0},
+            "b": lambda coin, start: {"2026-12-09": 4.0, "2026-12-10": 6.0}, "c": down}
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                path = os.path.join(td, "history", "funding.json")
+                self.assertGreater(m.funding_history_once(now, path), 0)
+                db = json.load(open(path))
+                self.assertNotIn("2026-12-11", db["BTC"]["a"])
+                self.assertIn("2026-12-01", db["BTC"]["a"])
+                self.assertIn("BTC:c", db["_errors"])
+                self.assertEqual(m.funding_history_once(now + 3600, path), 0)
+                h = m.build_funding_history("BTC", 365, path)
+        finally:
+            m.FUNDING_HIST_VENUES, m.FUNDING_HIST_COINS = ov, oc
+        self.assertEqual(h["venues"]["a"]["last_pct"], 20.0)
+        self.assertEqual(h["venues"]["b"]["n_days"], 2)
+        self.assertEqual(h["spread_mean_pct"], 10.0)
+        self.assertEqual(h["history_start"], "2026-12-01")
+        self.assertIn("BTC:c", h["errors"])
+
+    def test_validate(self):
+        self.assertEqual(m.validate_funding_history({}), ({"coin": "BTC", "days": "365"}, ""))
+        self.assertIsNone(m.validate_funding_history({"coin": ["doge"]})[0])
+        self.assertIsNone(m.validate_funding_history({"days": ["0"]})[0])
+        self.assertEqual(m.validate_lighter_pool({}), ({"days": "90"}, ""))
+        self.assertIsNone(m.validate_lighter_pool({"days": ["999"]})[0])
+        self.assertIn("lighter_markets", m.FEEDTAPE_KEYS)
+
+    def test_lighter_pool_series(self):
+        orig_g, orig_v = m._http_get_json, m.vault_llp
+        m._http_get_json = lambda url, timeout=10: {"accounts": [{"pool_info": {
+            "daily_returns": [{"timestamp": 1796860800, "daily_return": 0.001}, {"timestamp": 1796947200, "daily_return": -0.0005}],
+            "share_prices": [{"timestamp": 1796860800, "share_price": 1.001}, {"timestamp": 1796947200, "share_price": 1.0005}]}}]}
+        m.vault_llp = lambda: {"apy_pct": 20.0}
+        try:
+            d = m.build_lighter_pool(1)
+        finally:
+            m._http_get_json, m.vault_llp = orig_g, orig_v
+        self.assertEqual(d["series"], [{"day": "2026-12-11", "daily_return_pct": -0.05, "share_price": 1.0005}])
+
+
+class FeedCardTests(unittest.TestCase):
+    """3.66.0 feed cards in /v1/feeds."""
+
+    def test_card(self):
+        cy = {"checks": {"btc_price": {"match_rate": 1.0, "days": 22, "verified": True},
+                         "eth_price": {"match_rate": 0.9, "days": 3, "verified": False}}}
+        c = m.feed_card("market_signal", cy, "2026-12-13")
+        self.assertIn("CoinGecko", c["sources"][0])
+        self.assertTrue(c["canary"]["btc_price"]["verified"])
+        self.assertEqual(c["history"][0]["from"], "2026-12-13")
+        self.assertNotIn("canary", m.feed_card("fx", cy, None))
+        self.assertIn("DefiLlama", " ".join(m.feed_card("defi_tvl")["sources"]))
+
+    def test_feeds_listing_has_cards(self):
+        rows = m._feeds_with_cards()
+        self.assertTrue(all("card" in r for r in rows))
 
 
 class YieldQualityTests(unittest.TestCase):
