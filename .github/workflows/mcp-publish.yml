@@ -15,8 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install mcp-publisher
+        # 2026-12-11: three runs failed with a 404 while upstream was publishing a new release (the "latest" asset
+        # was briefly missing). Retry with back-off instead of failing the whole publish.
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          for i in 1 2 3 4 5; do
+            curl -fsSL --retry 3 "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" -o mcp.tgz && tar xzf mcp.tgz mcp-publisher && break
+            echo "download failed (try $i), waiting $((i * 30)) s"; sleep $((i * 30))
+          done
+          test -x mcp-publisher
       - name: Log in with GitHub OIDC
         run: ./mcp-publisher login github-oidc
       - name: Publish
