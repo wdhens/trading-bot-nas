@@ -766,6 +766,56 @@ class BestPlaceTests(unittest.TestCase):
         self.assertEqual((bor["answer"]["winner"]["chain"], bor["answer"]["runner_up"]["chain"]), ("bnb", "ethereum"))
 
 
+class ParkUsdTests(unittest.TestCase):
+    # 3.54.0. Drafted by local GPT-OSS 20B; Claude fixed the validate asserts (tuple vs params) and imports.
+    def test_validate_and_price(self):
+        v = m.validate_yields_params
+        self.assertEqual(v({"park": ["usd"]}), ({"park": "usd"}, ""))
+        self.assertIsNone(v({"park": ["eur"]})[0])
+        self.assertIsNone(v({"park": ["usd"], "chain": ["base"]})[0])
+        self.assertEqual(m.yields_price({"park": "usd"}), "20000")
+        for k, t in m.SAVINGS_TOKENS.items():
+            self.assertRegex(t["token"], r"^0x[0-9a-fA-F]{40}$", k)
+            self.assertIn(t["chain"], m.LEND_RPCS)
+
+    def test_vault_apy(self):
+        now = int(time.time())
+        fd, path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        with open(path, "w") as fh:
+            json.dump({"sUSDe": [[now - 7 * 86400, 1.0], [now - 3600, 1.01]]}, fh)
+        orig = m.VAULT_RATES_PATH
+        m.VAULT_RATES_PATH = path
+        try:
+            apy, days = m.vault_apy("sUSDe", 1.001, now)
+            self.assertAlmostEqual(apy, 100 * (1.001 ** (365 / 7) - 1), places=2)
+            self.assertEqual(days, 7.0)
+            self.assertEqual(m.vault_apy("sDAI", 1.001, now), (None, None))
+        finally:
+            m.VAULT_RATES_PATH = orig
+            os.unlink(path)
+
+    def test_ranking(self):
+        oc, ob, os_ = m._cached, m.build_best_place, m.savings_token_read
+        m._cached = lambda key, ttl, fn: (fn(), {})
+        m.build_best_place = lambda asset, side: {"markets": [
+            {"protocol": "aave-v3", "chain": "base", "asset": "USDC", "supply_apy_pct": 4.0, "label": "safe_to_park",
+             "available_usd": 5e6, "util_after_10pct_outflow_pct": 70.0},
+            {"protocol": "aave-v3", "chain": "bnb", "asset": "USDC", "supply_apy_pct": 8.0, "label": "caution",
+             "available_usd": 5e6}]}
+        m.savings_token_read = lambda key: {"kind": "savings_token", "name": key, "chain": "ethereum", "asset": "X",
+                                            "risk_tier": "medium" if key == "sUSDe" else "low", "exit": "e",
+                                            "apy_pct": {"sUSDe": 7.0, "sUSDS": 4.5}.get(key)}
+        try:
+            r = m.build_park_usd()
+        finally:
+            m._cached, m.build_best_place, m.savings_token_read = oc, ob, os_
+        self.assertEqual(r["answer"]["best_low_risk"]["name"], "sUSDS")
+        self.assertEqual(r["answer"]["best_any_risk"]["name"], "sUSDe")
+        self.assertAlmostEqual(r["answer"]["risk_premium_pct"], 2.5)
+        self.assertNotIn("bnb", [o["chain"] for o in r["options"]])
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
