@@ -872,3 +872,27 @@ class StroomprijsPageTests(unittest.TestCase):
 
     def test_402_trial_hint_only_where_trial_exists(self):
         self.assertTrue(m.FEEDS_BY_PATH["/v1/discoverability-checklist"].get("no_trial"))
+
+
+class RegimeDepegTests(unittest.TestCase):
+    def _data(self, dep, chg=0.7):
+        return {"stablecoins": {"change_7d_pct": chg, "depeg_alerts": dep},
+                "fear_greed": {"value": 5, "classification": "Extreme Fear"},
+                "global_market": {"market_cap_change_24h_pct": -6.0, "btc_dominance_pct": 54}}
+
+    def test_small_depeg_alone_does_not_force_liquidity_stress(self):
+        out = m.regime_decide(self._data([{"symbol": "apxUSD", "supply_usd": 2.37e8, "deviation_pct": -8.3}]), {}, {})
+        self.assertNotEqual(out["decision"]["label"], "liquidity_stress")
+        self.assertIn("minor_stablecoin_depeg", out["flags"])
+
+    def test_large_depeg_forces_liquidity_stress(self):
+        out = m.regime_decide(self._data([{"symbol": "USDe", "supply_usd": 4.6e9, "deviation_pct": -1.2}]), {}, {})
+        self.assertEqual(out["decision"]["label"], "liquidity_stress")
+
+    def test_small_depeg_plus_supply_drop_is_stress(self):
+        out = m.regime_decide(self._data([{"symbol": "X", "supply_usd": 2e8, "deviation_pct": -3}], chg=-1.5), {}, {})
+        self.assertEqual(out["decision"]["label"], "liquidity_stress")
+
+    def test_best_sellers_point_at_each_other(self):
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/signal")][:2], ["/v1/regime", "/v1/defi"])
+        self.assertEqual(m.related_feeds("/v1/defi")[0]["path"], "/v1/regime")
