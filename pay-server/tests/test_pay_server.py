@@ -2,6 +2,8 @@
 Uses the newest release folder (or PAY_RELEASE_DIR)."""
 import importlib.util
 import json
+import calendar
+import gzip
 import os
 import sys
 import tempfile
@@ -853,6 +855,36 @@ class VaultRiskTests(unittest.TestCase):
         self.assertAlmostEqual(w["90d"]["compounded_pct"], 100 * (1.001 ** 365 - 1), places=2)
         self.assertNotIn("365d", w)  # not enough history
         self.assertIsNone(m.sharpe([0.001] * 30))  # zero volatility
+
+
+class FeedTapeTests(unittest.TestCase):
+    # 3.56.0. Drafted by local GPT-OSS 20B; Claude fixed the as-of date (was in the future, which is rejected).
+    def setUp(self):
+        import shutil
+        self._rm = shutil.rmtree
+        self.tmp = tempfile.mkdtemp()
+        self._orig = m.feedtape_build
+        m.feedtape_build = lambda now: {"day": "x", "taken_utc": "2026-12-12T00:06:00Z", "server_version": "t",
+                                        "feeds": {"regime": {"data": {"a": 1}}}, "errors": {}}
+
+    def tearDown(self):
+        m.feedtape_build = self._orig
+        self._rm(self.tmp)
+
+    def test_once_and_days(self):
+        self.assertIsNone(m.feedtape_once(calendar.timegm((2026, 12, 12, 0, 3, 0)), self.tmp))
+        t1 = calendar.timegm((2026, 12, 12, 0, 6, 0))
+        path = m.feedtape_once(t1, self.tmp)
+        self.assertTrue(path.endswith("2026-12-12.json.gz"))
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["feeds"]["regime"]["data"]["a"], 1)
+        self.assertIsNone(m.feedtape_once(t1 + 3600, self.tmp))
+        self.assertEqual(m.feedtape_days(self.tmp), ["2026-12-12"])
+
+    def test_as_of_validate(self):
+        self.assertEqual(m.validate_as_of_params({"source": ["feedtape"], "at": ["2026-12-10T12:00Z"]})[0],
+                         {"source": "feedtape", "at": "2026-12-10T12:00:00Z"})
+        self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
 class BazaarArchiveTests(unittest.TestCase):
