@@ -458,19 +458,19 @@ class YieldsParamTests(unittest.TestCase):
     def test_validate_and_price(self):
         v = m.validate_yields_params
         self.assertEqual(v({})[0], {})
-        self.assertEqual(v({"protocol": ["Aave"]})[0], {"protocol": "aave", "chain": "base"})
+        self.assertEqual(v({"protocol": ["Aave"]})[0], {"protocol": "aave", "chain": "base", "asset": "USDC"})
         self.assertIsNone(v({"protocol": ["morpho"]})[0])  # needs market= since 3.50.0
         self.assertIsNone(v({"chain": ["solana"], "protocol": ["aave"]})[0])
         self.assertEqual(v({"pool": ["eth-usdc"]})[0], {"pool": "ETH-USDC"})
         self.assertIsNone(v({"pool": ["x"]})[0])
         self.assertEqual(m.yields_price({}), "5000")
-        self.assertEqual(m.yields_price({"protocol": "aave", "chain": "base"}), "10000")
+        self.assertEqual(m.yields_price({"protocol": "aave", "chain": "base", "asset": "USDC"}), "10000")
         self.assertEqual(m.yields_price({"pool": "ETH-USDC"}), "20000")
 
     def test_aave_decode(self):
         def w(x): return hex(x)[2:].rjust(64, "0")
         cap = 2_000_000_000
-        config = (6 << 48) | (cap << 116)
+        config = (6 << 48) | (1 << 56) | (cap << 116)  # 1 << 56 = reserve active
         atoken = int("4e65fE4DbA92790696d040ac24Aa414708F5c0AB", 16)
         reserve = w(config) + w(10**27) + w(int(0.05 * 10**27)) + w(0) * 5 + w(atoken) + w(0) * 6
         calls = []
@@ -506,7 +506,7 @@ class AaveChainsTests(unittest.TestCase):
     def test_validate_new_chains(self):
         for chain in m.AAVE_POOL:
             params, err = m.validate_yields_params({"protocol": ["aave"], "chain": [chain]})
-            self.assertEqual(params, {"protocol": "aave", "chain": chain}, err)
+            self.assertEqual((params or {}).get("chain"), chain, err)
         params, err = m.validate_yields_params({"protocol": ["compound"], "chain": ["polygon"]})
         self.assertIsNone(params)
         self.assertIn("compound chain must be one of", err)
@@ -518,12 +518,13 @@ class AaveChainsTests(unittest.TestCase):
         rx = r"^0x[0-9a-fA-F]{40}$"
         for chain, addr in m.AAVE_POOL.items():
             self.assertRegex(addr, rx, chain)
-        for chain, (_sym, addr) in m.AAVE_ASSET.items():
-            self.assertRegex(addr, rx, chain)
-        self.assertEqual(m.AAVE_ASSET["plasma"][0], "USDT0")
+        for chain, mk in m.AAVE_MARKETS.items():
+            self.assertRegex(mk["oracle"], rx, chain)
+            for sym, addr in mk["assets"].items():
+                self.assertRegex(addr, rx, chain + " " + sym)
+        self.assertEqual(m.aave_resolve_asset("plasma")[0], "USDT0")
         self.assertLessEqual(set(m.AAVE_POOL), set(m.LEND_RPCS))
         self.assertEqual(set(m.LEND_RPCS), set(m.LEND_CHAIN_IDS))
-        self.assertEqual(set(m.AAVE_POOL), set(m.AAVE_ASSET))
         self.assertEqual(m.AAVE_POOL["monad"], "0x69a5F9AD4f96ebf0a0C792dD42a01cC5C0102fef")
 
     def test_probe(self):
@@ -674,6 +675,58 @@ class PegCheckTests(unittest.TestCase):
             for sym, a in feeds.items():
                 self.assertRegex(a, r"^0x[0-9a-fA-F]{40}$", sym)
                 self.assertTrue(sym == "EUR" or sym in m.PEG_CURRENCY, sym)
+
+
+class AaveAllMarketsTests(unittest.TestCase):
+    # 3.52.0: every Aave V3 market and any reserve (person: "aave is on +10 chains").
+    def test_markets_and_assets(self):
+        self.assertGreaterEqual(len(m.AAVE_MARKETS), 22)
+        for c in ("ethereum", "ethereum-prime", "bnb", "gnosis", "linea", "sonic", "zksync", "mantle", "ink"):
+            self.assertIn(c, m.AAVE_MARKETS)
+            self.assertIn(c, m.LEND_RPCS)
+            self.assertIn(c, m.LEND_CHAIN_IDS)
+        self.assertEqual(m.AAVE_MARKETS["ethereum"]["assets"]["WETH"], "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")
+        self.assertEqual(m.aave_resolve_asset("polygon", "usdc")[0], "USDCn")
+        self.assertEqual(m.aave_resolve_asset("ethereum", "wsteth")[0], "wstETH")
+        self.assertEqual(m.aave_resolve_asset("megaeth")[0], "USDT0")
+        self.assertIsNone(m.aave_resolve_asset("scroll", "doge"))
+        v = m.validate_yields_params
+        self.assertEqual(v({"protocol": ["aave"], "chain": ["ethereum"], "asset": ["eth"]})[0]["asset"], "WETH")
+        self.assertIsNone(v({"protocol": ["aave"], "chain": ["scroll"], "asset": ["doge"]})[0])
+        self.assertIsNone(v({"protocol": ["compound"], "asset": ["usdc"]})[0])
+
+    def _reserve(self, config_extra=0):
+        def w(x): return hex(x)[2:].rjust(64, "0")
+        config = (18 << 48) | (1 << 56) | config_extra
+        reserve = w(config) + w(10**27) + w(int(0.02 * 10**27)) + w(0) + w(int(0.03 * 10**27)) + w(0) * 3 + w(0xABC) + w(0) * 6
+
+        def fake(chain, to, data):
+            if data.startswith("0x35ea6a75"):
+                return reserve
+            if data.startswith("0x18160ddd"):
+                return w(1000 * 10**18)
+            if data.startswith("0x8c89b64f"):
+                return w(10**8)
+            if data.startswith("0xb3596f07"):
+                return w(3000 * 10**8)
+            return w(400 * 10**18)
+        orig = m._eth_call
+        m._eth_call = fake
+        try:
+            return m.build_lending_safety("aave", "ethereum", "WETH")
+        finally:
+            m._eth_call = orig
+
+    def test_weth_usd_and_flags(self):
+        r = self._reserve()
+        e = r["evidence"]
+        self.assertEqual((e["asset"], e["price_usd"], e["available_usd"]), ("WETH", 3000.0, 1_200_000))
+        self.assertAlmostEqual(e["utilization_pct"], 60.0)
+        self.assertAlmostEqual(e["borrow_apr_pct"], 3.0)
+        self.assertEqual(r["answer"]["label"], "safe_to_park")
+        self.assertEqual(r["query"]["asset"], "WETH")
+        self.assertEqual(self._reserve(1 << 57)["answer"]["label"], "caution")
+        self.assertEqual(self._reserve(1 << 60)["answer"]["label"], "withdrawal_risk")
 
 
 class BazaarArchiveTests(unittest.TestCase):
