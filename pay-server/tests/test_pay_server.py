@@ -925,6 +925,116 @@ class AliasRouteTests(unittest.TestCase):
         self.assertIn("feed", d)
 
 
+class StableSupplyTests(unittest.TestCase):
+    """3.59.0 supply by chain (drafted by local GPT-OSS 20B, corrected by Claude)."""
+
+    def test_classification(self):
+        self.assertEqual(m.STABLE_TOKENS["ethereum"]["USDC"], ("USDC", "native"))
+        self.assertEqual(m.STABLE_TOKENS["base"]["USDbC"][1], "bridged")
+        self.assertEqual(m.STABLE_TOKENS["arbitrum"]["USDCn"], ("USDC", "native"))
+        self.assertEqual(m.STABLE_TOKENS["arbitrum"]["USDCe"][1], "bridged")
+        self.assertEqual(m.STABLE_TOKENS["plasma"]["USDT0"], ("USDT", "bridged"))
+        self.assertNotIn("sUSDe", m.STABLE_TOKENS["ethereum"])
+        self.assertNotIn("ethereum-prime", m.STABLE_TOKENS)
+
+    def _run(self, tokens, fn):
+        orig_t, orig_f = m.STABLE_TOKENS, m._stable_token_supply
+        m.STABLE_TOKENS, m._stable_token_supply = tokens, fn
+        try:
+            return m.build_stable_supply()
+        finally:
+            m.STABLE_TOKENS, m._stable_token_supply = orig_t, orig_f
+
+    def test_totals_no_double_count(self):
+        r = self._run({"ethereum": {"USDC": ("USDC", "native"), "USDT": ("USDT", "native")},
+                       "arbitrum": {"USDCn": ("USDC", "native"), "USDT": ("USDT", "bridged")}},
+                      lambda chain, name: 100.0)
+        self.assertEqual(r["total_native_usd"], 300.0)
+        self.assertEqual(r["coins"]["USDT"]["bridged_usd"], 100.0)
+        self.assertEqual(r["chains"]["arbitrum"], {"native_usd": 100.0, "all_usd": 200.0})
+        self.assertIn("tron", " ".join(r["not_covered"]).lower())
+
+    def test_error_isolated(self):
+        def fn(chain, name):
+            if chain == "arbitrum":
+                raise RuntimeError("down")
+            return 50.0
+        r = self._run({"ethereum": {"USDC": ("USDC", "native")}, "arbitrum": {"USDCn": ("USDC", "native")}}, fn)
+        self.assertEqual(r["total_native_usd"], 50.0)
+        self.assertIn("arbitrum:USDCn", r["errors"])
+        self.assertNotIn("ethereum:USDC", r["errors"])
+
+    def test_validate_view_and_alias(self):
+        self.assertEqual(m.validate_stablecoin_params({"view": ["chains"]}), ({"view": "chains"}, ""))
+        self.assertIsNone(m.validate_stablecoin_params({"view": ["x"]})[0])
+        self.assertIsNone(m.validate_stablecoin_params({"view": ["chains"], "coin": ["USDC"]})[0])
+        f = m.FEEDS_BY_PATH["/v1/stablecoin-supply"]
+        self.assertEqual(f["validate"]({}), ({"view": "chains"}, ""))
+        self.assertEqual(f["price"], "10000")
+        self.assertLessEqual(len(m.FEEDS_BY_PATH["/v1/stablecoins"]["description"]), 500)
+
+
+class CanaryTests(unittest.TestCase):
+    """3.60.0 two-source canary (drafted by local GPT-OSS 20B, corrected by Claude)."""
+
+    def test_spread_rel(self):
+        res = m._canary_spread({"a": 100.0, "b": 100.2}, 30, "bps")
+        self.assertAlmostEqual(res["diff"], 9.99, places=2)
+        self.assertTrue(res["match"])
+        self.assertFalse(m._canary_spread({"a": 100.0, "b": 101.0}, 30, "bps")["match"])
+
+    def test_spread_abs_and_single(self):
+        self.assertTrue(m._canary_spread({"a": 5.0, "b": 5.03}, 0.05, "pp", rel=False)["match"])
+        self.assertIsNone(m._canary_spread({"a": 1.0}, 1, "x")["match"])
+
+    def _rows(self, td, n, extra_old=False):
+        import os, time
+        path = os.path.join(td, "canary.jsonl")
+        now = int(time.time())
+        for i in range(n):
+            m.canary_append({"ts": now - i * 86400, "checks": {"btc_price": {"match": True},
+                             "fear_greed": {"match": None, "single_source": True}}}, path)
+        if extra_old:
+            m.canary_append({"ts": now - 40 * 86400, "checks": {"btc_price": {"match": False}}}, path)
+        return path, now
+
+    def test_stats_verified(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path, now = self._rows(td, 22, extra_old=True)
+            c = m.canary_stats(path, now)["checks"]
+        self.assertEqual((c["btc_price"]["days"], c["btc_price"]["matched"], c["btc_price"]["match_rate"]), (22, 22, 1.0))
+        self.assertTrue(c["btc_price"]["verified"])
+        self.assertEqual((c["fear_greed"]["days"], c["fear_greed"]["no_answer"]), (0, 22))
+        self.assertIsNone(c["fear_greed"]["match_rate"])
+        self.assertFalse(c["fear_greed"]["verified"])
+        self.assertTrue(c["fear_greed"]["single_source"])
+
+    def test_stats_not_enough_days(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path, now = self._rows(td, 5)
+            self.assertFalse(m.canary_stats(path, now)["checks"]["btc_price"]["verified"])
+
+    def test_stats_missing_file(self):
+        self.assertEqual(m.canary_stats("/nonexistent/x.jsonl", 0)["checks"], {})
+
+    def test_tape_carries_canary(self):
+        import gzip, json, os, tempfile
+        orig_b, orig_c = m.feedtape_build, m.canary_build
+        m.feedtape_build = lambda now=None: {"feeds": {}, "errors": {}}
+        m.canary_build = lambda now=None: {"day": "x", "ts": 1, "checks": {"btc_price": {"match": True}}}
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = os.path.join(td, "feedtape")
+                p = m.feedtape_once(now=1797040000, root=root)
+                tape = json.load(gzip.open(p, "rt"))
+                self.assertTrue(tape["canary"]["checks"]["btc_price"]["match"])
+                self.assertTrue(os.path.exists(os.path.join(td, "canary.jsonl")))
+        finally:
+            m.feedtape_build, m.canary_build = orig_b, orig_c
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
