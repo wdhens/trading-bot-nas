@@ -542,7 +542,9 @@ def main():
     if lines or not h or now.minute < TICK_MIN:
         last = st.get("last_update_msg", "")
         out = [x for x in lines if x != last] + [last,
-               "nu: " + ("online, versie {}".format(h.get("version")) if h else "OFFLINE"),
+               "nu: " + ("online, versie {}".format(h.get("version")) if h else "OFFLINE") +
+               (", ENERGY ENGINE: {}".format(h.get("energy_engine"))
+                if h and h.get("energy_engine") not in (None, "ok", "off") else ""),
                "bereikbaar (30 dagen): {}%".format(up), sales, st.get("last_sources", ""), st.get("last_listing", ""),
                st.get("last_ledger", ""), st.get("last_home", ""), st.get("last_shadow", ""), st.get("last_energy", "")]
         status([x for x in out if x])
