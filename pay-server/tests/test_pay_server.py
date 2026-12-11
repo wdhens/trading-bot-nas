@@ -459,7 +459,7 @@ class YieldsParamTests(unittest.TestCase):
         v = m.validate_yields_params
         self.assertEqual(v({})[0], {})
         self.assertEqual(v({"protocol": ["Aave"]})[0], {"protocol": "aave", "chain": "base"})
-        self.assertIsNone(v({"protocol": ["morpho"]})[0])
+        self.assertIsNone(v({"protocol": ["morpho"]})[0])  # needs market= since 3.50.0
         self.assertIsNone(v({"chain": ["solana"], "protocol": ["aave"]})[0])
         self.assertEqual(v({"pool": ["eth-usdc"]})[0], {"pool": "ETH-USDC"})
         self.assertIsNone(v({"pool": ["x"]})[0])
@@ -521,8 +521,8 @@ class AaveChainsTests(unittest.TestCase):
         for chain, (_sym, addr) in m.AAVE_ASSET.items():
             self.assertRegex(addr, rx, chain)
         self.assertEqual(m.AAVE_ASSET["plasma"][0], "USDT0")
-        self.assertEqual(set(m.AAVE_POOL), set(m.LEND_RPCS))
-        self.assertEqual(set(m.AAVE_POOL), set(m.LEND_CHAIN_IDS))
+        self.assertLessEqual(set(m.AAVE_POOL), set(m.LEND_RPCS))
+        self.assertEqual(set(m.LEND_RPCS), set(m.LEND_CHAIN_IDS))
         self.assertEqual(set(m.AAVE_POOL), set(m.AAVE_ASSET))
         self.assertEqual(m.AAVE_POOL["monad"], "0x69a5F9AD4f96ebf0a0C792dD42a01cC5C0102fef")
 
@@ -558,6 +558,68 @@ class AaveChainsTests(unittest.TestCase):
             m._eth_call = orig
         self.assertEqual(r["evidence"]["asset"], "USDT0")
         self.assertEqual(r["evidence"]["contracts"]["pool"], m.AAVE_POOL["plasma"])
+
+
+class MorphoTests(unittest.TestCase):
+    # 3.50.0. Drafted by local GPT-OSS 20B from Claude's spec; reviewed by Claude, used as written.
+    MID = "0x" + "ab" * 32
+
+    def test_validate_yields_params(self):
+        v, MID = m.validate_yields_params, self.MID
+        self.assertEqual(v({"protocol": ["morpho"], "market": [MID]}), ({"protocol": "morpho", "chain": "base", "market": MID}, ""))
+        self.assertEqual(v({"protocol": ["morpho"], "market": [MID], "chain": ["robinhood"]})[0]["chain"], "robinhood")
+        for q in ({"protocol": ["morpho"]}, {"protocol": ["morpho"], "market": ["0x12"]},
+                  {"protocol": ["morpho"], "market": [MID], "chain": ["polygon"]},
+                  {"protocol": ["aave"], "market": [MID]}, {"protocol": ["aave"], "chain": ["robinhood"]}):
+            params, err = v(q)
+            self.assertIsNone(params, q)
+            self.assertTrue(err)
+
+    def test_morpho_label(self):
+        self.assertEqual(m.morpho_label(0.99, None)[0], "withdrawal_risk")
+        self.assertEqual(m.morpho_label(0.95, 5_000_000)[0], "caution")
+        self.assertEqual(m.morpho_label(0.90, 5_000_000)[0], "safe_to_park")
+        self.assertEqual(m.morpho_label(0.5, 100_000)[0], "caution")
+        self.assertEqual(m.morpho_label(0.5, None)[0], "safe_to_park")
+
+    def test_build_morpho_safety(self):
+        def w(x): return hex(x)[2:].rjust(64, "0")
+
+        def fake(chain, to, data):
+            if data.startswith("0x2c3c9157"):
+                return w(0x111) + w(0x222) + w(0x333) + w(0x444) + w(860000000000000000)
+            if data.startswith("0x5c60e39a"):
+                return w(100_000_000 * 10**6) + w(1) + w(90_000_000 * 10**6) + w(1) + w(0) + w(0)
+            if data.startswith("0x8c00bf6b"):
+                return w(int(0.05 / 31536000 * 1e18))
+            if data.startswith("0x95d89b41"):
+                return w(32) + w(4) + ("55534443" if to.endswith("111") else "57455448").ljust(64, "0")
+            if data.startswith("0x313ce567"):
+                return w(6)
+            return "0" * 64 * 5
+        oe, op = m._eth_call, m._usd_price
+        m._eth_call, m._usd_price = fake, (lambda s: 1.0 if s == "USDC" else None)
+        try:
+            r = m.build_morpho_safety("base", self.MID)
+        finally:
+            m._eth_call, m._usd_price = oe, op
+        e = r["evidence"]
+        self.assertEqual((e["asset"], e["collateral"]), ("USDC", "WETH"))
+        self.assertAlmostEqual(e["utilization_pct"], 90.0)
+        self.assertAlmostEqual(e["lltv_pct"], 86.0)
+        self.assertEqual(e["available_usd"], 10_000_000)
+        self.assertEqual(r["answer"]["label"], "safe_to_park")
+        self.assertAlmostEqual(r["answer"]["supply_apy_pct"], 4.614, places=2)
+        self.assertEqual(e["contracts"]["morpho_blue"], m.MORPHO_BLUE["base"])
+
+    def test_unknown_market(self):
+        oe = m._eth_call
+        m._eth_call = lambda chain, to, data: "0" * 64 * 5
+        try:
+            with self.assertRaises(ValueError):
+                m.build_morpho_safety("base", "0x" + "cd" * 32)
+        finally:
+            m._eth_call = oe
 
 
 class BazaarArchiveTests(unittest.TestCase):
