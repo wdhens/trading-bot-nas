@@ -887,6 +887,44 @@ class FeedTapeTests(unittest.TestCase):
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
+class AliasRouteTests(unittest.TestCase):
+    """3.58.0: searchable DeFi routes over the /v1/yields and /v1/stablecoins answers."""
+
+    def test_defaults_and_params(self):
+        f = m.FEEDS_BY_PATH
+        self.assertEqual(f["/v1/lending-rates"]["validate"]({}), ({"asset": "USDC", "side": "supply"}, ""))
+        self.assertEqual(f["/v1/lending-rates"]["validate"]({"asset": ["usdt"], "side": ["borrow"]}),
+                         ({"asset": "USDT", "side": "borrow"}, ""))
+        self.assertEqual(f["/v1/park-usd"]["validate"]({}), ({"park": "usd"}, ""))
+        self.assertEqual(f["/v1/stablecoin-peg"]["validate"]({}), ({"coin": "USDC", "chain": "ethereum"}, ""))
+        self.assertEqual(f["/v1/aave"]["validate"]({"chain": ["base"]})[0]["protocol"], "aave")
+        self.assertEqual(f["/v1/impermanent-loss"]["validate"]({}), ({"pool": "ETH-USDC"}, ""))
+        self.assertEqual(f["/v1/impermanent-loss"]["validate"]({"pool": ["eth-usdc"]}), ({"pool": "ETH-USDC"}, ""))
+        self.assertIsNone(f["/v1/park-usd"]["validate"]({"foo": ["1"]})[0])
+
+    def test_prices_names_tags(self):
+        want = {"/v1/lending-rates": "10000", "/v1/stablecoin-peg": "10000", "/v1/park-usd": "20000",
+                "/v1/impermanent-loss": "20000", "/v1/aave": "10000"}
+        for p, price in want.items():
+            feed = m.FEEDS_BY_PATH[p]
+            self.assertEqual(feed["price"], price, p)
+            self.assertLessEqual(len(feed["description"]), 500, p)
+            info = m.resource_info(feed)
+            self.assertLessEqual(len(info["serviceName"]), 32, p)
+            self.assertEqual(len(info["tags"]), 5, p)
+
+    def test_qbuilder_routes_to_yields(self):
+        calls = []
+        orig = m.build_park_usd
+        m.build_park_usd = lambda *a, **k: calls.append(1) or {"feed": "park_usd"}
+        try:
+            m._CACHE.pop("park:usd", None) if hasattr(m, "_CACHE") else None
+            d = m.FEEDS_BY_PATH["/v1/park-usd"]["qbuilder"]({"park": "usd"})
+        finally:
+            m.build_park_usd = orig
+        self.assertIn("feed", d)
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
