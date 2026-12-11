@@ -622,6 +622,60 @@ class MorphoTests(unittest.TestCase):
             m._eth_call = oe
 
 
+class PegCheckTests(unittest.TestCase):
+    # 3.51.0. Drafted by local GPT-OSS 20B; Claude fixed the error-string check, the confidence path and the imports.
+    def test_validate(self):
+        v = m.validate_stablecoin_params
+        self.assertEqual(v({}), ({}, ""))
+        self.assertEqual(v({"coin": ["usde"]}), ({"coin": "USDE", "chain": "ethereum"}, ""))
+        self.assertEqual(v({"coin": ["EURC"], "chain": ["Base"]})[0], {"coin": "EURC", "chain": "base"})
+        for q in ({"coin": ["USDC"], "chain": ["solana"]}, {"coin": ["$$"]}, {"foo": ["1"]}):
+            params, err = v(q)
+            self.assertIsNone(params, q)
+            self.assertTrue(err)
+        self.assertEqual(m.stablecoins_price({"coin": "USDC", "chain": "ethereum"}), "10000")
+        self.assertEqual((m.peg_label(10), m.peg_label(-60), m.peg_label(150)), ("ok", "watch", "depeg"))
+
+    def _run(self, fake, coin, chain):
+        orig = m.chainlink_read
+        m.chainlink_read = fake
+        try:
+            return m.build_peg_check(coin, chain)
+        finally:
+            m.chainlink_read = orig
+
+    def test_usd_peg(self):
+        now = int(time.time())
+        r = self._run(lambda c, f: (0.9985, now - 60), "USDC", "ethereum")
+        self.assertAlmostEqual(r["deviation_bps"], -15.0, places=1)
+        self.assertEqual((r["answer"]["label"], r["peg_currency"]), ("ok", "USD"))
+
+    def test_eur_peg(self):
+        now, eurc = int(time.time()), m.PEG_FEEDS["base"]["EURC"]
+        r = self._run(lambda c, f: (1.08, now - 60) if f == eurc else (1.0791, now - 60), "EURC", "base")
+        self.assertEqual(r["peg_currency"], "EUR")
+        self.assertAlmostEqual(r["deviation_bps"], 8.3, delta=0.2)
+        self.assertEqual(r["answer"]["label"], "ok")
+
+    def test_unknown_coin(self):
+        def never(c, f):
+            raise AssertionError("must not read an oracle for an unknown coin")
+        r = self._run(never, "A7A5", "ethereum")
+        self.assertEqual((r["answer"]["label"], r["answer"]["confidence"]), ("unknown", 0.0))
+
+    def test_stale(self):
+        r = self._run(lambda c, f: (0.97, int(time.time()) - 3 * 86400), "USDC", "ethereum")
+        self.assertEqual(r["answer"]["label"], "unknown")
+
+    def test_feed_addresses(self):
+        for chain, feeds in m.PEG_FEEDS.items():
+            self.assertIn(chain, m.LEND_RPCS)
+            self.assertIn("EUR", feeds)
+            for sym, a in feeds.items():
+                self.assertRegex(a, r"^0x[0-9a-fA-F]{40}$", sym)
+                self.assertTrue(sym == "EUR" or sym in m.PEG_CURRENCY, sym)
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
