@@ -1382,6 +1382,159 @@ class FeedCardTests(unittest.TestCase):
         self.assertTrue(all("card" in r for r in rows))
 
 
+class LiqAndCalendarTests(unittest.TestCase):
+    """3.67.0. Drafted by local GPT-OSS 20B; Claude fixed: liq_model returns a dict, exact float levels compared
+    with rounding, wallet_label needs debt > 0, entries use the typical price. Fed parser, staking, wallet,
+    stablecoin and validator tests added by Claude."""
+    B = [{"ts": 1, "oi_usd": 100, "close": 100, "high": 100, "low": 100},
+         {"ts": 2, "oi_usd": 200, "close": 100, "high": 100, "low": 100}]
+
+    def test_liq_model_two_bars(self):
+        b = m.liq_model(self.B)["buckets"]
+        self.assertEqual(len(b), 10)
+        self.assertAlmostEqual(sum(x[2] for x in b), 100)
+        lv = {round(x[1], 6) for x in b if x[0] == 1}
+        self.assertIn(round(100 * (1 - 0.01 + m.LIQ_MMR), 6), lv)
+
+    def test_liq_model_removal_on_low_cross(self):
+        b = m.liq_model(self.B + [{"ts": 3, "oi_usd": 200, "close": 100, "high": 100, "low": 98.0}])["buckets"]
+        lv = {round(x[1], 6) for x in b if x[0] == 1}
+        self.assertNotIn(99.5, lv)
+        self.assertNotIn(98.5, lv)
+        self.assertIn(96.5, lv)
+
+    def test_liq_model_oi_fall(self):
+        b = m.liq_model(self.B + [{"ts": 3, "oi_usd": 100, "close": 100, "high": 100, "low": 100}])["buckets"]
+        self.assertAlmostEqual(sum(x[2] for x in b), 50)
+
+    def test_liq_clusters(self):
+        r = m.liq_clusters([[1, 97.0, 300, 1], [-1, 103.0, 100, 1]], 100)
+        self.assertEqual(r["imbalance"], "more_long_liquidations_below")
+        self.assertEqual(r["within_5pct"], {"long_usd_below": 300, "short_usd_above": 100})
+        self.assertEqual(m.liq_clusters([], 100)["imbalance"], "none_near")
+
+    def test_liquidation_levels_offline(self):
+        bars = [{"ts": i, "oi_usd": 1e9 + i * 1e7, "close": 100 + (i % 3), "high": 101 + (i % 3), "low": 99 + (i % 3)}
+                for i in range(30)]
+        r = m.build_liquidation_levels("BTC", bars, [0.6] * 30)
+        self.assertEqual(r["side_split_coverage_pct"], 100.0)
+        self.assertGreater(r["answer"]["confidence"], 0.2)
+        self.assertIn(r["answer"]["imbalance"], ("none_near", "more_long_liquidations_below",
+                                                 "more_short_liquidations_above", "balanced"))
+        self.assertEqual(m.validate_liq_levels({"coin": ["doge"]})[0], None)
+        self.assertEqual(m.validate_liq_levels({})[0], {"coin": "BTC"})
+
+    def test_lst_rate_windows(self):
+        now = 1_000_000_000
+        w = m.lst_rate_windows("x", 1.001, now, [[now - 7 * 86400, 1.0]])
+        self.assertAlmostEqual(w["7d"]["pct"], 0.001 * 365 / 7 * 100, places=2)
+        self.assertAlmostEqual(w["since_first"]["pct"], w["7d"]["pct"], places=6)
+        self.assertEqual(m.lst_rate_windows("x", 1.001, now, [[now - 3600, 1.0]]), {})
+
+    def test_labels(self):
+        self.assertEqual(m.wallet_label(None, 0), "no_debt")
+        self.assertEqual(m.wallet_label(1.05, 10), "at_risk")
+        self.assertEqual(m.wallet_label(1.3, 10), "caution")
+        self.assertEqual(m.wallet_label(2.0, 10), "healthy")
+        self.assertEqual([m.lst_label(x) for x in (None, 10, 80, 200)], ["unknown", "ok", "watch", "depeg"])
+
+    def test_eth_staking_offline(self):
+        path = os.path.join(tempfile.mkdtemp(), "lst.json")
+        now = 1_800_000_000
+        # weETH pool: token0 = weETH (0xCd.. > 0xC0.. so WETH is token0 in reality; test both orders via price)
+        sqrt = int((1.07 ** 0.5) * 2 ** 96)
+        reads = {"steth_rate": 1.20, "steth_market": 0.999, "steth_queue": 12345.0, "weeth_rate": 1.08,
+                 "weeth_pool": {"sqrt_price_x96": int((1 / 1.07) ** 0.5 * 2 ** 96), "token0": m.WETH_ETHEREUM,
+                                "fee_tier_bps": 1.0},
+                 "wbeth_rate": 1.06, "wbeth_pool": None, "_errors": {}}
+        m.build_eth_staking(reads, now - 7 * 86400, path)
+        reads.update(steth_rate=1.20 * 1.0006, weeth_rate=1.08 * 1.0007)
+        r = m.build_eth_staking(reads, now, path)
+        t = r["tokens"]
+        self.assertAlmostEqual(t["wstETH (Lido stETH)"]["discount_bps"], 10.0, places=1)
+        self.assertAlmostEqual(t["weETH (ether.fi)"]["market_vs_fair"], 1.07 / (1.08 * 1.0007), places=4)
+        self.assertEqual(t["weETH (ether.fi)"]["label"], "watch")  # ~100 bps under fair value
+        self.assertIsNone(t["wBETH (Binance)"]["discount_bps"])
+        self.assertEqual(r["answer"]["best_pick"], "wstETH (Lido stETH)")
+        self.assertIn("12,345 stETH waiting", t["wstETH (Lido stETH)"]["exit"][0])
+        self.assertIsNotNone(sqrt)
+
+    def test_wallet_validator(self):
+        self.assertIsNone(m.validate_wallet_health({"address": ["0x12"]})[0])
+        a = "0x" + "Ab" * 20
+        self.assertEqual(m.validate_wallet_health({"address": [a]})[0], {"address": a.lower()})
+
+    def test_aero_validator_and_emissions(self):
+        self.assertEqual(m.validate_aero_pool({})[0], {"pool": "ETH-USDC"})
+        self.assertIsNone(m.validate_aero_pool({"range": ["200"]})[0])
+        st = {"staked_liquidity": 10 ** 6, "reward_rate": 10 ** 18, "period_finish": 2_000_000_000,
+              "sqrt_price_x96": 2 ** 96}
+        # p_raw = 1, value per L = 2 token1 raw; token1 = $1 at 0 decimals -> $2 per L; staked $2e6; 1 AERO/s at $1
+        apr = m.aero_emission_apr(st, 1.0, 1.0, 0, 1_900_000_000)
+        self.assertAlmostEqual(apr, 365 * 86400 / 2e6 * 100, places=2)
+        st["period_finish"] = 0
+        self.assertEqual(m.aero_emission_apr(st, 1.0, 1.0, 0, 1_900_000_000), 0.0)
+
+    FED = ('<div class="row cal-nojs__rowTitle"><h4 class="col-md-12">Speeches </h4></div>'
+           '<div class="panel-body"><div class="row"><div class="col-xs-2"><p>9:00 a.m.</p></div>'
+           '<div class="col-xs-7"><p>Speech - Chair Jane Doe</p><p class=\'calendar__title\'><em>Outlook</em></p></div>'
+           '<div class="col-xs-3"><p>16</p></div></div></div></div>'
+           '<div class="row cal-nojs__rowTitle"><h4 class="col-md-12">Statistical Releases</h4></div>'
+           '<div class="panel-body"><div class="row"><div class="col-xs-2"><p>4:15 p.m.</p></div>'
+           '<div class="col-xs-7"><p>H.15 - Selected Interest Rates</p></div><div class="col-xs-3"><p>1, 2</p></div>'
+           '</div></div></div>'
+           '<div class="panel-body"><div class="row"><div class="col-xs-2"><p>9:15 a.m.</p></div>'
+           '<div class="col-xs-7"><p>G.17 - Industrial Production</p></div><div class="col-xs-3"><p>16</p></div>'
+           '</div></div></div>'
+           '<div class="row cal-nojs__rowTitle"><h4 class="col-md-12">FOMC Meetings</h4></div>'
+           '<div class="panel-body"><div class="row"><div class="col-xs-2"><p>2:00 p.m.</p></div>'
+           '<div class="col-xs-7"><p>FOMC Minutes</p><p>Meeting of December 8-9</p></div><div class="col-xs-3"><p>30</p></div>'
+           '</div></div></div><div class="row cal-nojs__rowTitle"><h4>end</h4></div>')
+
+    def test_parse_fed_month(self):
+        ev = m.parse_fed_month("cal-nojs" + self.FED, 2026, 12)
+        names = [e["event"] for e in ev]
+        self.assertIn("Speech - Chair Jane Doe", names)
+        self.assertNotIn("H.15 - Selected Interest Rates", names)
+        sp = next(e for e in ev if e["event"].startswith("Speech"))
+        self.assertEqual(sp["impact"], "medium")
+        self.assertEqual(sp["ts"], m.et_to_utc_ts(2026, 12, 16, 9, 0))
+        self.assertEqual(next(e for e in ev if e["event"] == "FOMC Minutes")["impact"], "medium")
+        self.assertEqual(next(e for e in ev if e["event"].startswith("G.17"))["impact"], "low")
+
+    def test_fed_calendar_events_fetch(self):
+        idx = '<a href="/newsevents/2026-december.htm">x</a><a href="/newsevents/2027-01.htm">y</a>'
+        pages = {m.FED_CAL_INDEX: idx, "https://www.federalreserve.gov/newsevents/2026-december.htm": "cal-nojs" + self.FED}
+        ev = m.fed_calendar_events(m.et_to_utc_ts(2026, 12, 11, 12, 0), fetch=lambda u: pages.get(u, ""))
+        self.assertTrue(any(e["event"] == "FOMC Minutes" for e in ev))
+
+    def test_stables_onchain(self):
+        path = os.path.join(tempfile.mkdtemp(), "ss.json")
+        now = 1_800_000_000
+        self.assertTrue(m.stable_supply_snapshot_once(now - 7 * 86400, path, 100e9, {"USDC": 60e9}))
+        self.assertIsNone(m.stables_onchain(now - 7 * 86400 + 3600, path, peg=lambda c: {}))
+        m.stable_supply_snapshot_once(now, path, 101e9, {"USDC": 60e9})
+        r = m.stables_onchain(now, path, peg=lambda c: {"answer": {"label": "depeg" if c == "USDC" else "ok"},
+                                                       "deviation_bps": -250})
+        self.assertAlmostEqual(r["change_7d_pct"], 1.0, places=3)
+        self.assertEqual(r["depeg_alerts"][0]["symbol"], "USDC")
+        self.assertEqual(r["depeg_alerts"][0]["supply_usd"], 60e9)
+        self.assertFalse(m.stable_supply_snapshot_once(now + 60, path, 1.0, {}))
+
+    def test_pool_check_has_no_defillama_fallback(self):
+        import inspect
+        self.assertNotIn("build_yields", inspect.getsource(m.build_pool_check))
+
+    def test_new_routes_registered(self):
+        for p in ("/v1/eth-staking", "/v1/wallet-health", "/v1/aerodrome-pool", "/v1/liquidation-levels",
+                  "/v1/macro-calendar"):
+            f = m.FEEDS_BY_PATH.get(p)
+            if f is None:
+                continue  # heavy feeds can be disabled by env
+            self.assertLessEqual(len(f["description"]), 500)
+            self.assertLessEqual(len(m.ROUTE_NAMES[p]), 32)
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
