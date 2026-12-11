@@ -896,3 +896,11 @@ class RegimeDepegTests(unittest.TestCase):
     def test_best_sellers_point_at_each_other(self):
         self.assertEqual([r["path"] for r in m.related_feeds("/v1/signal")][:2], ["/v1/regime", "/v1/defi"])
         self.assertEqual(m.related_feeds("/v1/defi")[0]["path"], "/v1/regime")
+
+
+class FeedbackPromptTests(unittest.TestCase):
+    def test_paid_answer_invites_free_feedback(self):
+        ex = m.answer_extras(m.FEEDS_BY_PATH["/v1/defi"])
+        self.assertEqual(ex["feedback"]["url"].rsplit("/", 1)[-1], "requests")
+        self.assertEqual(ex["feedback"]["body"]["feed"], "/v1/defi")
+        self.assertTrue(ex["feedback"]["free"])
