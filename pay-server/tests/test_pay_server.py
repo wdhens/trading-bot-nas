@@ -925,6 +925,55 @@ class AliasRouteTests(unittest.TestCase):
         self.assertIn("feed", d)
 
 
+class StableSupplyTests(unittest.TestCase):
+    """3.59.0 supply by chain (drafted by local GPT-OSS 20B, corrected by Claude)."""
+
+    def test_classification(self):
+        self.assertEqual(m.STABLE_TOKENS["ethereum"]["USDC"], ("USDC", "native"))
+        self.assertEqual(m.STABLE_TOKENS["base"]["USDbC"][1], "bridged")
+        self.assertEqual(m.STABLE_TOKENS["arbitrum"]["USDCn"], ("USDC", "native"))
+        self.assertEqual(m.STABLE_TOKENS["arbitrum"]["USDCe"][1], "bridged")
+        self.assertEqual(m.STABLE_TOKENS["plasma"]["USDT0"], ("USDT", "bridged"))
+        self.assertNotIn("sUSDe", m.STABLE_TOKENS["ethereum"])
+        self.assertNotIn("ethereum-prime", m.STABLE_TOKENS)
+
+    def _run(self, tokens, fn):
+        orig_t, orig_f = m.STABLE_TOKENS, m._stable_token_supply
+        m.STABLE_TOKENS, m._stable_token_supply = tokens, fn
+        try:
+            return m.build_stable_supply()
+        finally:
+            m.STABLE_TOKENS, m._stable_token_supply = orig_t, orig_f
+
+    def test_totals_no_double_count(self):
+        r = self._run({"ethereum": {"USDC": ("USDC", "native"), "USDT": ("USDT", "native")},
+                       "arbitrum": {"USDCn": ("USDC", "native"), "USDT": ("USDT", "bridged")}},
+                      lambda chain, name: 100.0)
+        self.assertEqual(r["total_native_usd"], 300.0)
+        self.assertEqual(r["coins"]["USDT"]["bridged_usd"], 100.0)
+        self.assertEqual(r["chains"]["arbitrum"], {"native_usd": 100.0, "all_usd": 200.0})
+        self.assertIn("tron", " ".join(r["not_covered"]).lower())
+
+    def test_error_isolated(self):
+        def fn(chain, name):
+            if chain == "arbitrum":
+                raise RuntimeError("down")
+            return 50.0
+        r = self._run({"ethereum": {"USDC": ("USDC", "native")}, "arbitrum": {"USDCn": ("USDC", "native")}}, fn)
+        self.assertEqual(r["total_native_usd"], 50.0)
+        self.assertIn("arbitrum:USDCn", r["errors"])
+        self.assertNotIn("ethereum:USDC", r["errors"])
+
+    def test_validate_view_and_alias(self):
+        self.assertEqual(m.validate_stablecoin_params({"view": ["chains"]}), ({"view": "chains"}, ""))
+        self.assertIsNone(m.validate_stablecoin_params({"view": ["x"]})[0])
+        self.assertIsNone(m.validate_stablecoin_params({"view": ["chains"], "coin": ["USDC"]})[0])
+        f = m.FEEDS_BY_PATH["/v1/stablecoin-supply"]
+        self.assertEqual(f["validate"]({}), ({"view": "chains"}, ""))
+        self.assertEqual(f["price"], "10000")
+        self.assertLessEqual(len(m.FEEDS_BY_PATH["/v1/stablecoins"]["description"]), 500)
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
