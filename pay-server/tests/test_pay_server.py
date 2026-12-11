@@ -729,6 +729,43 @@ class AaveAllMarketsTests(unittest.TestCase):
         self.assertEqual(self._reserve(1 << 60)["answer"]["label"], "withdrawal_risk")
 
 
+class BestPlaceTests(unittest.TestCase):
+    # 3.53.0. Drafted by local GPT-OSS 20B; Claude fixed the result paths (winner/runner_up objects, top-level markets).
+    def test_validate(self):
+        v = m.validate_yields_params
+        self.assertEqual(v({"asset": ["usdc"]}), ({"asset": "USDC", "side": "supply"}, ""))
+        self.assertEqual(v({"asset": ["gho"], "side": ["borrow"]})[0]["side"], "borrow")
+        for q in ({"asset": ["usdc"], "side": ["lend"]}, {"asset": ["doge"]}, {"side": ["borrow"]},
+                  {"asset": ["usdc"], "chain": ["base"]}):
+            self.assertIsNone(v(q)[0], q)
+        mk = m.lending_markets_for("USDC")
+        self.assertIn(("aave", "ethereum"), mk)
+        self.assertIn(("compound", "base"), mk)
+
+    def test_ranking(self):
+        data = {("aave", "ethereum"): (4.0, 5.0, 50e6, "safe_to_park"), ("aave", "base"): (6.0, 7.5, 20e6, "caution"),
+                ("aave", "bnb"): (5.0, 4.5, 5e6, "safe_to_park"), ("compound", "base"): (9.0, None, 0.5e6, "safe_to_park")}
+
+        def fake(protocol, chain, asset):
+            apy, bor, av, lab = data[(protocol, chain)]
+            return {"evidence": {"protocol": protocol + "-v3", "chain": chain, "asset": "USDC", "supply_apy_pct": apy,
+                                 "borrow_apr_pct": bor, "utilization_pct": 60.0, "available_usd": av,
+                                 "total_supplied": 100.0, "available": 40.0},
+                    "answer": {"label": lab, "reason": "test"}}
+        olm, obl = m.lending_markets_for, m.build_lending_safety
+        m.lending_markets_for, m.build_lending_safety = (lambda a: list(data)), fake
+        try:
+            sup = m.build_best_place("USDC", "supply")
+            bor = m.build_best_place("USDC", "borrow")
+        finally:
+            m.lending_markets_for, m.build_lending_safety = olm, obl
+        self.assertEqual((sup["answer"]["winner"]["chain"], sup["answer"]["runner_up"]["chain"]), ("bnb", "ethereum"))
+        self.assertAlmostEqual(sup["answer"]["carry_pct"], 0.5)
+        self.assertEqual(sup["markets_answered"], 4)
+        self.assertAlmostEqual(sup["markets"][0]["util_after_10pct_outflow_pct"], 66.67)
+        self.assertEqual((bor["answer"]["winner"]["chain"], bor["answer"]["runner_up"]["chain"]), ("bnb", "ethereum"))
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
