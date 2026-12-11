@@ -1242,6 +1242,71 @@ class BriefTests(unittest.TestCase):
         self.assertLessEqual(len(f["description"]), 500)
 
 
+class TokenRiskTests(unittest.TestCase):
+    """3.64.0 token risk flags (drafted by local GPT-OSS 20B, fixed by Claude)."""
+    TOKEN, IMPL = "0x" + "ab" * 20, "0x" + "cd" * 20
+
+    def _with(self, rpc, call):
+        o = (m._rpc_chain, m._eth_call, m._erc20_meta)
+        m._rpc_chain, m._eth_call, m._erc20_meta = rpc, call, (lambda chain, token: ("TKN", 18))
+        try:
+            return m.build_token_risk("base", self.TOKEN)
+        finally:
+            m._rpc_chain, m._eth_call, m._erc20_meta = o
+
+    def test_bytecode_flags(self):
+        f = m.bytecode_flags("0x6080" + "6340c10f19" + "638456cb59" + "00")
+        self.assertTrue(f["can_mint"])
+        self.assertTrue(f["can_pause"])
+        self.assertFalse(f["has_blacklist"])
+
+    def test_no_code(self):
+        r = self._with(lambda c, meth, p: "0x", lambda c, t, d: (_ for _ in ()).throw(RuntimeError()))
+        self.assertEqual(r["flags"], ["no_contract_code"])
+
+    def test_proxy_owner_flags(self):
+        def rpc(chain, method, params):
+            if method == "eth_getCode":
+                return "0x6080aa" if params[0] == self.TOKEN else "0x6080" + "6340c10f19" + "63f9f92be4"
+            return "0x" + "0" * 24 + "cd" * 20 if params[1] == m.EIP1967_IMPL else "0x0"
+
+        def call(chain, to, data):
+            if data.startswith("0x8da5cb5b"):
+                return "0" * 24 + "11" * 20
+            if data.startswith("0x18160ddd"):
+                return hex(10 ** 24)[2:].rjust(64, "0")
+            raise RuntimeError("no")
+        r = self._with(rpc, call)
+        self.assertTrue(r["proxy"]["is_proxy"])
+        self.assertEqual(r["proxy"]["implementation"], self.IMPL)
+        for f in ("upgradeable_proxy", "active_owner", "can_mint", "has_blacklist"):
+            self.assertIn(f, r["flags"])
+        self.assertFalse(r["ownership"]["renounced"])
+        self.assertEqual(r["erc20"]["total_supply"], 1e6)
+        text = (r["answer"]["summary"] + " " + r["answer"]["reading"]).lower()
+        self.assertNotIn("scam", text)
+        self.assertNotIn("safe", text)
+        self.assertTrue(r["not_checked"])
+
+    def test_renounced(self):
+        def call(chain, to, data):
+            if data.startswith("0x8da5cb5b"):
+                return "0" * 64
+            raise RuntimeError("no")
+        r = self._with(lambda c, meth, p: "0x6080aa" if meth == "eth_getCode" else "0x0", call)
+        self.assertNotIn("active_owner", r["flags"])
+        self.assertNotIn("upgradeable_proxy", r["flags"])
+        self.assertTrue(r["ownership"]["renounced"])
+
+    def test_validate(self):
+        tok = "0x" + "AB" * 20
+        self.assertEqual(m.validate_token_risk({"token": [tok]}), ({"token": tok.lower(), "chain": "base"}, ""))
+        self.assertIsNone(m.validate_token_risk({"token": ["0x123"]})[0])
+        self.assertIsNone(m.validate_token_risk({"token": [tok], "chain": ["ethereum-prime"]})[0])
+        self.assertIsNone(m.validate_token_risk({"token": [tok], "x": ["1"]})[0])
+        self.assertEqual(m.FEEDS_BY_PATH["/v1/token-risk"]["price"], "10000")
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
