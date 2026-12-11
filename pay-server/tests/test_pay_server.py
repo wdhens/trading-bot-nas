@@ -887,6 +887,51 @@ class FeedTapeTests(unittest.TestCase):
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
+class YieldQualityTests(unittest.TestCase):
+    # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
+    def test_yield_quality(self):
+        self.assertEqual(m.yield_quality(10.0, "90d", "m", worst_drawdown_pct=4.0)["risk_adjusted_pct"], 6.0)
+        r = m.yield_quality(10.0, "now", "m")
+        self.assertIsNone(r["risk_adjusted_pct"])
+        self.assertTrue(r["drawdown_basis"].startswith("unknown"))
+
+    def test_series_windows(self):
+        now = 1_000_000_000
+        w = m.series_windows([[now - d * 86400, 4.0 if d > 30 else 6.0] for d in range(0, 100)], now, "rate")
+        self.assertAlmostEqual(w["7d"]["pct"], 6.0)
+        self.assertNotIn("365d", w)
+        self.assertTrue(4.0 <= w["90d"]["pct"] <= 6.0)
+        self.assertNotIn("30d", m.series_windows([[now - 10 * 86400, 1.0], [now, 1.01]], now, "price"))
+        self.assertEqual(m.series_windows([[now, 1.0]], now, "price"), {})
+
+    def test_price_drawdown(self):
+        self.assertEqual(m.price_drawdown_pct([[0, 1.0], [1, 1.2], [2, 0.9], [3, 1.3]]), 25.0)
+        self.assertIsNone(m.price_drawdown_pct([[0, 1.0]]))
+
+    def test_lending_quality(self):
+        now = int(time.time())
+        orig = m.LEND_RATES_PATH
+        paths = []
+        try:
+            for content in ({"aave-v3:base:USDC": [[now - d * 86400, 5.0] for d in range(0, 95)]}, {}):
+                fd, path = tempfile.mkstemp(suffix=".json")
+                os.close(fd)
+                paths.append(path)
+                with open(path, "w") as fh:
+                    json.dump(content, fh)
+                m.LEND_RATES_PATH = path
+                q = m.lending_quality("aave-v3", "base", "USDC", 7.0, 2_000_000)
+                if content:
+                    self.assertEqual((q["headline_window"], q["headline_pct"], q["risk_adjusted_pct"]), ("90d", 5.0, 5.0))
+                    self.assertEqual(q["windows"]["now"]["pct"], 7.0)
+                else:
+                    self.assertEqual((q["headline_window"], q["headline_pct"]), ("now", 7.0))
+        finally:
+            m.LEND_RATES_PATH = orig
+            for p in paths:
+                os.unlink(p)
+
+
 class BazaarArchiveTests(unittest.TestCase):
     def test_snapshot_streams_pages(self):
         import gzip
