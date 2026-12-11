@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REL = os.environ.get("PAY_RELEASE_DIR") or os.path.join(
     HERE, "..", "releases", json.load(open(os.path.join(HERE, "..", "latest.json")))["version"])
 os.environ.setdefault("PAY_DATA_DIR", tempfile.mkdtemp())
+os.environ.setdefault("XM_DIR", os.path.join(HERE, "..", "..", "cross_market_engine"))
 
 
 def load():
@@ -1792,6 +1793,153 @@ class WatchdogTests(unittest.TestCase):
         t.incident("down", "x", 100, gap_min=3)
         row = json.loads(open(t.INCIDENTS).read().strip())
         self.assertEqual(row, {"ts": 100, "kind": "down", "detail": "x", "gap_min": 3})
+
+
+class CrossMarketTests(unittest.TestCase):
+    NOW = calendar.timegm((2026, 12, 12, 10, 30, 0))
+
+    def ctx(self, verified=("NL", "BE", "DE-LU"), age=600, crypto_age=60):
+        e = m.xm_mods()
+        base = calendar.timegm((2026, 12, 12, 0, 0, 0))
+        unix = [base + 3600 * h for h in range(24)]
+        zones = {z: {"ts": self.NOW - age, "unix": unix, "price": [100.0 + h for h in range(24)],
+                     "license": "CC BY 4.0" if z in verified else "proprietary"} for z in ("NL", "BE", "DE-LU")}
+        crypto = {"ts": self.NOW - crypto_age, "network_hashrate_hs": 800e18, "btc_eur": 80000.0, "btc_usd": 92000.0,
+                  "regime_label": "neutral", "source": "test", "verified": True}
+        return e["collector"].context(zones, crypto, self.NOW)
+
+    def test_engine_loaded_and_example(self):
+        self.assertTrue(m.xm_mods())
+        self.assertEqual(m.XM_FEED["example"]["feed"], "cross_market_opportunity")
+        self.assertIn("/v1/opportunity/cross-market", m.FEEDS_BY_PATH)
+        self.assertLessEqual(len(m.XM_FEED["description"]), 500)
+
+    def test_validate_errors(self):
+        v = lambda q: m.validate_cross_market({k: [x] for k, x in q.items()})
+        self.assertEqual(v({})[0]["mode"], "benchmark")
+        self.assertIsNone(v({"mode": "mining"})[0])
+        self.assertIsNone(v({"mode": "mining", "power_kw": "1", "hashrate_th_s": "100",
+                             "expected_revenue_per_hour_eur": "1"})[0])
+        self.assertIsNone(v({"mode": "gpu_compute", "power_kw": "1", "expected_revenue_per_hour_eur": "1"})[0])
+        self.assertIsNone(v({"mode": "gpu_compute", "power_kw": "1", "expected_revenue_per_hour_eur": "1",
+                             "workload_duration_hours": "2", "price_eur_per_mwh": "100"})[0])  # no basis
+        self.assertIsNone(v({"region": "FR"})[0])
+        self.assertIsNone(v({"mode": "benchmark", "power_kw": "1"})[0])
+        self.assertIsNone(v({"bogus": "1"})[0])
+        self.assertEqual(m.XM_FEED["invalid_status"], 422)
+
+    def test_prices_per_mode(self):
+        self.assertEqual(m.xm_price({"mode": "benchmark"}), "20000")
+        self.assertEqual(m.xm_price({"mode": "mining"}), "50000")
+        self.assertEqual(m.xm_price({"mode": "gpu_compute"}), "50000")
+
+    def test_formulas_gpu_caller_price(self):
+        e = m.xm_mods()["engine"]
+        p = e.validate({"mode": "gpu_compute", "power_kw": "0.45", "expected_revenue_per_hour_eur": "0.30",
+                        "workload_duration_hours": "10", "price_eur_per_mwh": "250", "price_basis": "all_in_retail",
+                        "other_cost_per_hour_eur": "0.02"})
+        r = e.compute(p, self.ctx(), self.NOW)
+        self.assertAlmostEqual(r["electricity_cost_per_hour_eur"], 0.1125)
+        self.assertAlmostEqual(r["operating_margin_per_hour_eur"], 0.1675)
+        self.assertAlmostEqual(r["break_even_electricity_price_eur_mwh"], 622.222, places=3)
+        self.assertEqual(r["electricity"]["price_kind"], "caller_supplied")
+        self.assertEqual([s["price_change_pct"] for s in r["sensitivity"]], [-20, 0, 20, 50])
+        self.assertAlmostEqual(r["sensitivity"][3]["electricity_cost_per_hour_eur"], 0.16875)
+        self.assertAlmostEqual(r["workload_totals"]["operating_margin_eur"], 1.675)
+        self.assertEqual(r["verdict"], "profitable_at_this_price")
+
+    def test_negative_break_even_clamped(self):
+        e = m.xm_mods()["engine"]
+        r = e.margins(1.0, 100.0, 0.05, 0.10)
+        self.assertAlmostEqual(r["break_even_electricity_price_eur_mwh"], -50.0)
+        self.assertEqual(r["max_viable_electricity_price_eur_mwh"], 0.0)
+
+    def test_mining_hashrate_and_wholesale_labels(self):
+        e = m.xm_mods()["engine"]
+        p = e.validate({"mode": "mining", "power_kw": "3.5", "hashrate_th_s": "200", "pool_fee_pct": "2"})
+        r = e.compute(p, self.ctx(), self.NOW)
+        gross = 200e12 / 800e18 * 6 * 3.125 * 80000
+        self.assertAlmostEqual(r["gross_revenue_per_hour_eur"], round(gross * 0.98, 6))
+        self.assertEqual(r["electricity"]["price_kind"], "wholesale_day_ahead_now")
+        self.assertEqual(r["electricity"]["price_eur_per_mwh"], 110.0)  # 10:00 slot
+        self.assertIn("NOT an all-in", r["assumptions_and_limitations"][0])
+        self.assertTrue(r["provenance"][0]["commercial_reuse_verified"])
+
+    def test_benchmark_excludes_unverified_zone(self):
+        e = m.xm_mods()["engine"]
+        r = e.compute({"mode": "benchmark", "region": "NL"}, self.ctx(verified=("NL",)), self.NOW)
+        self.assertEqual(sorted(r["regions"]), ["NL"])
+        self.assertIn("BE", r["regions_not_resold"])
+        self.assertAlmostEqual(r["regions"]["NL"]["reference_1kw_cost_now_eur_per_hour"], 0.11)
+
+    def test_stale_and_unverified_raise_503(self):
+        e = m.xm_mods()["engine"]
+        with self.assertRaises(e.StaleData):
+            e.compute({"mode": "benchmark", "region": "NL"}, self.ctx(age=7 * 3600), self.NOW)
+        p = e.validate({"mode": "mining", "power_kw": "1", "expected_revenue_per_hour_eur": "1", "region": "BE"})
+        with self.assertRaises(e.StaleData):
+            e.compute(p, self.ctx(verified=("NL",)), self.NOW)
+        p = e.validate({"mode": "mining", "power_kw": "1", "hashrate_th_s": "100"})
+        with self.assertRaises(e.StaleData):
+            e.compute(p, self.ctx(crypto_age=2000), self.NOW)
+        self.assertEqual(e.StaleData.http_status, 503)
+
+    def test_post_body_flatten(self):
+        e = m.xm_mods()["engine"]
+        f = e.flatten_body({"mode": "mining", "power_kw": 2, "electricity": {"price_eur_per_mwh": 90,
+                                                                             "price_basis": "fixed_contract"}})
+        self.assertEqual(f, {"mode": "mining", "power_kw": "2", "price_eur_per_mwh": "90",
+                             "price_basis": "fixed_contract"})
+        with self.assertRaises(ValueError):
+            e.flatten_body([1])
+
+    def test_collector_atomic_and_crypto_block(self):
+        c = m.xm_mods()["collector"]
+        b = c.crypto_block({"decision": {"label": "risk_on"}}, {"assets": {"BTC": {"usd": 92000.0}}},
+                           {"hashrate_ehs": 800.0}, 1.15, 100)
+        self.assertEqual(b["regime_label"], "risk_on")
+        self.assertAlmostEqual(b["btc_eur"], 80000.0)
+        self.assertEqual(b["network_hashrate_hs"], 800e18)
+        path = os.path.join(tempfile.mkdtemp(), "x", "context.json")
+        c.write_atomic(path, {"a": 1})
+        self.assertEqual(c.read(path), {"a": 1})
+
+    def test_telemetry_and_weekly_report(self):
+        sys.path.insert(0, m.XM_DIR)
+        import telemetry
+        import weekly_report
+        d = tempfile.mkdtemp()
+        db = os.path.join(d, "t.db")
+        lg = telemetry.Ledger(db, owner_wallets=["0xOWNER"])
+        now = calendar.timegm((2026, 12, 12, 12, 0, 0))
+        for i in range(12):
+            w = "0x{:040x}".format(i)
+            lg.log("challenge", "mining", "NL", now=now - 3600)
+            lg.log("settlement", "mining", "NL", wallet=w, amount_usdc=0.05, settled=True, now=now - 3600)
+            if i < 6:
+                lg.log("settlement", "mining", "NL", wallet=w, amount_usdc=0.05, settled=True, now=now - 7200)
+        lg.log("settlement", "mining", "NL", wallet="0xowner", amount_usdc=0.05, settled=True, now=now - 60)
+        self.assertFalse(lg.log("bogus"))
+        rep = weekly_report.report(db, now)
+        self.assertIn("paying wallets: 12", rep)
+        self.assertIn("repeat within 30 days: 6", rep)
+        self.assertIn("PASS", rep)
+        self.assertIn("revenue: $0.900", rep)
+        self.assertIn("changes nothing", rep)
+        import sqlite3
+        rows = sqlite3.connect(db).execute("SELECT COUNT(*) FROM events WHERE is_owner_or_canary=1").fetchone()[0]
+        self.assertEqual(rows, 1)
+        h = sqlite3.connect(db).execute("SELECT wallet_hmac FROM events WHERE wallet_hmac IS NOT NULL").fetchone()[0]
+        self.assertEqual(len(h), 64)
+
+    def test_pins_match_files(self):
+        sp = importlib.util.spec_from_file_location("pay_tick_xm", os.path.join(REL, "pay_tick.py"))
+        t = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(t)
+        import hashlib
+        for rel, want in t.XM_FILES.items():
+            with open(os.path.join(m.XM_DIR, rel), "rb") as fh:
+                self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, rel)
 
 
 class YieldQualityTests(unittest.TestCase):
