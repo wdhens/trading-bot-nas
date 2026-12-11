@@ -1622,6 +1622,56 @@ class LiqFeedTests(unittest.TestCase):
         self.assertIsNone(m._ws_frame(bytes([0x81, 5]) + b"hel"))  # partial frame: nothing consumed
 
 
+class BlsTests(unittest.TestCase):
+    """3.69.0. Drafted by local GPT-OSS 20B; Claude fixed: events are dicts with "event", removed the stray module
+    import and mock, replaced the cache-blocked "recent" case with a fresh cache path."""
+    ICS = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+           "BEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20261210T083000\r\nDURATION:PT0M\r\nSUMMARY:Consumer Price Index\r\nEND:VEVENT\r\n"
+           "BEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20261216T100000\r\nSUMMARY:Census of Fatal Occupational Injuries\r\nEND:VEVENT\r\n"
+           "BEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20270108T083000\r\nSUMMARY:Employment Situ\r\n ation\r\nEND:VEVENT\r\n"
+           "END:VCALENDAR\r\n")
+
+    def test_parse(self):
+        ev = m.parse_bls_ics(self.ICS)
+        self.assertEqual([e["event"] for e in ev], ["US Consumer Price Index", "US Employment Situation"])
+        self.assertEqual(ev[0]["ts"], m.et_to_utc_ts(2026, 12, 10, 8, 30))
+        self.assertEqual(ev[1]["ts"], m.et_to_utc_ts(2027, 1, 8, 8, 30))
+        self.assertEqual({e["impact"] for e in ev}, {"high"})
+
+    def test_bls_events_cache_and_note(self):
+        path = os.path.join(tempfile.mkdtemp(), "bls.json")
+        calls = []
+
+        def f(url, ua):
+            calls.append(ua)
+            return self.ICS
+        now = m.et_to_utc_ts(2026, 12, 1, 0, 0)
+        ev, note = m.bls_events(now, fetch=f, path=path)
+        self.assertEqual((len(ev), note, len(calls)), (2, None, 1))
+        self.assertIn("contact:", calls[0])
+        m.bls_events(now + 3600, fetch=f, path=path)
+        self.assertEqual(len(calls), 1)  # cached for a day
+        short = self.ICS.split("BEGIN:VEVENT\r\nDTSTART;TZID=US-Eastern:20270108")[0] + "END:VCALENDAR\r\n"
+        ev2, note2 = m.bls_events(now, fetch=lambda u, a: short, path=os.path.join(tempfile.mkdtemp(), "b.json"))
+        self.assertEqual(len(ev2), 1)
+        self.assertIn("not yet published", note2)
+
+    def test_contact_defaults_to_support_alias(self):
+        os.environ.pop("BLS_CONTACT", None)
+        self.assertEqual(m.bls_contact(), m.LEGAL_SUPPORT_EMAIL)
+        os.environ["BLS_CONTACT"] = "not-an-address"
+        try:
+            self.assertEqual(m.bls_contact(), "")
+        finally:
+            os.environ.pop("BLS_CONTACT", None)
+
+    def test_real_file_shape(self):
+        p = "/tmp/bls.ics"
+        if os.path.exists(p):
+            ev = m.parse_bls_ics(open(p).read())
+            self.assertTrue(any(e["event"] == "US Consumer Price Index" for e in ev))
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
