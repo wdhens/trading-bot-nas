@@ -1535,6 +1535,93 @@ class LiqAndCalendarTests(unittest.TestCase):
             self.assertLessEqual(len(m.ROUTE_NAMES[p]), 32)
 
 
+class LiqFeedTests(unittest.TestCase):
+    """3.68.0. Drafted by local GPT-OSS 20B; Claude fixed: Binance price is the average fill (ap), liq_add takes a
+    tuple, windows are strings and times in seconds, missing OKX ctVal is an empty dict, validator message text.
+    Three-venue levels and venue_bars tests added by Claude."""
+    O = {"arg": {"channel": "liquidation-orders", "instType": "SWAP"},
+         "data": [{"instId": "SOL-USDT-SWAP", "details": [{"posSide": "short", "sz": "5", "bkPx": "100",
+                                                           "ts": "1700000000000"}]}]}
+
+    @staticmethod
+    def st():
+        return {"buckets": {}, "largest": [], "daily": {}, "status": {}, "dirty": False}
+
+    def test_parse_binance(self):
+        msg = {"e": "forceOrder", "E": 1, "o": {"s": "BTCUSDT", "S": "SELL", "q": "2", "z": "2", "ap": "50000",
+                                                "p": "49000", "T": 1700000000000}}
+        self.assertEqual(m.parse_binance_liq(msg), [("binance", "BTC", "long", 100000.0, 50000.0, 1700000000000)])
+        msg["o"]["s"] = "PEPEUSDT"
+        self.assertEqual(m.parse_binance_liq(msg), [])
+
+    def test_parse_bybit(self):
+        msg = {"topic": "allLiquidation.ETHUSDT", "ts": 1,
+               "data": [{"T": 1700000000000, "s": "ETHUSDT", "S": "Buy", "v": "10", "p": "2000"}]}
+        self.assertEqual(m.parse_bybit_liq(msg), [("bybit", "ETH", "long", 20000.0, 2000.0, 1700000000000)])
+        self.assertEqual(m.parse_bybit_liq({"topic": "other", "data": []}), [])
+
+    def test_parse_okx(self):
+        self.assertEqual(m.parse_okx_liq(self.O, {"SOL-USDT-SWAP": 1.0}),
+                         [("okx", "SOL", "short", 500.0, 100.0, 1700000000000)])
+        self.assertEqual(m.parse_okx_liq(self.O, {}), [])
+
+    def test_liq_add_same_bucket(self):
+        st = self.st()
+        m.liq_add(("binance", "BTC", "long", 500.0, 1.0, 1700000100000), st)
+        m.liq_add(("binance", "BTC", "long", 800.0, 1.0, 1700000120000), st)
+        b = 1700000100 - 1700000100 % 300
+        self.assertEqual(st["buckets"]["{}|binance|BTC|long".format(b)], [1300.0, 2])
+        self.assertEqual(st["largest"][0][3], 800.0)
+
+    def test_build_liquidations(self):
+        now = 1_800_000_000
+        st = self.st()
+        self.assertEqual(m.build_liquidations("BTC", "24h", st, now)["answer"]["label"], "quiet")
+        m.liq_add(("bybit", "BTC", "long", 800.0, 1.0, (now - 600) * 1000), st)
+        m.liq_add(("okx", "BTC", "short", 200.0, 1.0, (now - 600) * 1000), st)
+        a = m.build_liquidations("BTC", "24h", st, now)["answer"]
+        self.assertEqual((a["label"], a["total_usd"], a["long_share_pct"]), ("longs_flushed", 1000.0, 80.0))
+        self.assertIsNone(a["vs_7d_avg_x"])  # less than 7 days collected
+        self.assertEqual(m.build_liquidations("ETH", "1h", st, now)["answer"]["label"], "quiet")
+
+    def test_validate(self):
+        self.assertEqual(m.validate_liquidations({}), ({"coin": "ALL", "window": "24h"}, ""))
+        self.assertIsNone(m.validate_liquidations({"window": ["2d"]})[0])
+        self.assertIsNone(m.validate_liquidations({"coin": ["PEPE"]})[0])
+
+    def test_venue_bars_and_three_venue_levels(self):
+        bars = [{"ts": i * 14400000, "oi_usd": 1e9 + i * 1e7, "close": 100.0, "high": 101.0, "low": 99.0}
+                for i in range(30)]
+        coins = {i * 14400000 + 60000: 1e7 + i * 1e5 for i in range(30)}  # 1 min off, in coins
+        vb = m.venue_bars(bars, coins, True)
+        self.assertEqual(len(vb), 30)
+        self.assertAlmostEqual(vb[0]["oi_usd"], 1e7 * 100.0)
+        r = m.build_liquidation_levels("BTC", [dict(b) for b in bars], [0.5] * 30,
+                                       {"bybit": (coins, True), "okx": ({}, False)})
+        self.assertEqual(sorted(r["venues"]), ["binance", "bybit"])
+        self.assertIn("okx", r["venue_errors"])
+        one = m.build_liquidation_levels("BTC", [dict(b) for b in bars], [0.5] * 30, {})
+        self.assertGreater(r["modelled_open_positions_usd"], one["modelled_open_positions_usd"])
+
+    def test_ws_frame_roundtrip(self):
+        class S:
+            def __init__(self):
+                self.sent = b""
+
+            def sendall(self, b):
+                self.sent += b
+        ws = {"sock": S(), "buf": b""}
+        m.ws_send(ws, b"hello")
+        raw = ws["sock"].sent
+        self.assertEqual(raw[0], 0x81)
+        mask, body = raw[2:6], raw[6:]
+        self.assertEqual(bytes(b ^ mask[i % 4] for i, b in enumerate(body)), b"hello")
+        srv = {"sock": S(), "buf": bytes([0x89, 0]) + bytes([0x81, 2]) + b"ok"}  # ping, then text
+        self.assertEqual(m.ws_recv(srv), "ok")
+        self.assertEqual(srv["sock"].sent[0], 0x8A)  # pong answered
+        self.assertIsNone(m._ws_frame(bytes([0x81, 5]) + b"hel"))  # partial frame: nothing consumed
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
