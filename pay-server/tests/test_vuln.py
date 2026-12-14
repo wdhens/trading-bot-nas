@@ -121,12 +121,14 @@ class Builders(unittest.TestCase):
         self.assertTrue(r["known_exploited"])
         self.assertEqual(r["epss"]["score"], 0.9)
         self.assertTrue(r["attribution"])
+        self.assertIn("2024/2847", r["eu_obligations"]["cra_manufacturers"]["law"])
 
     def test_cve_unknown(self):
         r = m.build_cve_risk({"cve": "CVE-2099-0001"})
         self.assertFalse(r["known_exploited"])
         self.assertIsNone(r["epss"])
         self.assertEqual(r["priority"], "monitor")
+        self.assertIsNone(r["eu_obligations"])
 
     def test_package_risk(self):
         m._osv_vulns = lambda eco, name, ver: [{
