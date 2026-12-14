@@ -1943,6 +1943,23 @@ class CrossMarketTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, rel)
 
 
+class OrganicSalesTests(unittest.TestCase):
+    def test_observer_quote_is_directory_test(self):
+        self.assertEqual(m.quote_class("vet402-observatory-l0", 1), "directory_test")
+        self.assertEqual(m.quote_class("node", 1), "likely_buyer")
+
+    def test_sweep_and_verifier_excluded(self):
+        saved = list(m._SALES["ext_log"])
+        try:
+            m._SALES["ext_log"][:] = [("0xa", "2026-12-14", "/v1/f%d" % i, "browser", 0.005) for i in range(6)] + [
+                ("0xb", "2026-12-14", "/v1/defi", "node", 0.005), ("0xb", "2026-12-15", "/v1/defi", "node", 0.005),
+                ("0xc", "2026-12-14", "/v1/defi", "agora402-verificador", 0.005)]
+            o = m.organic_sales()
+            self.assertEqual((o["sales"], o["paying_wallets"], o["repeat_wallets"], o["verification_sales"]), (2, 1, 1, 7))
+        finally:
+            m._SALES["ext_log"][:] = saved
+
+
 class MicaTagTests(unittest.TestCase):
     def setUp(self):
         m._MICA.update(ts=0.0, by_lei=None, err=None)
