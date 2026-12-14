@@ -82,7 +82,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.73.0"
+VERSION = "3.74.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -1023,7 +1023,7 @@ def legal_page(slug: str) -> str:
             "<h1>" + title + "</h1><p>Agent Data Desk. Last updated 2026-12-09.</p>" + body + "</body></html>")
 
 
-def flex_sample_page() -> str:
+def flex_sample_page(md: Optional[str] = None, body_only: bool = False) -> str:
     out, in_ul, rows = [], False, []
 
     def flush_table():
@@ -1034,7 +1034,7 @@ def flex_sample_page() -> str:
                        + "".join("<tr>" + "".join("<td>{}</td>".format(_md_inline(c)) for c in r) + "</tr>" for r in body)
                        + "</table>")
             rows.clear()
-    for line in FLEX_SAMPLE_MD.splitlines():
+    for line in (md or FLEX_SAMPLE_MD).splitlines():
         if line.startswith("|"):
             rows.append(line)
             continue
@@ -1057,6 +1057,8 @@ def flex_sample_page() -> str:
     flush_table()
     if in_ul:
         out.append("</ul>")
+    if body_only:
+        return "\n".join(out)
     base = PUBLIC_BASE_URL
     ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset",
                      "name": "Nordic flex signal sample (West Denmark DK1, 9 Dec 2026)",
@@ -1076,6 +1078,32 @@ def flex_sample_page() -> str:
             '{body}<p>Data as JSON: <a href="{base}/flex-sample.json">/flex-sample.json</a>. '
             'Want this as a live feed? Tell us at <code>POST {base}/requests</code> with {{"want":"flex signal","why":"..."}}.</p>'
             '</body></html>').format(base=base, ld=ld.replace("</", "<\\/"), body="\n".join(out))
+
+# 3.73.0 (person "publish it", 2026-12-14): free Dutch public EV charging sample page (NDW open data, CC0 1.0 under
+# NDW's general terms of 23 Oct 2026, checked 14 Dec 2026). Static 9 Dec snapshot, no live fetch. Non-bot visits count
+# in /v1/stats free_page_hits["/ev-charging-sample"]. Park like the flex sample if fewer than 50 outside visits by 2027-01-14.
+EV_SAMPLE_MD = '# Dutch public EV charging: free sample (9 Dec 2026)\n\n*Informational only. Prices are public ad-hoc tariffs, not what an individual driver with a subscription pays.*\n\nSnapshot of the national NDW open-data files (locations and tariffs, OCPI format), downloaded 9 Dec 2026 around 19:20 CET.\n\n## National picture\n\n- **Locations:** 89,492. **Charge points (EVSEs):** 224,647.\n- **Type:** 214,495 AC three-phase, 2,995 AC single-phase and 7,854 DC fast connectors (3.5% of connectors are DC).\n- **Status as published:** 133,203 available, 68,786 charging, 11,654 unknown, 5,503 removed, 2,980 inoperative, 2,417 out of order. A third of points showing "charging" at once looks high for an evening snapshot, so treat the status values as indicative; operators update at different speeds.\n\n## Ad-hoc price per kWh\n\nOnly simple tariffs counted (one price element, no time-of-day or other restrictions, no per-minute fee), 97,158 of 110,477 tariffs.\n\n| | EUR/kWh |\n|---|---|\n| 10th percentile | 0.275 |\n| Median | 0.41 |\n| 90th percentile | 0.62 |\n\nMedian by city (connectors with a simple tariff in brackets):\n\n| City | Median EUR/kWh |\n|---|---|\n| Zwolle | 0.349 (915) |\n| Nijmegen | 0.349 (723) |\n| Rotterdam | 0.37 (7,784) |\n| Amsterdam | 0.39 (7,745) |\n| Arnhem | 0.399 (1,138) |\n| Almere | 0.40 (996) |\n| Eindhoven | 0.43 (797) |\n| Den Haag | 0.45 (432) |\n| Utrecht | 0.47 (4,423) |\n| Tilburg | 0.49 (396) |\n| Breda | 0.508 (577) |\n| Dordrecht | 0.52 (255) |\n\n## What it could mean\n\nThe spread between the cheapest and most expensive public ad-hoc tariffs is wide, so where you charge matters. To weigh this against charging at home, compare with the price in your own energy contract; this sample does not include home prices.\n\n## Caveats\n\n- Complex tariffs (time-of-day, parking fees, session fees) are excluded.\n- A charge point\'s tariff can change at any time; NDW states the data is provided as is and may be incomplete.\n- City medians use the city name published by operators; spelling variants may split a city.\n\n## Source and licence\n\nNDW (Nationale Databank Wegverkeersgegevens), Open Data, CC0 1.0 under NDW\'s general terms of 23 Oct 2026 (opendata.ndw.nu). The opendata.ndw.nu download page links to these terms (checked 14 Dec 2026). Attribution is not required but credited. Aggregates computed by script; text drafted by Claude.\n'
+
+
+def ev_sample_page() -> str:
+    base = PUBLIC_BASE_URL
+    ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset",
+                     "name": "Dutch public EV charging sample (NDW open data, 9 Dec 2026)",
+                     "description": "Public EV charge point counts, types, status and ad-hoc price per kWh in the Netherlands, aggregated.",
+                     "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+                     "creator": {"@type": "Organization", "name": "NDW (Nationale Databank Wegverkeersgegevens)"},
+                     "url": base + "/ev-charging-sample"})
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Dutch public EV charging: free sample</title>'
+            '<meta name="description" content="Free sample: Dutch public EV charge points, connector types, status and ad-hoc price per kWh (NDW open data, CC0).">'
+            '<link rel="canonical" href="{base}/ev-charging-sample"><script type="application/ld+json">{ld}</script>'
+            '<style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.5}}'
+            'table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:right}}</style></head><body>'
+            '{body}<p>Markdown: <a href="{base}/ev-charging-sample.md">/ev-charging-sample.md</a>. '
+            'Want this as a live feed? Tell us at <code>POST {base}/requests</code> with {{"want":"ev charging","why":"..."}}.</p>'
+            '</body></html>').format(base=base, ld=ld.replace("</", "<\\/"), body=flex_sample_page(EV_SAMPLE_MD, True))
+
 
 # 3.44.0 (ops review 2026-12-09): free Dutch page "stroomprijs vandaag", server-rendered from the same cached
 # nl-energy answer as the paid feed (no extra upstream call). Humans find it by search; it points agents to the feed.
@@ -10111,6 +10139,7 @@ def llms_txt() -> str:
               "- [A2A agent card]({}/.well-known/agent-card.json)".format(PUBLIC_BASE_URL),
               "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
               "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector, day-ahead; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
+              "- [Dutch public EV charging, free sample (charge points, types, status, ad-hoc EUR/kWh; NDW open data CC0)]({}/ev-charging-sample)".format(PUBLIC_BASE_URL),
               *(["- [Thuisbatterij na saldering (free Dutch calculator, runs in the browser)]({}/energie/thuisbatterij-na-saldering)".format(PUBLIC_BASE_URL),
                  "- [Home energy demo, example household (battery, fixed vs dynamic contract, EV vs current car)]({}/energie/demo)".format(PUBLIC_BASE_URL),
                  "- [Installer partners, paid listings labelled 'Aanbevolen partner (betaald)', human-approved]({}/partners)".format(PUBLIC_BASE_URL)]
@@ -11351,6 +11380,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/.well-known/x402list.txt":  # x402-list.com ownership proof (public one-time token, not a secret)
             self._send(200, (X402LIST_VERIFY + "\n").encode(), "text/plain; charset=utf-8")
+            return
+        if path in ("/ev-charging-sample", "/ev-charging-sample.md"):
+            if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
+                with _STATS_LOCK:
+                    _FREE_HITS["/ev-charging-sample"] = _FREE_HITS.get("/ev-charging-sample", 0) + 1
+            if path.endswith(".md"):
+                self._send(200, EV_SAMPLE_MD.encode("utf-8"), "text/markdown; charset=utf-8")
+            else:
+                self._send(200, ev_sample_page().encode("utf-8"), "text/html; charset=utf-8",
+                           {"Cache-Control": "public, max-age=3600"})
             return
         if path in ("/flex-sample", "/flex-sample.json", "/flex-sample.md"):
             if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
