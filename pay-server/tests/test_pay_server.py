@@ -1942,6 +1942,15 @@ class CrossMarketTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, rel)
 
 
+class EvSampleTests(unittest.TestCase):
+    def test_page_renders_with_licence(self):
+        h = m.ev_sample_page()
+        self.assertIn("<table>", h)
+        self.assertIn("CC0", h)
+        self.assertIn("9 Dec 2026", h)
+        self.assertIn("/ev-charging-sample", m.llms_txt())
+
+
 class YieldQualityTests(unittest.TestCase):
     # 3.57.0. Drafted by local GPT-OSS 20B; Claude removed its imports and tidied the temp-file cleanup.
     def test_yield_quality(self):
