@@ -26,6 +26,7 @@ def load():
 
 
 m = load()
+m.MICA_EMT_URL = "file://" + os.path.join(HERE, "fixtures", "esma_emtwp_2026-12-14.csv")
 
 
 class BookTests(unittest.TestCase):
@@ -1940,6 +1941,34 @@ class CrossMarketTests(unittest.TestCase):
         for rel, want in t.XM_FILES.items():
             with open(os.path.join(m.XM_DIR, rel), "rb") as fh:
                 self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, rel)
+
+
+class MicaTagTests(unittest.TestCase):
+    def setUp(self):
+        m._MICA.update(ts=0.0, by_lei=None, err=None)
+
+    def test_usdc_eurc_authorised_fr(self):
+        for sym in ("USDC", "eurc"):
+            t = m.mica_tag(sym)
+            self.assertEqual(t["status"], "authorised_emt_issuer")
+            self.assertEqual(t["issuer_jurisdiction"], "FR")
+            self.assertIn("Circle", t["issuer"])
+
+    def test_unmapped_not_in_register(self):
+        self.assertEqual(m.mica_tag("USDT")["status"], "not_in_register")
+
+    def test_unreadable_register_is_unknown(self):
+        old = m.MICA_EMT_URL
+        m.MICA_EMT_URL = "file:///nonexistent.csv"
+        try:
+            self.assertEqual(m.mica_tag("USDC")["status"], "unknown")
+        finally:
+            m.MICA_EMT_URL = old
+
+    def test_all_mapped_leis_in_fixture(self):
+        reg = m.mica_register()
+        for sym, lei in m.MICA_SYMBOL_LEI.items():
+            self.assertIn(lei, reg, sym)
 
 
 class EvSampleTests(unittest.TestCase):
