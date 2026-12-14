@@ -609,7 +609,6 @@ def build_defi_tvl() -> Dict:
     return {
         "feed": "defi_tvl",
         "source": "defillama",
-        "mica_stablecoins": mica_block(["USDT", "USDC", "EURC", "USDE", "DAI", "USDS", "PYUSD", "USDG"]),
         "total": dict(total, regime=defi_regime(total.get("change_7d_pct"))),
         "chains": chains,
         "categories": categories,
@@ -2021,76 +2020,6 @@ def build_positioning() -> Dict:
     }
 
 
-# MiCA tag: live from ESMA's interim MiCA register (EMT white papers, EMTWP.csv), cached 24 h.
-# Symbol -> issuer LEI mapping verified 2026-12-14 against the register's white-paper URLs.
-MICA_EMT_URL = os.getenv("MICA_EMT_URL", "https://www.esma.europa.eu/sites/default/files/2024-12/EMTWP.csv")
-MICA_SYMBOL_LEI = {
-    "USDC": "969500OYUDADGZKCR583", "EURC": "969500OYUDADGZKCR583",    # Circle Internet Financial Europe SA
-    "EURCV": "969500FX8K40ZDW4F377", "USDCV": "969500FX8K40ZDW4F377",  # Societe Generale - Forge
-    "USDG": "743700KYSSTKZYGEUF50",                                    # Paxos Issuance Europe Oy
-    "EURE": "2549003QDNZWASSSCY31",                                    # Monerium ehf
-    "EURR": "254900MVWQXMF77YZP65",                                    # Bridge Building S.A.
-    "EURI": "213800W1NGBLERUS6M39",                                    # Banking Circle S.A. (Eurite)
-    "EURQ": "7245008P1HPUPVM7XL94", "USDQ": "7245008P1HPUPVM7XL94",    # Quantoz Payments B.V.
-    "EURAU": "3912007G8L8CD3HFIV26", "USDAU": "3912007G8L8CD3HFIV26",  # AllUnity GmbH
-}
-_MICA = {"ts": 0.0, "by_lei": None, "err": None}
-_MICA_LOCK = threading.Lock()
-
-
-def mica_register() -> Optional[Dict[str, Dict]]:
-    import csv as _csv
-    import io as _io
-    with _MICA_LOCK:
-        if _MICA["by_lei"] is not None and time.time() - _MICA["ts"] < 86400:
-            return _MICA["by_lei"]
-        try:
-            req = urllib.request.Request(MICA_EMT_URL, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                text = _maybe_gunzip(resp.read()).decode("utf-8-sig", "replace")
-            by: Dict[str, Dict] = {}
-            for r in _csv.DictReader(_io.StringIO(text)):
-                lei = (r.get("ae_lei") or "").strip()
-                if not lei:
-                    continue
-                e = by.setdefault(lei, {"issuer": (r.get("ae_lei_name") or "").split("\n")[0].strip(),
-                                        "home_member_state": (r.get("ae_homeMemberState") or "").strip(),
-                                        "competent_authority": (r.get("ae_competentAuthority") or "").strip(),
-                                        "authorisation_end": (r.get("ac_authorisationEndDate") or "").strip(),
-                                        "whitepapers": 0})
-                e["whitepapers"] += 1
-            if len(by) < 5:
-                raise ValueError("register parse gave {} issuers".format(len(by)))
-            _MICA.update(ts=time.time(), by_lei=by, err=None)
-        except Exception as exc:  # keep last good copy; answer "unknown" if none
-            _MICA["err"] = str(exc)[:120]
-        return _MICA["by_lei"]
-
-
-def mica_tag(symbol: Optional[str]) -> Dict[str, Any]:
-    """Per-stablecoin EU MiCA status. Never guesses: unmapped or unreadable = unknown/not_listed."""
-    sym = (symbol or "").upper().strip()
-    reg = mica_register()
-    base = {"source": "ESMA interim MiCA register (EMT white papers)", "register_as_of": (
-        time.strftime("%Y-%m-%d", time.gmtime(_MICA["ts"])) if _MICA["ts"] else None)}
-    if reg is None:
-        return dict(base, status="unknown", note="register unreadable right now")
-    lei = MICA_SYMBOL_LEI.get(sym)
-    if lei and lei in reg:
-        e = reg[lei]
-        ended = bool(e["authorisation_end"])
-        return dict(base, status="authorisation_ended" if ended else "authorised_emt_issuer", issuer=e["issuer"],
-                    issuer_lei=lei, issuer_jurisdiction=e["home_member_state"],
-                    competent_authority=e["competent_authority"])
-    return dict(base, status="not_in_register",
-                note="no MiCA e-money token white paper for this symbol's issuer in ESMA's register "
-                     "(EU offer to the public may be restricted; check your venue)")
-
-
-def mica_block(symbols: List[str]) -> Dict[str, Any]:
-    return {s: mica_tag(s) for s in symbols if s}
-
-
 def build_stablecoins() -> Dict:
     """Stablecoin supply = dry powder entering/leaving crypto. Plus depeg alerts."""
     raw = _http_get_json("https://stablecoins.llama.fi/stablecoins?includePrices=true", timeout=12)
@@ -2119,8 +2048,6 @@ def build_stablecoins() -> Dict:
             "price": _f(a.get("price")),
         })
     del raw
-    for r in rows[:12]:
-        r["mica"] = mica_tag(r["symbol"])
 
     rows.sort(key=lambda r: r["supply_usd"], reverse=True)
     depegs = [
@@ -2908,7 +2835,7 @@ def build_best_place(asset: str, side: str = "supply") -> Dict[str, Any]:
     rows.sort(key=lambda x: (x["supply_apy_pct"] or -1), reverse=(side != "borrow"))
     if side == "borrow":
         rows.sort(key=lambda x: (x["borrow_apr_pct"] if x["borrow_apr_pct"] is not None else 1e9))
-    return {"feed": "yields", "query": {"asset": asset.upper(), "side": side}, "mica": mica_tag(asset),
+    return {"feed": "yields", "query": {"asset": asset.upper(), "side": side},
             "answer": {"winner": win, "runner_up": runner, "reason": why,
                        "carry_pct": carry, "carry_note": "best safe supply APY minus cheapest borrow APR for this asset "
                                                           "(different markets; bridging and gas not included)"},
@@ -3993,10 +3920,7 @@ def build_stablecoins_query(params: Dict[str, str]) -> Dict:
         return _cached("stablecoins", 600, build_stablecoins)[0]
     if params.get("view") == "chains":
         return _cached("stable_supply", 1800, build_stable_supply)[0]
-    out = build_peg_check(params["coin"], params["chain"])
-    if isinstance(out, dict):
-        out["mica"] = mica_tag(params["coin"])
-    return out
+    return build_peg_check(params["coin"], params["chain"])
 
 
 def stablecoins_price(params: Dict[str, str]) -> str:
@@ -5243,6 +5167,31 @@ def cve_priority(in_kev: bool, epss: Optional[float], severity: Optional[str]) -
     return "monitor", "not in KEV, low exploit probability"
 
 
+# 3.73.0: descriptive EU context for actively exploited CVEs (CYBER_PLAN item D). Text summarises
+# Regulation (EU) 2024/2847 (Cyber Resilience Act) Art. 14 and Directive (EU) 2022/2555 (NIS2) Art. 23;
+# EUR-Lex content is reusable under Commission Decision 2011/833/EU. Not legal advice.
+EU_OBLIGATIONS_KEV = {
+    "applies_when": "the CVE is listed as actively exploited (CISA KEV); EU duties depend on your role",
+    "cra_manufacturers": {
+        "law": "Regulation (EU) 2024/2847 (Cyber Resilience Act), Article 14",
+        "who": "manufacturers of products with digital elements placed on the EU market",
+        "from": "2026-09-11",
+        "duty": "notify an actively exploited vulnerability in your product via the ENISA single reporting platform",
+        "deadlines": {"early_warning": "24 hours after becoming aware", "notification": "72 hours",
+                      "final_report": "14 days after a corrective or mitigating measure is available"},
+        "source": "https://eur-lex.europa.eu/eli/reg/2024/2847/oj",
+    },
+    "nis2_entities": {
+        "law": "Directive (EU) 2022/2555 (NIS2), Article 23, as transposed nationally",
+        "who": "essential and important entities, only if exploitation causes a significant incident",
+        "duty": "report the significant incident to the national CSIRT or competent authority",
+        "deadlines": {"early_warning": "24 hours", "incident_notification": "72 hours", "final_report": "1 month"},
+        "source": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj",
+    },
+    "note": "descriptive summary, not legal advice; check national transposition and your role",
+}
+
+
 def build_cve_risk(p: Dict[str, str]) -> Dict[str, Any]:
     cve = p["cve"]
     kev = kev_catalog().get(cve)
@@ -5251,6 +5200,7 @@ def build_cve_risk(p: Dict[str, str]) -> Dict[str, Any]:
     return {
         "feed": "cve_risk", "cve": cve, "priority": prio, "why": why,
         "known_exploited": kev is not None, "kev": kev, "epss": ep,
+        "eu_obligations": EU_OBLIGATIONS_KEV if kev is not None else None,
         "notes": ["priority uses KEV and EPSS only; severity is not scored for a bare CVE",
                   "epss is null when FIRST has no score yet (new or unknown CVE)"],
         "attribution": VULN_ATTRIBUTION,
@@ -10190,10 +10140,6 @@ def llms_txt() -> str:
               "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
               "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector, day-ahead; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
               "- [Dutch public EV charging, free sample (charge points, types, status, ad-hoc EUR/kWh; NDW open data CC0)]({}/ev-charging-sample)".format(PUBLIC_BASE_URL),
-              "- EU MiCA tag: /v1/stablecoins, /v1/defi and /v1/yields?asset= answers carry a per-stablecoin 'mica' field "
-              "(authorised e-money token issuer, issuer jurisdiction, competent authority) read live from ESMA's interim MiCA register; "
-              "unverified = not_in_register or unknown, never guessed.",
-              "- Also listed on PayAPI Market (payapi.market), where 9 of our routes are verified.",
               *(["- [Thuisbatterij na saldering (free Dutch calculator, runs in the browser)]({}/energie/thuisbatterij-na-saldering)".format(PUBLIC_BASE_URL),
                  "- [Home energy demo, example household (battery, fixed vs dynamic contract, EV vs current car)]({}/energie/demo)".format(PUBLIC_BASE_URL),
                  "- [Installer partners, paid listings labelled 'Aanbevolen partner (betaald)', human-approved]({}/partners)".format(PUBLIC_BASE_URL)]
