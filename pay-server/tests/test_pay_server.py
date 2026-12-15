@@ -1943,6 +1943,55 @@ class CrossMarketTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), want, rel)
 
 
+class BridgeTokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from http.server import ThreadingHTTPServer
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        self.old = (m.BRIDGE_TOKEN, m.BRIDGE_DAILY_MAX, m.build_feed_answer)
+        m.BRIDGE_TOKEN, m.BRIDGE_DAILY_MAX = "t" * 32, 2
+        m._BRIDGE.update(by_day={}, by_path={})
+        m.build_feed_answer = lambda feed, params: ({"feed": feed["key"], "ok": 1}, {"age_sec": 0, "stale": False})
+
+    def tearDown(self):
+        m.BRIDGE_TOKEN, m.BRIDGE_DAILY_MAX, m.build_feed_answer = self.old
+
+    def get(self, tok):
+        import urllib.request, urllib.error
+        req = urllib.request.Request(self.base + "/v1/fear-greed", headers={"X-Bridge-Token": tok})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_wrong_right_cap(self):
+        sales = m._SALES["count"]
+        self.assertEqual(self.get("wrong")[0], 402)
+        st, body = self.get("t" * 32)
+        self.assertEqual(st, 200)
+        self.assertEqual(body["data"]["ok"], 1)
+        self.assertFalse(body["meta"]["billable"])
+        self.assertEqual(self.get("t" * 32)[0], 200)
+        self.assertEqual(self.get("t" * 32)[0], 429)
+        self.assertEqual(m._SALES["count"], sales)
+        self.assertEqual(m.public_stats()["bridge_calls_by_path"], {"/v1/fear-greed": 2})
+
+    def test_disabled_when_unset(self):
+        m.BRIDGE_TOKEN = ""
+        self.assertEqual(self.get("")[0], 402)
+        self.assertFalse(m.bridge_ok("anything"))
+
+
 class OrganicSalesTests(unittest.TestCase):
     def test_observer_quote_is_directory_test(self):
         self.assertEqual(m.quote_class("vet402-observatory-l0", 1), "directory_test")
