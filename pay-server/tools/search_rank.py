@@ -28,7 +28,7 @@ QUESTIONS = [
     "ask a data question", "prepaid credit data api", "price alert", "agent discoverability checklist",
     "x402 seller guide", "mcp server data feeds",
     # 3.58.0 DeFi buyer phrases (none found us on 2026-12-11 before the alias routes)
-    "aave apy", "usdc lending rate", "stablecoin peg", "where to park usdc", "impermanent loss", "lending rates",
+    "aave apy", "usdc lending rate", "stablecoin peg", "where to park usdc", "impermanent loss", "lending rates", "lp pool apr", "uniswap v3 fee apr", "should i provide liquidity",
     "depeg", "hyperliquid vault",
     # 3.67.0 new decision routes
     "eth staking yield", "health factor", "aerodrome apr", "liquidation levels", "macro calendar",

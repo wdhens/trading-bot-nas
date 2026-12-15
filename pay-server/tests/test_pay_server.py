@@ -936,11 +936,12 @@ class AliasRouteTests(unittest.TestCase):
         self.assertEqual(f["/v1/aave"]["validate"]({"chain": ["base"]})[0]["protocol"], "aave")
         self.assertEqual(f["/v1/impermanent-loss"]["validate"]({}), ({"pool": "ETH-USDC"}, ""))
         self.assertEqual(f["/v1/impermanent-loss"]["validate"]({"pool": ["eth-usdc"]}), ({"pool": "ETH-USDC"}, ""))
+        self.assertEqual(f["/v1/pool-check"]["validate"]({"chain": ["base"]}), ({"pool": "ETH-USDC", "chain": "base"}, ""))
         self.assertIsNone(f["/v1/park-usd"]["validate"]({"foo": ["1"]})[0])
 
     def test_prices_names_tags(self):
         want = {"/v1/lending-rates": "10000", "/v1/stablecoin-peg": "10000", "/v1/park-usd": "20000",
-                "/v1/impermanent-loss": "20000", "/v1/aave": "10000"}
+                "/v1/impermanent-loss": "20000", "/v1/pool-check": "20000", "/v1/aave": "10000"}
         for p, price in want.items():
             feed = m.FEEDS_BY_PATH[p]
             self.assertEqual(feed["price"], price, p)
