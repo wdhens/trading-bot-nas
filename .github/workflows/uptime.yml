@@ -1,0 +1,27 @@
+# Outside uptime check of the public pay server. Results live on the orphan branch "uptime-data"
+# (log.jsonl, status.json, STATUS.md) so main stays clean. Scheduled runs are best-effort (GitHub may delay them).
+name: Pay server uptime
+on:
+  schedule: [{cron: "*/10 * * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: {group: uptime, cancel-in-progress: false}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: code, sparse-checkout: uptime}
+      - name: Get data branch
+        run: |
+          git clone --depth 1 --branch uptime-data "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data 2>/dev/null \
+            || { mkdir data && git -C data init -q -b uptime-data && git -C data remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"; }
+      - name: Probe
+        run: python3 code/uptime/probe.py "https://strawberryking.synology.me" data
+      - name: Save
+        run: |
+          cd data
+          git config user.name "uptime-bot"; git config user.email "uptime-bot@users.noreply.github.com"
+          git add -A && git commit -qm "uptime $(date -u +%FT%TZ)" && git push -q origin uptime-data
