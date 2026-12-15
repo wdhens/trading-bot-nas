@@ -56,6 +56,7 @@ def main():
         print("total one-round: %.3f USDC (no money moved; add --send to pay)" % (total / 1e6))
         return
     client = x402ClientSync()
+    client.set_spend_controls({"max_amount_per_payment": "$2.50"})  # hard cap per payment
     client.register("eip155:*", ExactEvmScheme(EthAccountSigner(acct)))
     session = x402_requests(client)
     ok = 0
