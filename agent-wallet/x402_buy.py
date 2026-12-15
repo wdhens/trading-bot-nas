@@ -29,12 +29,29 @@ class CdpSigner:
         self.address = acct.address
 
     def sign_typed_data(self, domain, types, primary_type, message):
-        from cdp.evm_transaction_types import EIP712Domain
+        from cdp.openapi_client.models.eip712_domain import EIP712Domain
         d = {k: getattr(domain, k, None) for k in ("name", "version", "chain_id", "verifying_contract", "salt")}
+        d = {k: v for k, v in d.items() if v is not None}
         t = {n: [{"name": f.name, "type": f.type} if hasattr(f, "name") else f for f in fs] for n, fs in types.items()}
-        dom = EIP712Domain(**{k: v for k, v in d.items() if v is not None})
-        sig = self._loop.run(self._acct.sign_typed_data(dom, t, primary_type, message))
+        if "EIP712Domain" not in t:  # CDP needs the domain type listed
+            order = (("name", "string"), ("version", "string"), ("chain_id", "uint256"),
+                     ("verifying_contract", "address"), ("salt", "bytes32"))
+            camel = {"chain_id": "chainId", "verifying_contract": "verifyingContract"}
+            t["EIP712Domain"] = [{"name": camel.get(k, k), "type": ty} for k, ty in order if k in d]
+        msg = _jsonable(message)
+        sig = self._loop.run(self._acct.sign_typed_data(EIP712Domain(**d), t, primary_type, msg))
         return bytes.fromhex(sig[2:] if sig.startswith("0x") else sig)
+
+
+def _jsonable(v):
+    """bytes (e.g. the nonce) -> 0x-hex so CDP can serialise the message."""
+    if isinstance(v, (bytes, bytearray)):
+        return "0x" + bytes(v).hex()
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    return v
 
 
 def buy(url, purpose):
