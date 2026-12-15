@@ -2248,6 +2248,35 @@ class GasFallbackTests(unittest.TestCase):
 
     def test_default_list_has_backups(self):
         self.assertGreaterEqual(len(m.EVM_RPCS), 3)
+class AlchemyRpcTests(unittest.TestCase):
+    def test_redacts_key(self):
+        u = "https://base-mainnet.g.alchemy.com/v2/SECRETKEY123"
+        self.assertNotIn("SECRETKEY123", m._redact_rpc("boom " + u))
+
+    def test_url_only_with_key_and_no_override(self):
+        old = m.ALCHEMY_API_KEY
+        try:
+            m.ALCHEMY_API_KEY = ""
+            self.assertEqual(m._alchemy_url("base"), "")
+            m.ALCHEMY_API_KEY = "K1"
+            self.assertEqual(m._alchemy_url("base"), "https://base-mainnet.g.alchemy.com/v2/K1")
+            self.assertEqual(m._alchemy_url("monad"), "")
+        finally:
+            m.ALCHEMY_API_KEY = old
+
+    def test_budget_overflow_falls_back(self):
+        old, use = m.ALCHEMY_DAILY_CU, dict(m._ALCH_USE)
+        try:
+            m.ALCHEMY_DAILY_CU = 30
+            m._ALCH_USE.update({"day": "", "cu": 0, "calls": 0, "skipped": 0})
+            self.assertTrue(m._alchemy_spend("eth_call"))
+            self.assertFalse(m._alchemy_spend("eth_call"))
+            self.assertEqual(m._ALCH_USE["skipped"], 1)
+        finally:
+            m.ALCHEMY_DAILY_CU = old
+            m._ALCH_USE.update(use)
+
+
 class NlEnergyCostTests(unittest.TestCase):
     def rows(self, f):
         return [{"ts": 1800000000 + i * 3600, "local": "h%d" % i, "eur_kwh": f(i)} for i in range(24)]
