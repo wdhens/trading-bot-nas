@@ -33,6 +33,10 @@ QUESTIONS = [
     # 3.67.0 new decision routes
     "eth staking yield", "health factor", "aerodrome apr", "liquidation levels", "macro calendar",
     "liquidations", "crypto liquidations",
+    # 2026-12-16 buyer-agent category queries (Agentic-Research-Marketplace fixed strings) and themes
+    "real-time stock market data financial quotes OHLCV", "news articles headlines search sentiment",
+    "crypto funding rates liquidations market regime", "defi tvl yields stablecoin liquidity",
+    "electricity power prices europe energy", "bitcoin mining profitability electricity cost",
 ]
 
 
