@@ -12,7 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: hf}
-      - run: python3 -m pip install -q huggingface_hub
-      - run: python3 hf/refresh.py
+      - name: Refresh (skipped until the HF_TOKEN secret exists)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
+          python3 -m pip install -q huggingface_hub
+          python3 hf/refresh.py
