@@ -1,0 +1,18 @@
+# Daily refresh of the public Hugging Face datasets (discoverability). Needs repo secret HF_TOKEN.
+name: Hugging Face refresh
+on:
+  schedule: [{cron: "17 5 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - run: python3 -m pip install -q huggingface_hub
+      - run: python3 hf/refresh.py
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
