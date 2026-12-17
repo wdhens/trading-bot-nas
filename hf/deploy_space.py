@@ -5,7 +5,11 @@ from huggingface_hub import HfApi
 tok = os.environ.get("HF_TOKEN") or sys.exit("HF_TOKEN missing")
 api = HfApi(token=tok)
 repo = "agentdatadesk/feed-finder"
-api.create_repo(repo, repo_type="space", space_sdk="gradio", exist_ok=True, private=False)
+try:
+    api.create_repo(repo, repo_type="space", space_sdk="gradio", exist_ok=True, private=False)
+except Exception as e:
+    r = getattr(e, "response", None)
+    sys.exit(f"create failed: {e} | {getattr(r, 'text', '')[:500]}")
 here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "space")
 api.upload_folder(folder_path=here, repo_id=repo, repo_type="space", commit_message="Deploy from GitHub")
 print("deployed", repo)
