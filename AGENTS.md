@@ -8,7 +8,7 @@ Standing rules for AI agents and local models working in this repo.
 - No fund moves outside the trading account without the owner's explicit go-ahead (agent-wallet top-ups count as fund moves).
 - Never request or handle private keys or seed phrases.
 - Do not circumvent venue geo-blocks.
-- Payouts go only to the owner's web3 wallet; no bank or PayPal-style platforms.
+- Payouts go to the owner's web3 wallet by preference. Loosened 2026-12-17 by the owner: fiat/card/PayPal-style payouts are allowed for faster income (Apify stays excluded; account/KYC steps and fund moves still need the owner).
 - Keep the @AgentDataDesk identity separate from the owner's personal accounts.
 
 ## Release rules
