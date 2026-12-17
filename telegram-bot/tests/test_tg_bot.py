@@ -1,0 +1,80 @@
+import importlib.util, os, sys, tempfile, unittest
+
+os.environ["TG_BOT_DIR"] = tempfile.mkdtemp()
+os.environ["TELEGRAM_BOT_TOKEN"] = "x"
+spec = importlib.util.spec_from_file_location("tg", os.path.join(os.path.dirname(__file__), "..", "tg_alert_bot.py"))
+tg = importlib.util.module_from_spec(spec); spec.loader.exec_module(tg)
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        tg.send = lambda chat, text, **kw: (self.sent.append((chat, text)) or {})
+        tg.api = lambda m, **p: {"username": "adbot"} if m == "getMe" else "https://t.me/$inv" if m == "createInvoiceLink" else {}
+
+    def msg(self, text=None, uid=5, **kw):
+        m = {"chat": {"id": uid, "type": "private"}, "from": {"id": uid}}
+        if text: m["text"] = text
+        m.update(kw); return m
+
+    def test_depeg(self):
+        d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
+                              {"symbol": "SML", "pegType": "peggedUSD", "price": 0.5, "circulating": {"peggedUSD": 1e6}},
+                              {"symbol": "OK", "pegType": "peggedUSD", "price": 1.001, "circulating": {"peggedUSD": 9e9}},
+                              {"symbol": "EUR", "pegType": "peggedEUR", "price": 1.1, "circulating": {"peggedEUR": 9e9}}]}
+        a = tg.detect_depeg(d)
+        self.assertEqual([x["key"] for x in a], ["depeg:AAA"])
+        self.assertEqual(tg.detect_depeg(None), [])
+
+    def test_funding(self):
+        prem = [{"symbol": "BTCUSDT", "lastFundingRate": "0.0005"}, {"symbol": "XUSDT", "lastFundingRate": "0.003"},
+                {"symbol": "THINUSDT", "lastFundingRate": "0.01"}, {"symbol": "BTCUSD", "lastFundingRate": "0.5"}]
+        tick = [{"symbol": "BTCUSDT", "quoteVolume": "9e9"}, {"symbol": "XUSDT", "quoteVolume": "1e8"}, {"symbol": "THINUSDT", "quoteVolume": "1e5"}]
+        a = tg.detect_funding(prem, tick, {})
+        self.assertEqual([x["key"] for x in a], ["fund:XUSDT"])  # BTC 54%/yr below 100, thin and non-USDT skipped
+        a = tg.detect_funding(prem, tick, {"XUSDT": 1})  # 1h interval: 8x annualised
+        self.assertEqual(len(a), 1)
+
+    def test_fng(self):
+        d = {"data": [{"value": "12", "value_classification": "Extreme Fear"}]}
+        self.assertEqual(tg.detect_fng(d, None)[0], [])          # first run: no alert
+        a, z = tg.detect_fng(d, "Fear"); self.assertEqual(len(a), 1); self.assertEqual(z, "Extreme Fear")
+        self.assertEqual(tg.detect_fng(None, "Fear"), ([], "Fear"))
+
+    def test_trial_and_payment(self):
+        s = tg.load()
+        tg.handle_message(s, self.msg("/trial"), t=1000)
+        self.assertTrue(tg.active(s["users"]["5"], 1001))
+        tg.handle_message(s, self.msg("/trial"), t=2000)
+        self.assertIn("already used", self.sent[-1][1])
+        tg.handle_message(s, self.msg(successful_payment={"total_amount": 150, "subscription_expiration_date": 9999999, "telegram_payment_charge_id": "c1"}), t=3000)
+        self.assertEqual(s["users"]["5"]["until"], 9999999)
+        self.assertEqual(s["stats"]["stars"], 150)
+        self.assertTrue(os.path.exists(tg.LEDGER_F))
+
+    def test_alert_delivery_cooldown_and_paywall(self):
+        s = tg.load()
+        s["users"] = {"1": {"chat": 1, "until": 5000}, "2": {"chat": 2, "until": 10}, "3": {"chat": 3, "until": 5000, "muted": True}}
+        al = [{"key": "k", "cool": 3600, "text": "hello"}]
+        tg.deliver(s, al, t=1000); tg.deliver(s, al, t=1100)
+        self.assertEqual([c for c, _ in self.sent], [1])  # only active unmuted, once (cooldown)
+        self.assertIn("not financial advice", self.sent[0][1])
+
+    def test_subscribe_link_and_nonprivate_ignored(self):
+        s = tg.load()
+        tg.handle_message(s, self.msg("/subscribe"))
+        self.assertIn("t.me", self.sent[-1][1])
+        n = len(self.sent)
+        tg.handle_message(s, {"chat": {"id": 9, "type": "group"}, "from": {"id": 9}, "text": "/start"})
+        self.assertEqual(len(self.sent), n)
+
+    def test_digest_once_a_day(self):
+        s = tg.load(); s["users"] = {"1": {"chat": 1, "until": 10**10}}
+        g = {"fng": {"data": [{"value": "50", "value_classification": "Neutral"}]}}
+        t = 1766000000 // 86400 * 86400 + 8 * 3600
+        tg.maybe_digest(s, g, t); tg.maybe_digest(s, g, t + 60)
+        self.assertEqual(len(self.sent), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
