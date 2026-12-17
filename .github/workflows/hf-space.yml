@@ -1,14 +1,14 @@
-# Deploy the free MCP Space agentdatadesk/feed-finder when hf/space changes. Needs repo secret HF_TOKEN.
+# Deploy the free static HF Space agentdatadesk/agent-data-desk (Gradio MCP Space in hf/space needs a paid HF plan on new accounts; dispatch with sdk=gradio dir=space if that changes). Needs HF_TOKEN.
 name: Hugging Face Space deploy
 on:
   push:
     branches: [main]
-    paths: ["hf/space/**", "hf/deploy_space.py"]
+    paths: ["hf/space-static/**", "hf/deploy_space.py"]
   workflow_dispatch:
     inputs:
-      repo: {default: agentdatadesk/feed-finder}
-      sdk: {default: gradio}
-      dir: {default: space}
+      repo: {default: agentdatadesk/agent-data-desk}
+      sdk: {default: static}
+      dir: {default: space-static}
 permissions:
   contents: read
 jobs:
@@ -20,9 +20,9 @@ jobs:
         with: {sparse-checkout: hf}
       - env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          SPACE_REPO: ${{ inputs.repo || 'agentdatadesk/feed-finder' }}
-          SPACE_SDK: ${{ inputs.sdk || 'gradio' }}
-          SPACE_DIR: ${{ inputs.dir || 'space' }}
+          SPACE_REPO: ${{ inputs.repo || 'agentdatadesk/agent-data-desk' }}
+          SPACE_SDK: ${{ inputs.sdk || 'static' }}
+          SPACE_DIR: ${{ inputs.dir || 'space-static' }}
         run: |
           if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
           python3 -m pip install -q huggingface_hub
