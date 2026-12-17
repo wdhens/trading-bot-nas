@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths: ["hf/space/**", "hf/deploy_space.py"]
   workflow_dispatch:
+    inputs:
+      repo: {default: agentdatadesk/feed-finder}
+      sdk: {default: gradio}
+      dir: {default: space}
 permissions:
   contents: read
 jobs:
@@ -16,6 +20,9 @@ jobs:
         with: {sparse-checkout: hf}
       - env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_REPO: ${{ inputs.repo || 'agentdatadesk/feed-finder' }}
+          SPACE_SDK: ${{ inputs.sdk || 'gradio' }}
+          SPACE_DIR: ${{ inputs.dir || 'space' }}
         run: |
           if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
           python3 -m pip install -q huggingface_hub
