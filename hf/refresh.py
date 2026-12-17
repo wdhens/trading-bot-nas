@@ -5,6 +5,7 @@ Only feeds whose sources allow reuse with attribution are sampled (see hf/README
 import csv, io, json, os, sys, urllib.request, datetime
 from huggingface_hub import HfApi, CommitOperationAdd
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = "https://strawberryking.synology.me"
 CATALOG_REPO = "agentdatadesk/x402-feed-catalog"
 SAMPLES_REPO = "agentdatadesk/agent-data-samples"
@@ -33,9 +34,9 @@ def main():
     jsonl = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode()
     buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
     api.create_commit(CATALOG_REPO, repo_type="dataset", commit_message=f"Catalog refresh {today} ({len(rows)} feeds)",
-        operations=[CommitOperationAdd("feeds.jsonl", jsonl), CommitOperationAdd("feeds.csv", buf.getvalue().encode())])
+        operations=[CommitOperationAdd("README.md", open(os.path.join(HERE, "cards", "catalog.md"), "rb").read()), CommitOperationAdd("feeds.jsonl", jsonl), CommitOperationAdd("feeds.csv", buf.getvalue().encode())])
 
-    ops = []
+    ops = [CommitOperationAdd("README.md", open(os.path.join(HERE, "cards", "samples.md"), "rb").read())]
     for f in SAMPLE_FEEDS:
         body = get(f"/v1/{f}", trial=True)
         d = json.loads(body)
