@@ -1,0 +1,22 @@
+# Deploy the free MCP Space agentdatadesk/feed-finder when hf/space changes. Needs repo secret HF_TOKEN.
+name: Hugging Face Space deploy
+on:
+  push:
+    branches: [main]
+    paths: ["hf/space/**", "hf/deploy_space.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
+          python3 -m pip install -q huggingface_hub
+          python3 hf/deploy_space.py
