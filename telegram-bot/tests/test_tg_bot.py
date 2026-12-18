@@ -75,6 +75,22 @@ class T(unittest.TestCase):
         tg.maybe_digest(s, g, t); tg.maybe_digest(s, g, t + 60)
         self.assertEqual(len(self.sent), 1)
 
+    def test_redelivered_payment_booked_once(self):
+        s = tg.load()
+        pay = self.msg(successful_payment={"total_amount": 150, "subscription_expiration_date": 9999999, "telegram_payment_charge_id": "c9"})
+        tg.handle_message(s, pay, t=3000); tg.handle_message(s, pay, t=3001)
+        self.assertEqual(s["stats"]["stars"], 150)
+
+    def test_free_channel_retries_after_failed_send(self):
+        tg.CHANNEL = "@c"
+        s = tg.load(); s["queue"] = [{"t": 0, "text": "x", "sent": False}]
+        tg.send = lambda chat, text, **kw: {"error": "boom"}
+        tg.free_channel_flush(s, t=10 ** 6)
+        self.assertFalse(s["queue"][0]["sent"])
+        tg.send = lambda chat, text, **kw: {}
+        tg.free_channel_flush(s, t=10 ** 6)
+        self.assertTrue(s["queue"][0]["sent"])
+
 
 if __name__ == "__main__":
     unittest.main()
