@@ -1753,6 +1753,22 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(doc["data"]["value"], 40)
         self.assertTrue(any(r["path"] == "value" for r in doc["fields"]))
 
+    def test_uptime_line_in_agent_surfaces(self):
+        import tempfile as _t
+        d = _t.mkdtemp(); sp = os.path.join(d, "st.json"); now = time.time()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        json.dump({"uptime_since": time.strftime("%Y-%m-%dT00:00:00+00:00", time.gmtime(now - 86400)),
+                   "uptime": {day: 100}}, open(sp, "w"))
+        old = m.WATCHDOG_STATE; m.WATCHDOG_STATE = sp; m._UPTIME_LINE_CACHE.update(t=0.0, v="")
+        try:
+            line = m.uptime_line()
+            self.assertIn("Uptime last 30 days", line)
+            self.assertIn("/status", line)
+            self.assertIn("Reliability:", m.llms_txt())
+            self.assertIn("Uptime last 30 days", m.openapi_doc()["info"]["description"])
+        finally:
+            m.WATCHDOG_STATE = old; m._UPTIME_LINE_CACHE.update(t=0.0, v="")
+
     def test_watchdog_uptime(self):
         now = calendar.timegm((2026, 12, 11, 12, 0, 0))
         st = {"uptime_since": "2026-12-10T00:00:00+00:00", "uptime": {"2026-12-10": 288, "2026-12-11": 140}}
