@@ -11,6 +11,7 @@ on:
       dir: {default: space-static}
 permissions:
   contents: read
+concurrency: {group: hf-space, cancel-in-progress: true}
 jobs:
   deploy:
     runs-on: ubuntu-latest

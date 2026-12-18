@@ -9,9 +9,11 @@ on:
 permissions:
   contents: read
   id-token: write
+concurrency: {group: mcp-publish, cancel-in-progress: true}
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install mcp-publisher
