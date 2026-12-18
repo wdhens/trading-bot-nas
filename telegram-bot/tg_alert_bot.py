@@ -213,9 +213,10 @@ def free_channel_flush(s, t=None):
         return
     for q in s["queue"]:
         if not q["sent"] and q["t"] <= t - FREE_DELAY:
-            q["sent"] = True
-            send(CHANNEL, "%s (delayed %d min; live alerts for subscribers in @%s)\n\n%s" % (
+            r = send(CHANNEL, "%s (delayed %d min; live alerts for subscribers in @%s)\n\n%s" % (
                 q["text"], FREE_DELAY // 60, BOTNAME(), DISCLAIMER))
+            if not r.get("error"):  # keep it queued on failure so the next loop retries (queue is capped at 200)
+                q["sent"] = True
 
 
 _BOTNAME = []
@@ -266,6 +267,11 @@ def handle_message(s, m, t=None):
     u = s["users"].setdefault(uid, {"chat": chat, "until": 0, "trial": False, "joined": t})
     sp = m.get("successful_payment")
     if sp:
+        charge = sp.get("telegram_payment_charge_id")
+        if charge and charge in u.setdefault("charges", []):
+            return  # Telegram redelivered an update we already booked (e.g. crash before save)
+        if charge:
+            u["charges"] = (u["charges"] + [charge])[-12:]
         exp = sp.get("subscription_expiration_date") or t + MONTH
         u["until"] = max(u.get("until", 0), int(exp))
         u["muted"] = False

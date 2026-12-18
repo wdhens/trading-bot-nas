@@ -34,7 +34,8 @@ def _append(path, obj):
 def load_limits():
     lim = dict(DEFAULTS)
     if os.path.exists(LIMITS):
-        lim.update(json.load(open(LIMITS)))
+        with open(LIMITS) as f:
+            lim.update(json.load(f))
     lim["allow"] = [a.lower() for a in lim["allow"]]
     return lim
 
@@ -42,14 +43,16 @@ def load_limits():
 def _save(lim):
     os.makedirs(DIR, exist_ok=True)
     tmp = LIMITS + ".tmp"
-    json.dump(lim, open(tmp, "w"), indent=1, sort_keys=True)
+    with open(tmp, "w") as f:
+        json.dump(lim, f, indent=1, sort_keys=True)
     os.replace(tmp, LIMITS)
 
 
 def spends(since=0.0):
     if not os.path.exists(SPEND_LOG):
         return []
-    out = [json.loads(l) for l in open(SPEND_LOG) if l.strip()]
+    with open(SPEND_LOG) as f:
+        out = [json.loads(l) for l in f if l.strip()]
     return [s for s in out if s["t"] >= since]
 
 
@@ -60,9 +63,11 @@ def _month_start(t):
 
 def totals(now=None):
     n = _now(now)
-    day = sum(s["usd"] for s in spends(n - 86400))
-    month = sum(s["usd"] for s in spends(_month_start(n)))
-    hour = len(spends(n - 3600))
+    month_start = _month_start(n)
+    rows = spends(min(n - 86400, month_start))  # one read of the log
+    day = sum(s["usd"] for s in rows if s["t"] >= n - 86400)
+    month = sum(s["usd"] for s in rows if s["t"] >= month_start)
+    hour = sum(1 for s in rows if s["t"] >= n - 3600)
     return day, month, hour
 
 
