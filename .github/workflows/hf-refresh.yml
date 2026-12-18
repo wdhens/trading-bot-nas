@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency: {group: hf-refresh, cancel-in-progress: true}
 jobs:
   refresh:
     runs-on: ubuntu-latest
