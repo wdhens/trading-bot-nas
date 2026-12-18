@@ -1,11 +1,11 @@
 {
- "updated": 1797558467,
+ "updated": 1797578789,
  "base": "https://strawberryking.synology.me",
  "last": {
-  "t": 1797558467,
+  "t": 1797578789,
   "n": 61,
   "down": [],
-  "p50": 0.46
+  "p50": 0.5
  },
  "d1": {
   "runs": 5,
@@ -14,13 +14,13 @@
   "worst_feeds": []
  },
  "d7": {
-  "runs": 9,
+  "runs": 10,
   "site_uptime_pct": 100.0,
   "all_feeds_up_pct": 100.0,
   "worst_feeds": []
  },
  "d30": {
-  "runs": 9,
+  "runs": 10,
   "site_uptime_pct": 100.0,
   "all_feeds_up_pct": 100.0,
   "worst_feeds": []
