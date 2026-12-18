@@ -1,0 +1,12 @@
+{
+  "domain": "stroomprijs_agent_data_desk",
+  "name": "Stroomprijs NL (Agent Data Desk)",
+  "version": "0.1.0",
+  "documentation": "https://strawberryking.synology.me/stroomprijs-vandaag",
+  "issue_tracker": "https://github.com/wdhens/trading-bot-nas/issues",
+  "codeowners": ["@wdhens"],
+  "config_flow": true,
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "dependencies": []
+}
