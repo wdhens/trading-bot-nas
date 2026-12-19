@@ -4,7 +4,7 @@ description: Use when an agent needs small, compact, licence-clear data answers 
 ---
 # Agent Data Desk
 
-Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON that carries its source, licence and cache age. Prices are $0.003-0.05 per call.
+Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON that carries its source, licence and cache age, and every paid answer comes with an Ed25519-signed, checkable receipt. Prices are $0.003-0.05 per call.
 
 - Live server: https://strawberryking.synology.me
 - Catalogue with prices and examples (free): `GET /v1/feeds`; also `/openapi.json`, `/llms.txt`, `/.well-known/x402`
@@ -14,7 +14,8 @@ Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON t
 ## How to call
 1. `GET /v1/feeds` and pick a route.
 2. Call it with any x402 v2 client. The 402 lists USDC on Base first, and on Polygon, Arbitrum, Avalanche and Solana once release 3.90.0 is live. Pay on the chain you hold.
-3. Use the answer's `source`, `licence` and cache-age fields to decide whether it is fresh enough.
+3. Every paid answer carries a signed receipt (`receipt`, Ed25519 over the path, time and a hash of the data). Verify it with the public key at `GET /v1/signing-key`, so you can prove what data you were given and when.
+4. Use the answer's `source`, `licence` and cache-age fields to decide whether it is fresh enough.
 
 ## When to use which route
 - DeFi and crypto state: `/v1/regime`, `/v1/defi`, `/v1/yields`, `/v1/stablecoins`, `/v1/funding`
