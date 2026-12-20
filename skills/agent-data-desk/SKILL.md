@@ -4,22 +4,27 @@ description: Use when an agent needs small, compact, licence-clear data answers 
 ---
 # Agent Data Desk
 
-Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON that carries its source, licence and cache age, and every paid answer comes with an Ed25519-signed, checkable receipt. Prices are $0.003-0.05 per call.
+Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON that carries its source, licence and cache age, and every paid answer comes with an Ed25519-signed, checkable receipt. Prices are about $0.003-0.05 per call; read the exact price per route from `/v1/feeds`.
 
 - Live server: https://strawberryking.synology.me
 - Catalogue with prices and examples (free): `GET /v1/feeds`; also `/openapi.json`, `/llms.txt`, `/.well-known/x402`
 - Free samples: https://huggingface.co/datasets/agentdatadesk/agent-data-samples
 - Free MCP teaser tools: `POST /mcp`
+- Free before paying: `GET /v1/<feed>/preview` (last stored real answer with field types), `GET /status` (uptime, per-feed freshness), `X-Trial: 1` header (a few free answers per client)
 
 ## How to call
 1. `GET /v1/feeds` and pick a route.
 2. Call it with any x402 v2 client. The 402 lists USDC on Base first, and on Polygon, Arbitrum, Avalanche and Solana once release 3.90.0 is live. Pay on the chain you hold.
-3. Every paid answer carries a signed receipt (`receipt`, Ed25519 over the path, time and a hash of the data). Verify it with the public key at `GET /v1/signing-key`, so you can prove what data you were given and when.
-4. Use the answer's `source`, `licence` and cache-age fields to decide whether it is fresh enough.
+3. Cheaper for repeat use: `/v1/credit` ($0.50 once, a bearer token worth $0.60 of calls, `Authorization: Bearer <token>`). A 30-day all-feeds pass at `/v1/pass` ($5 USDC once, fair use 1,000 calls/day, no auto-renew) exists in release 3.91.0: use it only if `/v1/pass` is listed in `/v1/feeds`.
+4. Every paid answer carries a signed receipt (`receipt`, Ed25519 over the path, time and a hash of the data). Verify it with the public key at `GET /v1/signing-key`, so you can prove what data you were given and when.
+5. Use the answer's `source`, `licence` and cache-age fields to decide whether it is fresh enough.
 
 ## When to use which route
 - DeFi and crypto state: `/v1/regime`, `/v1/defi`, `/v1/yields`, `/v1/stablecoins`, `/v1/funding`
 - Dutch and EU power: `/v1/nl-energy`, `/v1/eu-energy`
+- Crypto risk and events: `/v1/event-risk`, `/v1/crowding`, `/v1/funding-arb`, `/v1/token-risk`
 - Security: `/v1/cve-risk?cve=...`, `/v1/package-risk?ecosystem=npm&name=...&version=...`, `/v1/security-changes`
+
+Unpaid or invalid requests are refused before payment, and upstream failures are not charged. Questions or missing data: `POST /requests` (free).
 
 Nothing here is investment advice. Check `/v1/feeds` for the current list: it is the source of truth.
