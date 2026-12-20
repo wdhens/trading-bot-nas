@@ -33,5 +33,13 @@ class T(unittest.TestCase):
         self.assertTrue(ok); self.assertEqual(rem, m.CREDIT_VALUE_ATOMIC - 5000)
         self.assertTrue(m.credit_charge(p, 5000, path="/v1/fx")[0])
 
+class W(unittest.TestCase):
+    def test_pass_can_own_alerts(self):
+        m.CREDIT_PATH = os.path.join(tempfile.mkdtemp(), "c.json")
+        t = m.credit_mint(); m.pass_activate(t)
+        self.assertTrue(m.credit_charge(t, 0, commit=False)[0])  # alert_create check
+        self.assertTrue(m.credit_charge(t, 10000)[0])            # alert firing, no path
+        self.assertIn("30-day pass", m.alert_presets_doc.__code__.co_consts.__repr__())
+
 if __name__ == "__main__":
     unittest.main()
