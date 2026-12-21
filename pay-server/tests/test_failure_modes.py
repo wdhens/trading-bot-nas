@@ -114,3 +114,53 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StripeRevoke(unittest.TestCase):
+    def _paid(self, m, inv="in_1", ch="ch_1", eid="e_paid"):
+        raw = json.dumps({"id": eid, "type": "invoice.paid", "data": {"object": {
+            "id": inv, "charge": ch, "subscription": "sub_1", "amount_paid": 1200,
+            "lines": {"data": [{"price": {"id": "price_a", "recurring": {"interval": "month", "interval_count": 1}}}]}}}}).encode()
+        self.assertTrue(m.stripe_handle_event(raw, sign(raw))[1].get("ok"))
+
+    def _ev(self, m, eid, typ, obj):
+        raw = json.dumps({"id": eid, "type": typ, "data": {"object": obj}}).encode()
+        return m.stripe_handle_event(raw, sign(raw))
+
+    def bal(self, m):
+        return m.credit_charge(m.stripe_token("sub_1"), 0, commit=False)
+
+    def test_full_refund_takes_the_credit_back(self):
+        m = load(); self._paid(m)
+        self.assertEqual(self.bal(m)[1], 12_000_000)
+        code, out = self._ev(m, "e_r", "charge.refunded", {"id": "ch_1", "invoice": "in_1", "amount": 1200, "amount_refunded": 1200})
+        self.assertTrue(out.get("revoked"), out)
+        self.assertFalse(self.bal(m)[0])              # key no longer works
+        self.assertEqual(self._ev(m, "e_r", "charge.refunded", {"id": "ch_1", "amount": 1200, "amount_refunded": 1200})[1],
+                         {"duplicate": "e_r"})
+
+    def test_partial_refund_takes_a_share(self):
+        m = load(); self._paid(m)
+        self._ev(m, "e_p", "charge.refunded", {"id": "ch_1", "amount": 1200, "amount_refunded": 600})
+        self.assertEqual(self.bal(m)[1], 6_000_000)
+
+    def test_dispute_and_cancellation(self):
+        m = load(); self._paid(m)
+        self._ev(m, "e_d", "charge.dispute.created", {"charge": "ch_1"})
+        self.assertFalse(self.bal(m)[0])
+        m = load(); self._paid(m)
+        self._ev(m, "e_c", "customer.subscription.deleted", {"id": "sub_1"})
+        self.assertFalse(self.bal(m)[0])
+
+    def test_unknown_charge_ignored_and_annual_price_refused(self):
+        m = load()
+        self.assertIn("ignored", self._ev(m, "e_u", "charge.refunded", {"id": "ch_x", "amount": 5, "amount_refunded": 5})[1])
+        raw = json.dumps({"id": "e_y", "type": "invoice.paid", "data": {"object": {"subscription": "sub_9", "amount_paid": 9900,
+              "lines": {"data": [{"price": {"id": "price_a", "recurring": {"interval": "year", "interval_count": 1}}}]}}}}).encode()
+        self.assertIn("monthly", m.stripe_handle_event(raw, sign(raw))[1]["ignored"])
+
+    def test_token_salt_survives_webhook_secret_rotation(self):
+        m = load(); a = m.stripe_token("sub_1")
+        m.STRIPE_TOKEN_SALT = "salt"; b = m.stripe_token("sub_1")
+        m.STRIPE_WEBHOOK_SECRET = "whsec_new"
+        self.assertEqual(m.stripe_token("sub_1"), b); self.assertNotEqual(a, b)
