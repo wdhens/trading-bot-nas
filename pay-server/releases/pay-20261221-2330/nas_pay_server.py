@@ -84,7 +84,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.98.0"
+VERSION = "3.97.1"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -4680,270 +4680,6 @@ def build_verdict_query(params: Dict[str, str]) -> Dict[str, Any]:
 
 def verdict_price(params: Dict[str, str]) -> str:
     return "50000" if "pool" in params else "20000"
-
-
-# ─────────────────────────────────────────────────────────────
-# 3.98.0 FREE PUBLIC CHECKER (/check). A web page where anyone pastes a token address or a pool (ETH-USDC) and gets the
-# short verdict from the same rule engine as /v1/token-verdict and /v1/pool-verdict: decision, confidence, one-line
-# reason, four dimension levels. The full answer (reasons per dimension, factors, liquidity, not_checked, sources, JSON
-# for agents) is the paid call. Each result has its own URL (/check/token/<chain>/<address>, /check/pool/<chain>/<pair>)
-# that is cached, rendered on the server and listed in /check/sitemap.xml, so search engines can index it.
-# OFF unless FREE_CHECKER=1 (a new public service is the owner's call). Costs are capped because the NAS has a small daily
-# RPC quota that the paid feeds also use: fresh computations are limited per IP per hour and per UTC day, results are
-# cached CHECKER_TTL seconds, cached pages are always served even when the budget is spent. Never says "safe".
-# ─────────────────────────────────────────────────────────────
-CHECKER_ENABLED = os.getenv("FREE_CHECKER", "0") == "1"
-CHECKER_TTL = int(os.getenv("CHECKER_TTL", str(6 * 3600)))
-CHECKER_DAILY_BUDGET = int(os.getenv("CHECKER_DAILY_BUDGET", "100"))   # fresh computations per UTC day (pool counts 2)
-CHECKER_IP_HOURLY = int(os.getenv("CHECKER_IP_HOURLY", "6"))           # fresh computations per IP per hour
-CHECKER_MAX_STORED = 1500
-CHECKER_SITEMAP_MAX = 500
-CHECKER_PATH = os.path.join(DATA_DIR, "checker", "results.json")
-_CHECKER_LOCK = threading.Lock()
-_CHECKER_SEM = threading.Semaphore(2)
-_CHECKER_STATE: Dict[str, Any] = {"loaded": False, "results": {}, "day": "", "used": 0, "ip": {}}
-CHECKER_LABEL = {
-    "AVOID": ("Avoid", "red", "At least one critical finding in the checks run."),
-    "CAUTION": ("Caution", "amber", "At least one elevated finding in the checks run."),
-    "INSUFFICIENT_DATA": ("Not enough data", "grey", "We could not read enough on-chain data to judge."),
-    "NO_MATERIAL_RED_FLAGS_DETECTED": ("No material red flags found", "green",
-                                       "None of the checks run found a material red flag. This is not a safety guarantee."),
-}
-CHECKER_DIM_NAMES = (("contract", "Contract"), ("trading", "Trading"), ("liquidity", "Liquidity"), ("economic", "Pool economics"))
-
-
-def checker_key(subject: str, chain: str, ident: str) -> str:
-    return "{}:{}:{}".format(subject, chain, ident.lower() if subject == "token" else ident.upper())
-
-
-def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
-    """Public, free part of a verdict answer: decision, confidence, reason and the level of each dimension. Nothing else."""
-    ans = resp.get("answer") or {}
-    dims = resp.get("dimensions") or {}
-    return {"key": key, "subject": ans.get("subject"), "symbol": ans.get("symbol"), "decision": ans.get("decision"),
-            "confidence": ans.get("confidence"), "reason": str(ans.get("reason") or "")[:300],
-            "dims": {k: (dims[k] or {}).get("level") for k in ("contract", "trading", "liquidity", "economic") if k in dims},
-            "query": resp.get("query"), "ts": int(time.time())}
-
-
-def _checker_load() -> None:
-    if _CHECKER_STATE["loaded"]:
-        return
-    _CHECKER_STATE["loaded"] = True
-    try:
-        _CHECKER_STATE["results"] = _load_json(CHECKER_PATH).get("results") or {}
-    except Exception:  # noqa: BLE001
-        _CHECKER_STATE["results"] = {}
-
-
-def _checker_save() -> None:
-    res = _CHECKER_STATE["results"]
-    if len(res) > CHECKER_MAX_STORED:
-        for k in sorted(res, key=lambda x: res[x]["ts"])[:len(res) - CHECKER_MAX_STORED]:
-            res.pop(k, None)
-    try:
-        os.makedirs(os.path.dirname(CHECKER_PATH), exist_ok=True)
-        _save_json(CHECKER_PATH, {"results": res})
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def checker_cached(key: str, now: Optional[float] = None, any_age: bool = False) -> Optional[Dict[str, Any]]:
-    with _CHECKER_LOCK:
-        _checker_load()
-        r = _CHECKER_STATE["results"].get(key)
-    if r and (any_age or (now or time.time()) - r["ts"] <= CHECKER_TTL):
-        return r
-    return None
-
-
-def checker_allow(ip: str, cost: int, now: Optional[float] = None) -> Tuple[bool, str]:
-    """Reserve `cost` fresh computations for this caller, or say why not. Pure apart from the counters."""
-    now = now or time.time()
-    day = time.strftime("%Y-%m-%d", time.gmtime(now))
-    with _CHECKER_LOCK:
-        st = _CHECKER_STATE
-        if st["day"] != day:
-            st["day"], st["used"] = day, 0
-        hits = [t for t in st["ip"].get(ip, []) if now - t < 3600]
-        if len(hits) + cost > CHECKER_IP_HOURLY:
-            st["ip"][ip] = hits
-            return False, "You have used your free checks for this hour. Try again later, or use the paid API."
-        if st["used"] + cost > CHECKER_DAILY_BUDGET:
-            return False, "Today's free capacity is used up (it is shared, and the same on-chain quota serves the paid API). Try again after 00:00 UTC."
-        st["used"] += cost
-        hits.extend([now] * cost)
-        st["ip"][ip] = hits
-        if len(st["ip"]) > 5000:
-            st["ip"] = {k: v for k, v in st["ip"].items() if v and now - v[-1] < 3600}
-    return True, ""
-
-
-def checker_compute(params: Dict[str, str], ip: str) -> Tuple[int, Optional[Dict[str, Any]], str]:
-    """(http status, summary, message). Cached results first; fresh computation only within the budgets."""
-    if "pool" in params:
-        ch = params.get("chain", "") or "base"
-        key, cost = checker_key("pool", ch, params["pool"]), 2
-    else:
-        key, cost = checker_key("token", params["chain"], params["token"]), 1
-    hit = checker_cached(key)
-    if hit:
-        return 200, hit, ""
-    ok, why = checker_allow(ip, cost)
-    if not ok:
-        stale = checker_cached(key, any_age=True)
-        return (200, stale, "") if stale else (429, None, why)
-    if not _CHECKER_SEM.acquire(timeout=20):
-        return 503, None, "Busy right now. Try again in a minute."
-    try:
-        resp = build_verdict_query(params)
-    except Exception:  # noqa: BLE001
-        return 502, None, "A data source did not answer. Try again in a minute."
-    finally:
-        _CHECKER_SEM.release()
-    summ = checker_summary(resp, key)
-    if checker_indexable(summ):      # INSUFFICIENT_DATA is often a transient RPC failure: never cached
-        with _CHECKER_LOCK:
-            _checker_load()
-            _CHECKER_STATE["results"][key] = summ
-            _checker_save()
-    return 200, summ, ""
-
-
-def checker_indexable(s: Dict[str, Any]) -> bool:
-    return bool(s) and s.get("decision") in ("AVOID", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED")
-
-
-def _checker_url(subject: str, chain: str, ident: str) -> str:
-    return "{}/check/{}/{}/{}".format(PUBLIC_BASE_URL, subject, chain, ident.lower() if subject == "token" else ident.upper())
-
-
-def checker_parse_path(path: str) -> Tuple[Optional[Dict[str, str]], str]:
-    """/check/token/<chain>/<0x..> or /check/pool/[<chain>/]<ETH-USDC> -> validated verdict params."""
-    parts = [urllib.parse.unquote(p) for p in path.split("/")[2:]]
-    if len(parts) == 3 and parts[0] == "token":
-        return validate_verdict({"token": [parts[2]], "chain": [parts[1]]})
-    if len(parts) == 3 and parts[0] == "pool":
-        return validate_verdict({"pool": [parts[2]], "chain": [parts[1]]})
-    if len(parts) == 2 and parts[0] == "pool":
-        return validate_verdict({"pool": [parts[1]]})
-    return None, "Use /check/token/<chain>/<0x address> or /check/pool/<chain>/<ETH-USDC>"
-
-
-_CHECKER_CSS = ("body{margin:0;font:16px/1.55 system-ui,Arial,sans-serif;background:#121212;color:#e0e0e0}main{max-width:760px;margin:auto;padding:1rem}"
-                "h1{font-size:1.45rem;margin:.6rem 0}.card{background:#1e1e1e;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}"
-                ".d{font-size:1.5rem;font-weight:700}.green{color:#7ee787}.amber{color:#ffc107}.red{color:#ff6b6b}.grey{color:#aaa}"
-                ".chips span{display:inline-block;background:#2a2a2a;border-radius:14px;padding:.15rem .7rem;margin:.2rem .3rem .2rem 0;font-size:.9rem}"
-                "input,select,button{font:inherit;padding:.5rem .7rem;border-radius:6px;border:1px solid #444;background:#222;color:#eee;margin:.2rem 0}"
-                "input[type=text]{width:100%;box-sizing:border-box}button{background:#4fc3f7;color:#111;border:0;cursor:pointer}"
-                "a{color:#4fc3f7}small,footer{color:#999;font-size:.85rem}.cta{border-left:3px solid #4fc3f7}code{word-break:break-all}")
-
-
-def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool) -> str:
-    e = html_escape
-    return ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>{t}</title><meta name="description" content="{d}"><meta name="robots" content="{r}">{c}'
-            '<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website">'
-            '<style>{css}</style></head><body><main>{b}<footer><p>Free check by {s}. Built only from on-chain reads and published rules; '
-            'not financial advice, not a prediction, and never a safety guarantee. '
-            '<a href="{base}/check">Check another</a> · <a href="{base}/llms.txt">For AI agents</a></p></footer></main></body></html>').format(
-        t=e(title), d=e(desc), r="index,follow" if index else "noindex,follow",
-        c='<link rel="canonical" href="{}">'.format(e(canonical)) if canonical else "", css=_CHECKER_CSS, b=body, s=e(SERVICE_NAME), base=PUBLIC_BASE_URL)
-
-
-def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # error pages are noindex
-    e = html_escape
-    chains = "".join('<option value="{0}">{0}</option>'.format(e(c)) for c in LEND_RPCS if c != "ethereum-prime")
-    rows = "".join('<li><a href="{u}">{n}</a>: {l}</li>'.format(
-        u=e(_checker_url(r["subject"], r["query"].get("chain") or "base", r["query"].get("token") or r["query"].get("pool"))),
-        n=e(str(r.get("symbol") or r["key"])), l=e(CHECKER_LABEL[r["decision"]][0])) for r in recent)
-    body = ('<h1>Free token and pool risk check</h1><p>Paste a token contract address or a pool pair. You get a short risk grade read '
-            'straight from the chain, with the reasons behind each part available through the paid API.</p>'
-            + ('<p class="amber">{}</p>'.format(e(msg)) if msg else "")
-            + '<div class="card"><form method="get" action="/check"><b>Token</b><br><input type="text" name="token" placeholder="0x... contract address" '
-              'pattern="0x[0-9a-fA-F]{{40}}"><br><select name="chain">{ch}</select> <button type="submit">Check token</button></form>'
-              '<hr style="border-color:#333"><form method="get" action="/check"><b>Pool</b><br><input type="text" name="pool" placeholder="ETH-USDC">'
-              '<br><button type="submit">Check pool</button></form></div>'.format(ch=chains)
-            + ('<div class="card"><b>Recent checks</b><ul>{}</ul></div>'.format(rows) if rows else "")
-            + '<div class="card cta"><b>Want the full answer inside your bot or agent?</b><br>The paid call returns every reason, the factors, '
-              'the liquidity read, what was not checked and the sources, as JSON: token $0.02, pool $0.05, pay per call in USDC (x402), no signup. '
-              '<a href="{b}/v1/feeds">All feeds</a></div>'.format(b=PUBLIC_BASE_URL))
-    return _checker_page("Free token and pool risk check", "Paste a token address or pool and get a short on-chain risk grade: avoid, caution or no material red flags found.",
-                         body, PUBLIC_BASE_URL + "/check", not msg)
-
-
-def checker_result_page(s: Dict[str, Any]) -> str:
-    e = html_escape
-    q = s.get("query") or {}
-    subj = s["subject"]
-    chain = q.get("chain") or "base"
-    ident = q.get("token") or q.get("pool")
-    lab, colour, expl = CHECKER_LABEL[s["decision"]]
-    url = _checker_url(subj, chain, ident)
-    chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k, "not rated")))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
-    paid = "{}/v1/{}-verdict?{}".format(PUBLIC_BASE_URL, subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
-    name = s.get("symbol") or ident
-    age = max(0, int(time.time()) - s["ts"])
-    title = "{} on {}: {} (risk check)".format(name, chain, lab) if subj == "token" else "{} pool: {} (risk check)".format(name, lab)
-    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>'
-            '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
-            '<small>{what}: <code>{i}</code> · computed {age} min ago · cached up to {ttl} h</small></div>'
-            '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources, '
-            'as JSON for your bot or agent: <a href="{p}">{p}</a> (pay per call in USDC with x402, ${price}). '
-            'The free page only shows the grade.</div>'
-            '<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
-        n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]), conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
-        chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), age=age // 60, ttl=CHECKER_TTL // 3600,
-        p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05")
-    return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s))
-
-
-def checker_sitemap() -> str:
-    with _CHECKER_LOCK:
-        _checker_load()
-        items = sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r)), key=lambda r: -r["ts"])[:CHECKER_SITEMAP_MAX]
-    out = ['<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-           "<url><loc>{}/check</loc></url>".format(html_escape(PUBLIC_BASE_URL))]
-    for r in items:
-        q = r["query"]
-        out.append("<url><loc>{}</loc><lastmod>{}</lastmod></url>".format(
-            html_escape(_checker_url(r["subject"], q.get("chain") or "base", q.get("token") or q.get("pool"))),
-            time.strftime("%Y-%m-%d", time.gmtime(r["ts"]))))
-    out.append("</urlset>")
-    return "".join(out)
-
-
-def checker_recent(n: int = 10) -> List[Dict[str, Any]]:
-    with _CHECKER_LOCK:
-        _checker_load()
-        return sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r)), key=lambda r: -r["ts"])[:n]
-
-
-def checker_route(path: str, query: Dict[str, List[str]], ip: str) -> Tuple[int, bytes, str, Dict[str, str]]:
-    """Pure router for GET /check*, returns (status, body, content type, headers)."""
-    html_t = "text/html; charset=utf-8"
-    if not CHECKER_ENABLED:
-        return 404, b"Not found", "text/plain", {}
-    if path == "/check/sitemap.xml":
-        return 200, checker_sitemap().encode("utf-8"), "application/xml", {"Cache-Control": "public, max-age=3600"}
-    if path == "/check":
-        if "token" in query or "pool" in query:
-            params, err = validate_verdict(query)
-            if not params:
-                return 400, checker_home_page(checker_recent(), err).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
-            if "pool" in params:
-                loc = "/check/pool/{}/{}".format(params.get("chain") or "base", params["pool"])
-            else:
-                loc = "/check/token/{}/{}".format(params["chain"], params["token"])
-            return 302, b"", html_t, {"Location": loc}
-        return 200, checker_home_page(checker_recent()).encode("utf-8"), html_t, {"Cache-Control": "public, max-age=300"}
-    params, err = checker_parse_path(path)
-    if not params:
-        return 400, checker_home_page(checker_recent(), err).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
-    code, summ, msg = checker_compute(params, ip)
-    if summ is None:
-        return code, checker_home_page(checker_recent(), msg).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
-    return 200, checker_result_page(summ).encode("utf-8"), html_t, {"Cache-Control": "public, max-age=900"}
 
 
 def mcp_tool_verdict_sample(args: Dict) -> Dict:
@@ -10855,7 +10591,10 @@ def mcp_tool_get_data(args: Dict) -> Dict:
     data, meta = build_feed_answer(feed, params or None)   # upstream failure raises: nothing deducted or used
     out: Dict[str, Any] = {"feed": feed["path"], "url": url, "data": data, "cache": meta,
                            "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
-    if token:
+    if token and meta.get("stale"):
+        out["stale"] = True
+        out["credit"] = {"charged_usd": 0, "why": "stale answer, not charged"}
+    elif token:
         ok, rem, cerr = credit_charge(token, price, path=feed["path"])
         if not ok:
             raise McpInputError(cerr)
@@ -11429,7 +11168,7 @@ TRIAL_PER_CLIENT = int(os.getenv("TRIAL_PER_CLIENT", "5"))
 TRIAL_PER_DAY = int(os.getenv("TRIAL_PER_DAY", "300"))
 TRIAL_PATH = os.path.join(DATA_DIR, "trials.json")
 SCHEMA_VERSION = {}  # path -> int; default 1. Bump a feed here when its output shape breaks.
-_CREDIT_LOCK = threading.Lock()
+_CREDIT_LOCK = threading.RLock()  # re-entrant: webhook handlers grant credit while holding it
 # 3.91.0: 30-day wallet pass (owner asked 2026-12-20). Same bearer token store as credit, row has pass=1.
 PASS_DAYS = int(os.getenv("PASS_DAYS", "30"))
 PASS_DAILY_CAP = int(os.getenv("PASS_DAILY_CAP", "1000"))
@@ -11443,6 +11182,23 @@ def _load_json(path: str) -> Dict[str, Any]:
             return json.load(fh)
     except (OSError, ValueError):
         return {}
+
+
+def _load_json_strict(path: str) -> Dict[str, Any]:
+    """For stores that hold money (credits, webhook ids, trials, alerts): a missing file is an empty store, but an
+    unreadable or corrupt one must never be mistaken for empty, or the next save would wipe every balance."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, ValueError):
+            try:
+                os.replace(path, path + ".corrupt-" + str(int(time.time())))
+            except OSError:
+                pass
+        raise RuntimeError("store {} unreadable: {}".format(os.path.basename(path), exc))
 
 
 def _save_json(path: str, obj: Dict[str, Any]) -> None:
@@ -11459,7 +11215,7 @@ def credit_mint() -> str:
 def credit_activate(token: str, value: int = CREDIT_VALUE_ATOMIC) -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         db = {k: v for k, v in db.items() if v.get("exp", 0) > now and (v.get("bal", 0) > 0 or v.get("pass"))}
         db[h] = {"bal": int(value), "created": now, "exp": now + CREDIT_DAYS * 86400, "calls": 0}
@@ -11470,7 +11226,7 @@ def credit_activate(token: str, value: int = CREDIT_VALUE_ATOMIC) -> Dict[str, A
 def pass_activate(token: str, wallet: str = "") -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         db = {k: v for k, v in db.items() if v.get("exp", 0) > now and (v.get("bal", 0) > 0 or v.get("pass"))}
         db[h] = {"pass": 1, "bal": 0, "created": now, "exp": now + PASS_DAYS * 86400, "calls": 0,
@@ -11504,7 +11260,7 @@ def credit_charge(token: str, amount: int, commit: bool = True, path: str = "") 
         return False, 0, "Unknown credit token"
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         row = db.get(h)
         if not row or row.get("exp", 0) < time.time():
             return False, 0, "Unknown or expired credit token; buy one at /v1/credit or a 30-day pass at /v1/pass"
@@ -11551,7 +11307,7 @@ def sub_topup(sub_id: str, usd: float) -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     value = int(round(usd * 1e6))
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         row = db.get(h) or {"bal": 0, "created": now, "calls": 0}
         row["bal"] = min(int(row.get("bal", 0)) + value, 2 * value)
@@ -11576,6 +11332,24 @@ def sub_extract(body: Dict[str, Any]) -> Tuple[str, str, str]:
     return et, str(sid or ""), str(pid or "")
 
 
+def _grant_once(event_id: str, grant) -> Optional[Dict[str, Any]]:
+    """Run grant() once per webhook event id. The id is recorded only AFTER the grant succeeded: if the grant raises
+    (disk full, unreadable store) the event is not burned, so the provider's retry still pays the customer.
+    Returns None for a duplicate."""
+    path = os.path.join(DATA_DIR, "sub_events.json")
+    with _CREDIT_LOCK:
+        seen = _load_json_strict(path)
+        if event_id and event_id in seen:
+            return None
+        row = grant()
+        if event_id:
+            seen[event_id] = int(time.time())
+            if len(seen) > 2000:
+                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
+            _save_json(path, seen)
+        return row
+
+
 def sub_handle_event(raw: bytes, signature: str) -> Tuple[int, Dict[str, Any]]:
     if not sub_enabled():
         return 404, {"error": "subscriptions not enabled"}
@@ -11594,16 +11368,9 @@ def sub_handle_event(raw: bytes, signature: str) -> Tuple[int, Dict[str, Any]]:
         return 200, {"ignored": "unknown product", "product": pid}
     # checkout.completed and the first subscription.paid can both arrive; grant once per event id
     eid = str(body.get("id") or "")
-    with _CREDIT_LOCK:
-        seen = _load_json(os.path.join(DATA_DIR, "sub_events.json"))
-        if eid and eid in seen:
-            return 200, {"duplicate": eid}
-        if eid:
-            seen[eid] = int(time.time())
-            if len(seen) > 2000:
-                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
-            _save_json(os.path.join(DATA_DIR, "sub_events.json"), seen)
-    row = sub_topup(sid, usd)
+    row = _grant_once(eid, lambda: sub_topup(sid, usd))
+    if row is None:
+        return 200, {"duplicate": eid}
     return 200, {"ok": True, "credit_usd": row["bal"] / 1e6}
 
 
@@ -11664,7 +11431,7 @@ def stripe_topup(sub_id: str, usd: float) -> Dict[str, Any]:
     h = hashlib.sha256(stripe_token(sub_id).encode()).hexdigest()
     value = int(round(usd * 1e6))
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         row = db.get(h) or {"bal": 0, "created": now, "calls": 0}
         row["bal"] = min(int(row.get("bal", 0)) + value, 2 * value)
@@ -11714,17 +11481,16 @@ def stripe_handle_event(raw: bytes, header: str) -> Tuple[int, Dict[str, Any]]:
     price = next((v for k, v in pairs if v in STRIPE_PLANS), "")
     if not sid or not price:
         return 200, {"ignored": "no known subscription price"}
+    try:
+        paid = int(obj.get("amount_paid") or 0)
+    except (TypeError, ValueError):
+        paid = 0
+    if paid <= 0:   # 100%-off coupon, trial or credit-note invoice: nothing was paid, nothing is granted
+        return 200, {"ignored": "invoice paid nothing"}
     eid = str(ev.get("id") or "")
-    with _CREDIT_LOCK:
-        seen = _load_json(os.path.join(DATA_DIR, "sub_events.json"))
-        if eid and eid in seen:
-            return 200, {"duplicate": eid}
-        if eid:
-            seen[eid] = int(time.time())
-            if len(seen) > 2000:
-                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
-            _save_json(os.path.join(DATA_DIR, "sub_events.json"), seen)
-    row = stripe_topup(sid, STRIPE_PLANS[price])
+    row = _grant_once(eid, lambda: stripe_topup(sid, STRIPE_PLANS[price]))
+    if row is None:
+        return 200, {"duplicate": eid}
     return 200, {"ok": True, "credit_usd": row["bal"] / 1e6}
 
 
@@ -11786,7 +11552,7 @@ def trial_take(ip: str) -> Tuple[bool, int, str]:
     iph = hashlib.sha256(("trial:" + ip).encode()).hexdigest()[:16]
     today = time.strftime("%Y-%m-%d", time.gmtime())
     with _CREDIT_LOCK:
-        db = _load_json(TRIAL_PATH)
+        db = _load_json_strict(TRIAL_PATH)
         day = db.setdefault("_day", {"d": today, "n": 0})
         if day["d"] != today:
             day.update(d=today, n=0)
@@ -11903,7 +11669,7 @@ def alert_holds(op: str, cur: Any, ref: Any) -> bool:
 
 
 def _alerts_db() -> Dict[str, Any]:
-    return _load_json(ALERTS_PATH)
+    return _load_json_strict(ALERTS_PATH)
 
 
 def alert_create(token: str, spec: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -11962,6 +11728,8 @@ def alert_poll(token: str, aid: str) -> Tuple[int, Dict[str, Any]]:
                     db[aid]["last_value"] = cur
                     _save_json(ALERTS_PATH, db)
         return 200, {"id": aid, "triggered": False, "checked_at": now, "value": cur}
+    if meta.get("stale"):   # source down: do not fire (or charge) on the last good copy; retry on the next poll
+        return 200, {"id": aid, "triggered": False, "stale": True, "note": "source temporarily unavailable, not charged"}
     ok, rem, err = credit_charge(token, int(feed["price"]))
     if not ok:
         return 402, {"id": aid, "triggered": True, "error": err, "buy_credit": "/v1/credit"}
@@ -12529,7 +12297,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(getattr(exc, "http_status", 502),
                             {"error": "Upstream feed error (nothing deducted): {}".format(str(exc)[:300]), "charged": False})
             return
-        if mode == "credit":
+        if mode == "credit" and meta.get("stale"):
+            # last good copy while the source is down: delivered, flagged, never charged (same rule as x402)
+            ok, rem, cerr = credit_charge(token, price, commit=False, path=feed["path"])
+            extra = {"credit": {"charged_usd": 0, "remaining_usd": rem / 1e6, "why": "stale answer, not charged"}}
+        elif mode == "credit":
             ok, rem, cerr = credit_charge(token, price, path=feed["path"])
             if not ok:
                 self._send_json(402, {"error": cerr, "charged": False, "buy_credit": "/v1/credit"})
@@ -12870,16 +12642,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/.well-known/termix-x402.json":  # TermiX listing ownership proof (names a public wallet address)
             self._send_json(200, {"accounts": ["0xef5eB65C50CDc309Ba168E4f0a94B707951bA71e"]})
             return
-        if path == "/check" or path.startswith("/check/"):
-            if not CHECKER_ENABLED:
-                self._send(404, b"Not found", "text/plain")
-                return
-            if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
-                with _STATS_LOCK:
-                    _FREE_HITS["/check"] = _FREE_HITS.get("/check", 0) + 1
-            code, raw, ctype, hdrs = checker_route(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self._client_ip())
-            self._send(code, raw, ctype, hdrs)
-            return
         if path == "/stablecoin-watch":
             if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
                 with _STATS_LOCK:
@@ -12958,7 +12720,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, _ICON_PNG, "image/png", {"Cache-Control": "public, max-age=86400"})
             return
         if path == "/robots.txt":
-            self._send(200, ("User-agent: *\nAllow: /\n" + ("Sitemap: " + PUBLIC_BASE_URL + "/check/sitemap.xml\n" if CHECKER_ENABLED else "")).encode(), "text/plain")
+            self._send(200, b"User-agent: *\nAllow: /\n", "text/plain")
             return
         if path == "/free/nl-energy-cost-summary":
             try:

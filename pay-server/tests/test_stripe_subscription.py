@@ -18,7 +18,7 @@ def sign(raw, ts=None):
 class T(unittest.TestCase):
     def test_flow(self):
         m = load()
-        ev = {"id": "evt_1", "type": "invoice.paid", "data": {"object": {"subscription": "sub_1",
+        ev = {"id": "evt_1", "type": "invoice.paid", "data": {"object": {"subscription": "sub_1", "amount_paid": 1200,
               "lines": {"data": [{"price": {"id": "price_a"}}]}}}}
         raw = json.dumps(ev).encode()
         self.assertEqual(m.stripe_handle_event(raw, "t=1,v1=00")[0], 401)

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-data-desk"
+version = "0.1.0"
+description = "Data tools for AI agents: crypto regime, token and LP risk, EU power prices, package vulnerabilities. Pay per call with x402, first answers free."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["ai-agents", "agent-tools", "x402", "openai-agents", "pydantic-ai", "crypto", "defi", "electricity-prices", "vulnerability"]
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Programming Language :: Python :: 3"]
+dependencies = ["requests>=2.31"]
+
+[project.optional-dependencies]
+pay = ["x402[evm]>=2.30,<3"]
+test = ["pytest>=8", "x402[evm]>=2.30,<3"]
+
+[project.urls]
+Homepage = "https://github.com/wdhens/trading-bot-nas/tree/main/integrations"
+Catalogue = "https://strawberryking.synology.me/v1/feeds"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_data_desk"]
