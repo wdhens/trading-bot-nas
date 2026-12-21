@@ -1,0 +1,68 @@
+# Tests the agent framework packages in integrations/, and publishes them to PyPI and npm when run by hand.
+# One-time setup: integrations/PUBLISHING.md
+name: Publish framework packages
+on:
+  pull_request:
+    paths: [integrations/**, .github/workflows/publish-integrations.yml]
+  workflow_dispatch:
+    inputs:
+      registry:
+        description: Where to publish
+        type: choice
+        options: [pypi, npm]
+        required: true
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        package: [agent-data-desk, langchain-agent-data-desk, crewai-agent-data-desk]
+    defaults:
+      run:
+        working-directory: integrations/python
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: integrations}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install build -e "agent-data-desk[test]" -e "${{ matrix.package }}[test]"
+      - run: pytest -q
+        working-directory: integrations/python/${{ matrix.package }}
+      - run: python -m build --outdir dist ${{ matrix.package }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-${{ matrix.package }}
+          path: integrations/python/dist
+  js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integrations/js
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: integrations}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, registry-url: "https://registry.npmjs.org"}
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Publish to npm
+        if: github.event_name == 'workflow_dispatch' && inputs.registry == 'npm' && github.ref == 'refs/heads/main'
+        run: npm publish --workspaces --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+  pypi:
+    needs: python
+    if: github.event_name == 'workflow_dispatch' && inputs.registry == 'pypi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: python-*, merge-multiple: true, path: dist}
+      - uses: pypa/gh-action-pypi-publish@release/v1
