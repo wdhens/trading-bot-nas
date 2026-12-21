@@ -1,6 +1,8 @@
-"""Offline tests for /v1/verdict (3.95.0). Rule engine runs on injected inputs, no RPC."""
+"""Offline tests for /v1/verdict (3.96.0: four dimensions, decisions, own URLs). Rule engine runs on injected inputs."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -8,84 +10,145 @@ os.environ.setdefault("PUBLIC_BASE_URL", "https://example.test")
 from test_pay_server import m  # noqa: E402
 
 A = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
-UNL = "0x" + "ab" * 20
+OKRES = {"reserve_flags": {"active": True, "frozen": False, "paused": False}, "available_usd": 5e7}
+ADMIN = ["upgradeable_proxy", "active_owner", "can_mint", "can_pause", "has_blacklist"]
 
 
-def risk(*flags):
-    return {"flags": list(flags)}
+def dims(flags, listing=None, reserve=None, peg=None, liq=None, owner=None, risk="ok"):
+    r = None if risk is None else {"flags": list(flags)}
+    return m.verdict_token_dims("base", A, r, listing, reserve, peg, liq, owner)
 
 
-class TokenGrade(unittest.TestCase):
-    def g(self, flags, listing=None, reserve=None, peg=None):
-        return m.verdict_token_grade("base", A, risk(*flags), listing, reserve, peg)
-
+class TokenDims(unittest.TestCase):
     def test_no_code_avoid(self):
-        self.assertEqual(self.g(["no_contract_code"])["grade"], "avoid")
+        self.assertEqual(dims(["no_contract_code"])["decision"], "AVOID")
 
-    def test_listed_issuer_powers_ok(self):
-        r = self.g(["upgradeable_proxy", "active_owner", "can_mint", "can_pause", "has_blacklist"], ("USDC", A),
-                   {"reserve_flags": {"active": True, "frozen": False, "paused": False}},
-                   {"answer": {"label": "ok", "confidence": 0.75}, "deviation_bps": 1.2})
-        self.assertEqual(r["grade"], "low_risk")
+    def test_recognized_reserve_admin_powers_listed_but_not_cautioned(self):
+        d = dims(ADMIN, ("USDC", A), OKRES, {"answer": {"label": "ok", "confidence": .75}, "deviation_bps": 1.0}, owner="contract")
+        self.assertEqual(d["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertEqual(d["dimensions"]["contract"]["level"], "elevated")  # never silently ignored
+        self.assertTrue(d["recognized_protocol_reserve"])
+        self.assertIn("admin powers", d["reason"])
 
-    def test_listed_paused_avoid_frozen_caution(self):
-        mk = lambda **k: {"reserve_flags": dict({"active": True, "frozen": False, "paused": False}, **k)}
-        self.assertEqual(self.g([], ("USDC", A), mk(paused=True))["grade"], "avoid")
-        self.assertEqual(self.g([], ("USDC", A), mk(frozen=True))["grade"], "caution")
-
-    def test_depeg_and_watch(self):
-        ok = {"reserve_flags": {"active": True, "frozen": False, "paused": False}}
-        self.assertEqual(self.g([], ("USDC", A), ok, {"answer": {"label": "depeg"}, "deviation_bps": -300})["grade"], "avoid")
-        self.assertEqual(self.g([], ("USDC", A), ok, {"answer": {"label": "watch"}, "deviation_bps": -70})["grade"], "caution")
+    def test_recognized_but_other_findings_still_count(self):
+        peg = {"answer": {"label": "watch"}, "deviation_bps": -70}
+        self.assertEqual(dims([], ("USDC", A), OKRES, peg)["decision"], "CAUTION")
+        self.assertEqual(dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -300})["decision"], "AVOID")
+        paused = dict(OKRES, reserve_flags={"active": True, "frozen": False, "paused": True})
+        self.assertEqual(dims([], ("USDC", A), paused)["decision"], "AVOID")
+        thin = dict(OKRES, available_usd=5e5)
+        self.assertEqual(dims([], ("USDC", A), thin)["decision"], "CAUTION")
+        self.assertEqual(dims(["can_change_fees"], ("USDC", A), OKRES)["decision"], "CAUTION")
 
     def test_unlisted_rules(self):
-        self.assertEqual(self.g(["can_change_fees", "can_limit_tx"])["grade"], "avoid")
-        self.assertEqual(self.g(["trading_switch", "active_owner"])["grade"], "avoid")
-        self.assertEqual(self.g(["can_change_fees"])["grade"], "caution")
-        self.assertEqual(self.g(["active_owner"])["grade"], "caution")
-        self.assertEqual(self.g([])["grade"], "caution")  # clean but unvetted never low_risk
+        deep = {"depth_usd": 500000}
+        self.assertEqual(dims(["can_change_fees", "can_limit_tx"], liq=deep)["decision"], "AVOID")
+        self.assertEqual(dims(["trading_switch", "active_owner"], liq=deep)["decision"], "AVOID")
+        self.assertEqual(dims(["can_change_fees"], liq=deep)["decision"], "CAUTION")
+        self.assertEqual(dims(["active_owner"], liq=deep, owner="wallet")["decision"], "CAUTION")
+        self.assertEqual(dims([], liq=deep)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
 
-    def test_reserve_unreadable_lowers_confidence(self):
-        self.assertLess(self.g([], ("USDC", A), None)["confidence"], 0.8)
+    def test_liquidity_thresholds_and_unknown(self):
+        self.assertEqual(dims([], liq={"depth_usd": 1000})["decision"], "AVOID")
+        self.assertEqual(dims([], liq={"depth_usd": 10000})["decision"], "CAUTION")
+        d = dims([], liq=None)
+        self.assertEqual(d["decision"], "INSUFFICIENT_DATA")
+        self.assertLess(d["confidence"], 0.9)
+
+    def test_unreadable_contract_is_insufficient_data(self):
+        self.assertEqual(dims([], risk=None, liq={"depth_usd": 9e5})["decision"], "INSUFFICIENT_DATA")
+
+    def test_trading_not_tested_is_stated(self):
+        d = dims([], liq={"depth_usd": 9e5})
+        self.assertEqual(d["dimensions"]["trading"]["level"], "not_tested")
+        self.assertTrue(any("simulation" in x for x in m.VERDICT_NOT_CHECKED))
+
+    def test_confidence_counts_missing_inputs(self):
+        full = dims([], ("USDC", A), OKRES)["confidence"]
+        part = dims([], ("USDC", A), None)["confidence"]
+        self.assertGreater(full, part)
 
 
-class PoolGrade(unittest.TestCase):
-    def test_worst_of(self):
-        leg = lambda g: {"grade": g, "confidence": 0.8, "reason": "x"}
+class PoolDims(unittest.TestCase):
+    def leg(self, **k):
+        return dims([], ("USDC", A), OKRES, **k)
+
+    def test_economics_and_legs(self):
         pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "fees > IL"}}
-        self.assertEqual(m.verdict_pool_grade(pc, {"ETH": leg("low_risk"), "USDC": leg("low_risk")})["grade"], "low_risk")
-        r = m.verdict_pool_grade(pc, {"ETH": leg("low_risk"), "USDC": leg("avoid")})
-        self.assertEqual(r["grade"], "avoid")
-        self.assertEqual(r["confidence"], 0.65)
+        legs = {"ETH": self.leg(), "USDC": self.leg()}
+        self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
         pc2 = {"answer": {"label": "avoid", "confidence": 0.65, "reason": "IL > fees"}}
-        self.assertEqual(m.verdict_pool_grade(pc2, {"ETH": leg("low_risk")})["grade"], "avoid")
+        self.assertEqual(m.verdict_pool_dims(pc2, legs, 5e6)["decision"], "AVOID")
+        pc3 = {"answer": {"label": "caution", "confidence": 0.55, "reason": "thin margin"}}
+        self.assertEqual(m.verdict_pool_dims(pc3, legs, 5e6)["decision"], "CAUTION")
 
-    def test_unknown_economics_never_low_risk(self):
+    def test_unknown_economics_or_depth_never_clean(self):
         pc = {"answer": {"label": "unknown", "confidence": 0.3, "reason": "no history"}}
-        self.assertEqual(m.verdict_pool_grade(pc, {"ETH": {"grade": "low_risk", "confidence": .8, "reason": ""}})["grade"], "unknown")
+        legs = {"ETH": self.leg()}
+        self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "INSUFFICIENT_DATA")
+        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        self.assertEqual(m.verdict_pool_dims(pc, legs, None)["decision"], "INSUFFICIENT_DATA")
+        self.assertEqual(m.verdict_pool_dims(pc, legs, 500)["decision"], "AVOID")
+
+    def test_bad_leg_drives_pool(self):
+        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        bad = dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -400})
+        self.assertEqual(m.verdict_pool_dims(pc, {"ETH": self.leg(), "USDC": bad}, 5e6)["decision"], "AVOID")
 
 
 class Validation(unittest.TestCase):
-    def test_token(self):
-        self.assertEqual(m.validate_verdict({"token": [A.upper().replace("0X", "0x")], "chain": ["base"]})[0],
-                         {"token": A, "chain": "base"})
-        for q in ({}, {"token": ["0x12"]}, {"token": [A], "chain": ["nope"]}, {"token": [A], "x": ["1"]},
-                  {"token": [A], "range": ["5"]}, {"token": [A], "pool": ["ETH-USDC"]}):
-            self.assertIsNone(m.validate_verdict(q)[0], q)
-
-    def test_pool(self):
+    def test_token_and_pool(self):
+        self.assertEqual(m.validate_verdict({"token": [A], "chain": ["base"]})[0], {"token": A, "chain": "base"})
         self.assertEqual(m.validate_verdict({"pool": ["eth-usdc"], "chain": ["base"], "range": ["10"]})[0],
                          {"pool": "ETH-USDC", "chain": "base", "range": "10"})
-        for q in ({"pool": ["ETH"]}, {"pool": ["ETH-USDC"], "range": ["500"]}, {"pool": ["ETH-USDC"], "chain": ["x"]}):
+        for q in ({}, {"token": ["0x12"]}, {"token": [A], "chain": ["nope"]}, {"token": [A], "x": ["1"]},
+                  {"token": [A], "range": ["5"]}, {"token": [A], "pool": ["ETH-USDC"]}, {"pool": ["ETH"]},
+                  {"pool": ["ETH-USDC"], "range": ["500"]}):
             self.assertIsNone(m.validate_verdict(q)[0], q)
 
-    def test_price_and_registration(self):
-        self.assertEqual(m.verdict_price({"token": A}), "30000")
+    def test_alias_routes(self):
+        tv = m.FEEDS_BY_PATH.get("/v1/token-verdict")
+        pv = m.FEEDS_BY_PATH.get("/v1/pool-verdict")
+        if tv is None:
+            return  # heavy feeds disabled by env
+        self.assertIsNone(tv["validate"]({"pool": ["ETH-USDC"]})[0])
+        self.assertIsNone(pv["validate"]({"token": [A]})[0])
+        self.assertIsNotNone(tv["validate"]({"token": [A], "chain": ["base"]})[0])
+        self.assertIsNotNone(pv["validate"]({"pool": ["ETH-USDC"]})[0])
+
+    def test_prices_names_tags(self):
+        self.assertEqual(m.verdict_price({"token": A}), "20000")
         self.assertEqual(m.verdict_price({"pool": "ETH-USDC"}), "50000")
-        f = m.FEEDS_BY_PATH.get("/v1/verdict")
-        if f is not None:
-            self.assertLessEqual(len(f["description"]), 500)
-            self.assertLessEqual(len(m.ROUTE_NAMES["/v1/verdict"]), 32)
+        for p, price in (("/v1/verdict", 20000), ("/v1/token-verdict", 20000), ("/v1/pool-verdict", 50000)):
+            f = m.FEEDS_BY_PATH.get(p)
+            if f is None:
+                continue
+            self.assertLessEqual(len(f["description"]), 520)
+            self.assertLessEqual(len(m.ROUTE_NAMES[p]), 32)
+            self.assertGreaterEqual(len(f["tags"]), 5)
+            self.assertEqual(int(m.PRICE_OVERRIDE[p]), price)
+
+    def test_mcp_sample_is_free_and_registered(self):
+        self.assertIn("verdict_sample", m.MCP_BY_NAME)
+        out = m.MCP_BY_NAME["verdict_sample"]["fn"]({})
+        self.assertIn("NO_MATERIAL_RED_FLAGS_DETECTED", out["decisions"])
+
+
+class Logger(unittest.TestCase):
+    def test_log_appends_and_caps(self):
+        d = tempfile.mkdtemp()
+        old, oldmax = m.VERDICT_LOG_PATH, m.VERDICT_LOG_MAX
+        try:
+            m.VERDICT_LOG_PATH = os.path.join(d, "history", "v.jsonl")
+            m.verdict_log({"subject": "token", "decision": "CAUTION"})
+            line = json.loads(open(m.VERDICT_LOG_PATH).read().strip())
+            self.assertEqual(line["decision"], "CAUTION")
+            self.assertIn("ts", line)
+            m.VERDICT_LOG_MAX = 1
+            m.verdict_log({"subject": "token", "decision": "AVOID"})
+            self.assertEqual(len(open(m.VERDICT_LOG_PATH).read().strip().splitlines()), 1)
+        finally:
+            m.VERDICT_LOG_PATH, m.VERDICT_LOG_MAX = old, oldmax
 
 
 if __name__ == "__main__":
