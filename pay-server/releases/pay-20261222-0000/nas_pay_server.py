@@ -11074,7 +11074,10 @@ def mcp_tool_get_data(args: Dict) -> Dict:
     data, meta = build_feed_answer(feed, params or None)   # upstream failure raises: nothing deducted or used
     out: Dict[str, Any] = {"feed": feed["path"], "url": url, "data": data, "cache": meta,
                            "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
-    if token:
+    if token and meta.get("stale"):
+        out["stale"] = True
+        out["credit"] = {"charged_usd": 0, "why": "stale answer, not charged"}
+    elif token:
         ok, rem, cerr = credit_charge(token, price, path=feed["path"])
         if not ok:
             raise McpInputError(cerr)
@@ -11648,7 +11651,7 @@ TRIAL_PER_CLIENT = int(os.getenv("TRIAL_PER_CLIENT", "5"))
 TRIAL_PER_DAY = int(os.getenv("TRIAL_PER_DAY", "300"))
 TRIAL_PATH = os.path.join(DATA_DIR, "trials.json")
 SCHEMA_VERSION = {}  # path -> int; default 1. Bump a feed here when its output shape breaks.
-_CREDIT_LOCK = threading.Lock()
+_CREDIT_LOCK = threading.RLock()  # re-entrant: webhook handlers grant credit while holding it
 # 3.91.0: 30-day wallet pass (owner asked 2026-12-20). Same bearer token store as credit, row has pass=1.
 PASS_DAYS = int(os.getenv("PASS_DAYS", "30"))
 PASS_DAILY_CAP = int(os.getenv("PASS_DAILY_CAP", "1000"))
@@ -11662,6 +11665,23 @@ def _load_json(path: str) -> Dict[str, Any]:
             return json.load(fh)
     except (OSError, ValueError):
         return {}
+
+
+def _load_json_strict(path: str) -> Dict[str, Any]:
+    """For stores that hold money (credits, webhook ids, trials, alerts): a missing file is an empty store, but an
+    unreadable or corrupt one must never be mistaken for empty, or the next save would wipe every balance."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, ValueError):
+            try:
+                os.replace(path, path + ".corrupt-" + str(int(time.time())))
+            except OSError:
+                pass
+        raise RuntimeError("store {} unreadable: {}".format(os.path.basename(path), exc))
 
 
 def _save_json(path: str, obj: Dict[str, Any]) -> None:
@@ -11678,7 +11698,7 @@ def credit_mint() -> str:
 def credit_activate(token: str, value: int = CREDIT_VALUE_ATOMIC) -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         db = {k: v for k, v in db.items() if v.get("exp", 0) > now and (v.get("bal", 0) > 0 or v.get("pass"))}
         db[h] = {"bal": int(value), "created": now, "exp": now + CREDIT_DAYS * 86400, "calls": 0}
@@ -11689,7 +11709,7 @@ def credit_activate(token: str, value: int = CREDIT_VALUE_ATOMIC) -> Dict[str, A
 def pass_activate(token: str, wallet: str = "") -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         db = {k: v for k, v in db.items() if v.get("exp", 0) > now and (v.get("bal", 0) > 0 or v.get("pass"))}
         db[h] = {"pass": 1, "bal": 0, "created": now, "exp": now + PASS_DAYS * 86400, "calls": 0,
@@ -11723,7 +11743,7 @@ def credit_charge(token: str, amount: int, commit: bool = True, path: str = "") 
         return False, 0, "Unknown credit token"
     h = hashlib.sha256(token.encode()).hexdigest()
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         row = db.get(h)
         if not row or row.get("exp", 0) < time.time():
             return False, 0, "Unknown or expired credit token; buy one at /v1/credit or a 30-day pass at /v1/pass"
@@ -11770,7 +11790,7 @@ def sub_topup(sub_id: str, usd: float) -> Dict[str, Any]:
     h = hashlib.sha256(token.encode()).hexdigest()
     value = int(round(usd * 1e6))
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         row = db.get(h) or {"bal": 0, "created": now, "calls": 0}
         row["bal"] = min(int(row.get("bal", 0)) + value, 2 * value)
@@ -11795,6 +11815,24 @@ def sub_extract(body: Dict[str, Any]) -> Tuple[str, str, str]:
     return et, str(sid or ""), str(pid or "")
 
 
+def _grant_once(event_id: str, grant) -> Optional[Dict[str, Any]]:
+    """Run grant() once per webhook event id. The id is recorded only AFTER the grant succeeded: if the grant raises
+    (disk full, unreadable store) the event is not burned, so the provider's retry still pays the customer.
+    Returns None for a duplicate."""
+    path = os.path.join(DATA_DIR, "sub_events.json")
+    with _CREDIT_LOCK:
+        seen = _load_json_strict(path)
+        if event_id and event_id in seen:
+            return None
+        row = grant()
+        if event_id:
+            seen[event_id] = int(time.time())
+            if len(seen) > 2000:
+                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
+            _save_json(path, seen)
+        return row
+
+
 def sub_handle_event(raw: bytes, signature: str) -> Tuple[int, Dict[str, Any]]:
     if not sub_enabled():
         return 404, {"error": "subscriptions not enabled"}
@@ -11813,16 +11851,9 @@ def sub_handle_event(raw: bytes, signature: str) -> Tuple[int, Dict[str, Any]]:
         return 200, {"ignored": "unknown product", "product": pid}
     # checkout.completed and the first subscription.paid can both arrive; grant once per event id
     eid = str(body.get("id") or "")
-    with _CREDIT_LOCK:
-        seen = _load_json(os.path.join(DATA_DIR, "sub_events.json"))
-        if eid and eid in seen:
-            return 200, {"duplicate": eid}
-        if eid:
-            seen[eid] = int(time.time())
-            if len(seen) > 2000:
-                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
-            _save_json(os.path.join(DATA_DIR, "sub_events.json"), seen)
-    row = sub_topup(sid, usd)
+    row = _grant_once(eid, lambda: sub_topup(sid, usd))
+    if row is None:
+        return 200, {"duplicate": eid}
     return 200, {"ok": True, "credit_usd": row["bal"] / 1e6}
 
 
@@ -11863,6 +11894,7 @@ def sub_thanks_page(checkout_id: str) -> Tuple[int, str]:
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
 STRIPE_API_KEY = os.getenv("STRIPE_API_KEY", "")
 STRIPE_PAYMENT_LINK = os.getenv("STRIPE_PAYMENT_LINK", "")
+STRIPE_TOKEN_SALT = os.getenv("STRIPE_TOKEN_SALT", "")   # keys derive from this; unset = the webhook secret (then rotating it changes every key)
 try:
     STRIPE_PLANS = {str(k): float(v) for k, v in json.loads(os.getenv("STRIPE_PLANS", "{}")).items()}
 except (ValueError, AttributeError):
@@ -11874,7 +11906,7 @@ def stripe_enabled() -> bool:
 
 
 def stripe_token(sub_id: str) -> str:
-    mac = hmac.new(STRIPE_WEBHOOK_SECRET.encode(), ("stripe-sub:" + sub_id).encode(), hashlib.sha256).digest()
+    mac = hmac.new((STRIPE_TOKEN_SALT or STRIPE_WEBHOOK_SECRET).encode(), ("stripe-sub:" + sub_id).encode(), hashlib.sha256).digest()
     return "adt_" + base64.urlsafe_b64encode(mac).decode().rstrip("=")[:32]
 
 
@@ -11883,7 +11915,7 @@ def stripe_topup(sub_id: str, usd: float) -> Dict[str, Any]:
     h = hashlib.sha256(stripe_token(sub_id).encode()).hexdigest()
     value = int(round(usd * 1e6))
     with _CREDIT_LOCK:
-        db = _load_json(CREDIT_PATH)
+        db = _load_json_strict(CREDIT_PATH)
         now = int(time.time())
         row = db.get(h) or {"bal": 0, "created": now, "calls": 0}
         row["bal"] = min(int(row.get("bal", 0)) + value, 2 * value)
@@ -11925,26 +11957,108 @@ def stripe_handle_event(raw: bytes, header: str) -> Tuple[int, Dict[str, Any]]:
         ev = json.loads(raw.decode("utf-8"))
     except ValueError:
         return 400, {"error": "bad json"}
-    if ev.get("type") != "invoice.paid":
-        return 200, {"ignored": str(ev.get("type"))}
+    etype = str(ev.get("type"))
     obj = (ev.get("data") or {}).get("object") or {}
+    if etype in ("charge.refunded", "charge.dispute.created", "charge.dispute.funds_withdrawn",
+                 "customer.subscription.deleted"):
+        return _stripe_revoke(ev, etype, obj)
+    if etype != "invoice.paid":
+        return 200, {"ignored": etype}
     pairs = list(_walk_strings(obj))
     sid = next((v for k, v in pairs if k == "subscription" and v.startswith("sub_")), "")
     price = next((v for k, v in pairs if v in STRIPE_PLANS), "")
     if not sid or not price:
         return 200, {"ignored": "no known subscription price"}
+    rec = [(ln.get("price") or {}).get("recurring") or {} for ln in ((obj.get("lines") or {}).get("data") or [])
+           if isinstance(ln, dict)]
+    if any(r and (r.get("interval") != "month" or int(r.get("interval_count") or 1) != 1) for r in rec):
+        return 200, {"ignored": "only monthly plans are supported"}   # exp is one billing month
+    try:
+        paid = int(obj.get("amount_paid") or 0)
+    except (TypeError, ValueError):
+        paid = 0
+    if paid <= 0:   # 100%-off coupon, trial or credit-note invoice: nothing was paid, nothing is granted
+        return 200, {"ignored": "invoice paid nothing"}
     eid = str(ev.get("id") or "")
-    with _CREDIT_LOCK:
-        seen = _load_json(os.path.join(DATA_DIR, "sub_events.json"))
-        if eid and eid in seen:
-            return 200, {"duplicate": eid}
-        if eid:
-            seen[eid] = int(time.time())
-            if len(seen) > 2000:
-                seen = dict(sorted(seen.items(), key=lambda kv: kv[1])[-1000:])
-            _save_json(os.path.join(DATA_DIR, "sub_events.json"), seen)
-    row = stripe_topup(sid, STRIPE_PLANS[price])
+    def grant():
+        row = stripe_topup(sid, STRIPE_PLANS[price])
+        _stripe_link(sid, [obj.get("id"), obj.get("charge")], STRIPE_PLANS[price], paid)
+        return row
+    row = _grant_once(eid, grant)
+    if row is None:
+        return 200, {"duplicate": eid}
     return 200, {"ok": True, "credit_usd": row["bal"] / 1e6}
+
+
+STRIPE_LINKS = os.path.join(DATA_DIR, "stripe_links.json")
+
+
+def _stripe_link(sub_id: str, ids: List[Any], usd: float, paid_cents: int) -> None:
+    """Remember invoice/charge id -> subscription, so a later refund or dispute can take back that period's credit."""
+    with _CREDIT_LOCK:
+        db = _load_json_strict(STRIPE_LINKS)
+        for i in ids:
+            if i:
+                db[str(i)] = {"sub": sub_id, "usd": usd, "paid": paid_cents, "t": int(time.time())}
+        if len(db) > 4000:
+            db = dict(sorted(db.items(), key=lambda kv: kv[1].get("t", 0))[-2000:])
+        _save_json(STRIPE_LINKS, db)
+
+
+def stripe_revoke_credit(sub_id: str, usd: float = 0.0, fraction: float = 1.0) -> Dict[str, Any]:
+    """Take credit back: fraction 1 = the whole balance and the key stops; less = that share of one period."""
+    h = hashlib.sha256(stripe_token(sub_id).encode()).hexdigest()
+    with _CREDIT_LOCK:
+        db = _load_json_strict(CREDIT_PATH)
+        row = db.get(h)
+        if not row:
+            return {}
+        if fraction >= 0.999:
+            row["bal"], row["exp"] = 0, int(time.time())
+        else:
+            row["bal"] = max(0, int(row.get("bal", 0)) - int(round(usd * 1e6 * fraction)))
+        _save_json(CREDIT_PATH, db)
+        return dict(row)
+
+
+def _stripe_charge_ref(charge_id: str) -> str:
+    """Invoice id of a charge, from Stripe, for disputes (the dispute object only names the charge)."""
+    auth = base64.b64encode((STRIPE_API_KEY + ":").encode()).decode()
+    req = urllib.request.Request("https://api.stripe.com/v1/charges/" + urllib.parse.quote(charge_id),
+                                 headers={"Authorization": "Basic " + auth, "User-Agent": "agent-data-desk"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return str(json.loads(r.read().decode("utf-8")).get("invoice") or "")
+    except (urllib.error.URLError, ValueError, OSError):
+        return ""
+
+
+def _stripe_revoke(ev: Dict[str, Any], etype: str, obj: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    eid = str(ev.get("id") or "")
+    if etype == "customer.subscription.deleted":
+        sid, usd, frac = str(obj.get("id") or ""), 0.0, 1.0
+    else:
+        links = _load_json_strict(STRIPE_LINKS)
+        is_dispute = etype.startswith("charge.dispute")
+        cid = str(obj.get("charge") if is_dispute else obj.get("id") or "")
+        inv = str(obj.get("invoice") or "") if not is_dispute else ""
+        link = links.get(cid) or links.get(inv)
+        if not link and cid:
+            link = links.get(_stripe_charge_ref(cid) or "-")
+        if not link:
+            return 200, {"ignored": "charge not linked to a subscription", "event": etype}
+        sid, usd = link["sub"], float(link["usd"])
+        frac = 1.0
+        if etype == "charge.refunded":
+            amount = float(obj.get("amount") or 0)
+            frac = min(1.0, float(obj.get("amount_refunded") or 0) / amount) if amount > 0 else 1.0
+    if not sid.startswith("sub_"):
+        return 200, {"ignored": "no subscription id"}
+    row = _grant_once("rev:" + eid + ":" + etype, lambda: stripe_revoke_credit(sid, usd, frac)) if eid else \
+        stripe_revoke_credit(sid, usd, frac)
+    if row is None:
+        return 200, {"duplicate": eid}
+    return 200, {"ok": True, "revoked": True, "fraction": frac, "left_usd": (row.get("bal", 0) / 1e6) if row else 0}
 
 
 def stripe_thanks_page(session_id: str) -> Tuple[int, str]:
@@ -12005,7 +12119,7 @@ def trial_take(ip: str) -> Tuple[bool, int, str]:
     iph = hashlib.sha256(("trial:" + ip).encode()).hexdigest()[:16]
     today = time.strftime("%Y-%m-%d", time.gmtime())
     with _CREDIT_LOCK:
-        db = _load_json(TRIAL_PATH)
+        db = _load_json_strict(TRIAL_PATH)
         day = db.setdefault("_day", {"d": today, "n": 0})
         if day["d"] != today:
             day.update(d=today, n=0)
@@ -12122,7 +12236,7 @@ def alert_holds(op: str, cur: Any, ref: Any) -> bool:
 
 
 def _alerts_db() -> Dict[str, Any]:
-    return _load_json(ALERTS_PATH)
+    return _load_json_strict(ALERTS_PATH)
 
 
 def alert_create(token: str, spec: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -12181,6 +12295,8 @@ def alert_poll(token: str, aid: str) -> Tuple[int, Dict[str, Any]]:
                     db[aid]["last_value"] = cur
                     _save_json(ALERTS_PATH, db)
         return 200, {"id": aid, "triggered": False, "checked_at": now, "value": cur}
+    if meta.get("stale"):   # source down: do not fire (or charge) on the last good copy; retry on the next poll
+        return 200, {"id": aid, "triggered": False, "stale": True, "note": "source temporarily unavailable, not charged"}
     ok, rem, err = credit_charge(token, int(feed["price"]))
     if not ok:
         return 402, {"id": aid, "triggered": True, "error": err, "buy_credit": "/v1/credit"}
@@ -12748,7 +12864,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(getattr(exc, "http_status", 502),
                             {"error": "Upstream feed error (nothing deducted): {}".format(str(exc)[:300]), "charged": False})
             return
-        if mode == "credit":
+        if mode == "credit" and meta.get("stale"):
+            # last good copy while the source is down: delivered, flagged, never charged (same rule as x402)
+            ok, rem, cerr = credit_charge(token, price, commit=False, path=feed["path"])
+            extra = {"credit": {"charged_usd": 0, "remaining_usd": rem / 1e6, "why": "stale answer, not charged"}}
+        elif mode == "credit":
             ok, rem, cerr = credit_charge(token, price, path=feed["path"])
             if not ok:
                 self._send_json(402, {"error": cerr, "charged": False, "buy_credit": "/v1/credit"})

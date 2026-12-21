@@ -1,0 +1,71 @@
+# agent-data-desk
+
+Data tools for AI agents: crypto market regime, token and pool risk, European power prices and package
+vulnerabilities. You pay per call, and the first answers are free.
+
+```
+pip install agent-data-desk          # free answers and prepaid tokens
+pip install "agent-data-desk[pay]"   # also pays from a wallet
+```
+
+The tools are plain typed functions, so they work in frameworks that build tools from functions.
+
+OpenAI Agents SDK:
+
+```python
+from agents import Agent, Runner, function_tool
+from agent_data_desk import get_functions
+
+agent = Agent(name="Trader", tools=[function_tool(f) for f in get_functions()])
+print(Runner.run_sync(agent, "Is this a good moment to open an ETH position?").final_output)
+```
+
+Pydantic AI:
+
+```python
+from pydantic_ai import Agent
+from agent_data_desk import get_functions
+
+agent = Agent("openai:gpt-5", tools=get_functions())
+```
+
+There are separate packages for LangChain (`langchain-agent-data-desk`) and CrewAI (`crewai-agent-data-desk`).
+
+## Tools
+
+| Tool | What it answers | Price |
+|---|---|---|
+| `crypto_market_regime` | Do market conditions favour taking risk now? | $0.02 |
+| `crypto_event_risk` | Which Fed decisions, option expiries or exploits matter? | $0.005 |
+| `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
+| `liquidity_pool_check` | Do this pool's fees cover the impermanent loss? | $0.02 |
+| `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
+| `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
+| `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
+| `list_data_feeds` | Which other feeds exist, at what price? | free |
+| `call_data_feed` | Any feed from that list | as listed |
+
+Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
+
+## Paying
+
+It works without an account or a key: the server gives each IP address 5 free answers. After that, set one of these:
+
+- `X402_PRIVATE_KEY`: the key of a small, separate wallet with a little USDC on Base. Each answer is paid over
+  [x402](https://www.x402.org). Never use your main wallet.
+- `AGENT_DATA_DESK_TOKEN`: a prepaid token. $0.50 at `/v1/credit` buys $0.60 of calls.
+
+The wallet only signs USDC payments on Base to the desk's own address, within two limits: `max_price_usd` (default 0.05) and `budget_usd` (default 1). The budget covers
+one client object, so it starts again when your program restarts. With a prepaid token, the token's balance is the budget.
+
+Failed answers are not charged. The data is not investment advice.
+
+To change the limits, or to call a feed yourself:
+
+```python
+from agent_data_desk import DataDeskClient, get_functions
+
+desk = DataDeskClient(max_price_usd=0.02, budget_usd=0.25)
+tools = get_functions(desk)
+regime = desk.get("/v1/regime", {"coin": "ETH"})["data"]
+```
