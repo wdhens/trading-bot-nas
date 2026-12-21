@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "type": "module",
+  "workspaces": ["agent-data-desk", "plugin-agent-data-desk"],
+  "scripts": {
+    "build": "npm run build -w agent-data-desk && npm run build -w plugin-agent-data-desk",
+    "test": "npm run build && node --import tsx --test agent-data-desk/test/*.test.ts plugin-agent-data-desk/test/*.test.ts"
+  },
+  "devDependencies": {
+    "@elizaos/core": "2.0.5",
+    "@types/node": "^22.0.0",
+    "ai": "^7.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

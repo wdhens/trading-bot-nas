@@ -5,3 +5,6 @@ Each folder is a small standalone agent: copy it, set `X402_PRIVATE_KEY` (a smal
 - `risk-guard`: go/no-go gate for trading bots from the crypto regime feed (~$0.02)
 - `dependency-gate`: CI check for vulnerable pinned packages (~$0.003 each)
 Licence of the examples: MIT. Catalogue: https://strawberryking.synology.me/v1/feeds
+
+
+Building with LangChain, CrewAI, the OpenAI Agents SDK, the Vercel AI SDK or elizaOS? See [`integrations`](../integrations).
