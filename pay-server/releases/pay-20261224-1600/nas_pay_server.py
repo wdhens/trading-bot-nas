@@ -5673,7 +5673,7 @@ def validate_verdict(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, st
     q = {k: (v[0] if v else "").strip() for k, v in query.items()}
     extra = set(q) - {"token", "chain", "pool", "range"}
     if extra:
-        return None, "Unknown parameter(s): " + ", ".join(sorted(extra)) + ". Use ?token=0x...&chain=base or ?pool=ETH-USDC"
+        return None, "Unknown parameter(s): " + ", ".join(sorted(extra)) + ". Use ?token=0x...&chain=bnb or ?pool=ETH-USDC"
     if "pool" in q and "token" in q:
         return None, "Use either token or pool, not both"
     if "pool" in q:
@@ -5748,16 +5748,21 @@ def verdict_price(params: Dict[str, str]) -> str:
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
-CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum", "bnb", "sui")
+CHECK_TESTED_CHAINS = ("bnb", "sui")
 # 3.119.0: a random sample shows false alarms, not missed traps, because it hardly holds any. So a new chain also has to recognise at
 # least 90% of 20 or more tokens that are known traps (tools/chain_traps.py). Results of 2026-12-22: BNB Chain 20 of 22, Sui 40 of 40.
 # TON 9 of 30, so closed. On Solana and Tron we did not find 20 traps that still trade, so nothing is proven there and they stay closed.
+# The older chains took the same test: Ethereum 26 of 31 on a fresh set, so closed. Base caught 18 of 37 before earlier buyers were asked to
+# sell; for the repaired check we found no 20 fresh traps on Base or Arbitrum, so both are closed too.
 CHECK_NOT_PROVEN = {
+    "base": "On Base our sale test missed many known traps in an earlier version. The repaired one is not proven yet, so a clean result says little here.",
+    "ethereum": "On Ethereum our sale test missed more known traps than we allow ourselves, so a clean result says little here.",
+    "arbitrum": "On Arbitrum we found too few known traps to prove that we catch them.",
     "solana": "In a random sample on Solana we gave no false alarms, but we found too few known traps to prove that we catch them.",
     "tron": "In a random sample on Tron we gave no false alarms, but we found too few known traps to prove that we catch them.",
     "ton": "On TON our own sale test missed most of the known traps we tried it on, so a clean result says little here."}
 CHECK_PROVEN = {
-    "bnb": "On BNB Chain our sale test caught 20 of 22 known traps, so it can miss some.",
+    "bnb": "On BNB Chain our sale test can miss some traps.",
     "sui": "On Sui we read which wallets the issuer has blocked. That does not show whether the issuer will block yours later."}
 # 3.119.0: the weekly accuracy run (tools/chain_accuracy.py) writes chain-status.json on the branch chain-data. A chain that fails
 # there loses its paid report within hours, and one that passes gets it, without a new release. Unreadable file = the list above.
@@ -8403,7 +8408,7 @@ def mcp_tool_verdict_sample(args: Dict) -> Dict:
                                    "reason": "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_pause, has_blacklist"},
                         "dimensions": {"contract": "elevated (admin powers)", "trading": "low", "liquidity": "low", "economic": "n/a"}},
             "decisions": ["AVOID", "INSUFFICIENT_DATA", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"],
-            "more": _upsell("/v1/verdict") + " Token ($0.02): ?token=0x...&chain=base. Pool ($0.05): ?pool=ETH-USDC. "
+            "more": _upsell("/v1/verdict") + " Token ($0.02): ?token=0x...&chain=bnb. Pool ($0.05): ?pool=ETH-USDC. "
                     "Four dimensions (contract, trading, liquidity, economic), confidence, and a not_checked list. Not advice."}
 
 
@@ -12658,25 +12663,25 @@ FEEDS: List[Dict[str, Any]] = [
      "example": {"feed": "token_risk", "chain": "base", "flags": ["upgradeable_proxy", "can_mint", "can_pause",
                  "has_blacklist"], "ownership": {"renounced": False}, "answer": {"flag_count": 4}}},
     {"path": "/v1/verdict", "key": "verdict", "ttl": 900, "tier": "premium",
-     "builder": lambda: build_verdict_token("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), "heavy": True,
+     "builder": lambda: build_verdict_token("bnb", "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82"), "heavy": True,
      "validate": only_where_tested(validate_verdict), "qbuilder": build_verdict_query, "price_fn": verdict_price,
-     "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "optional_params": {},
      "title": "Token and pool verdict in four dimensions",
      "tags": ["token verdict", "token risk", "pool verdict", "lp risk", "defi risk"],
-     "description": "One decision instead of five calls. ?token=0x...&chain=base ($0.02) or ?pool=ETH-USDC ($0.05): AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED plus four dimensions (contract, trading, liquidity, economic), confidence and a not_checked list. Direct on-chain reads only; pools add fee APR vs expected impermanent loss. Not advice.",
-     "example": {"feed": "verdict", "query": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
-                 "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.8,
-                            "reason": "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_pause"},
-                 "dimensions": {"contract": {"level": "elevated"}, "trading": {"level": "low"}, "liquidity": {"level": "low"},
+     "description": "One decision instead of five calls. ?token=0x...&chain=bnb ($0.02) or ?pool=ETH-USDC ($0.05): AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED plus four dimensions (contract, trading, liquidity, economic), confidence and a not_checked list. Direct on-chain reads only; pools add fee APR vs expected impermanent loss. Not advice.",
+     "example": {"feed": "verdict", "query": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
+                 "answer": {"subject": "token", "symbol": "Cake", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.9,
+                            "reason": "no material red flags in the checks run; context: admin powers: active_owner, can_mint"},
+                 "dimensions": {"contract": {"level": "elevated"}, "trading": {"level": "elevated"}, "liquidity": {"level": "elevated"},
                                 "economic": {"level": "n/a"}}}},
     {"path": "/v1/token-check", "key": "token_check", "ttl": 300, "tier": "premium", "heavy": True,
-     "builder": lambda: build_token_check({"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"}),
+     "builder": lambda: build_token_check({"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"}),
      "validate": only_where_tested(validate_token_risk), "qbuilder": build_token_check,
-     "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "title": "Token quick check before a trade",
      "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
-     "description": "Quick pre-trade token check, $0.005: ?token=ADDRESS&chain=base (also BNB Chain, Sui; experimental: Solana, TON, Tron). Pay with USDC on any chain we accept. Returns AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD, flags. Simulates a buy and a sale: honeypot, real taxes; on EVM chains also owner powers and liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
+     "description": "Quick pre-trade token check, $0.005: ?token=ADDRESS&chain=bnb. Only on chains where our accuracy test passed; else refused, no charge. Pay USDC on any chain. Returns AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD, flags. Simulates a buy and a sale: honeypot, real taxes; on EVM chains also owner powers and liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
      "example": {"feed": "token_check", "answer": {"decision": "CAUTION", "confidence": 0.55,
                  "reason": "liquidity: thin pool depth $8,200 (Uniswap v2)"},
                  "levels": {"contract": "low", "trading": "low", "liquidity": "elevated"}, "liquidity_usd": 8200,
@@ -13096,7 +13101,7 @@ ROUTE_NAMES_EXTRA = {"/v1/opportunity/cross-market": "Mining and GPU Power Profi
 def _verdict_kind_validator(kind: str) -> Callable:
     def val(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
         if kind == "token" and ("pool" in query or "range" in query):
-            return None, "this route grades a token: ?token=0x...&chain=base (pools: /v1/pool-verdict)"
+            return None, "this route grades a token: ?token=0x...&chain=bnb (pools: /v1/pool-verdict)"
         if kind == "pool" and "pool" not in query:
             return None, "this route grades a pool: ?pool=ETH-USDC[&chain=base][&range=10] (tokens: /v1/token-verdict)"
         return validate_verdict(query)
@@ -13107,12 +13112,12 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
     {"path": "/v1/token-verdict", "key": "token_verdict", "ttl": 900, "tier": "premium", "heavy": True,
      "builder": lambda: build_verdict_token("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
      "validate": only_where_tested(_verdict_kind_validator("token")), "qbuilder": build_verdict_query,
-     "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "title": "Token risk verdict: avoid, caution or no red flags",
      "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
-     "description": "Should I buy or route funds into this token? ?token=ADDRESS&chain=base (EVM chains, Sui; experimental: Solana, TON, Tron; pay with USDC on any chain we accept). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Simulates a buy and a sale (honeypot test, real taxes), on EVM chains also owner powers. Not advice. $0.02.",
-     "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
-                                                "confidence": 0.8}, "dimensions": {"contract": {"level": "elevated"}}}},
+     "description": "Should I buy or route funds into this token? ?token=ADDRESS&chain=bnb (only on chains where our accuracy test passed, else refused uncharged; pay USDC on any chain we accept). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Simulates a buy and a sale (honeypot test, real taxes), on EVM chains also owner powers. Not advice. $0.02.",
+     "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "Cake", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
+                                                "confidence": 0.9}, "dimensions": {"contract": {"level": "elevated"}}}},
     {"path": "/v1/pool-verdict", "key": "pool_verdict", "ttl": 900, "tier": "premium", "heavy": True,
      "builder": lambda: build_verdict_pool("ETH-USDC", "", None),
      "validate": _verdict_kind_validator("pool"), "qbuilder": build_verdict_query,
@@ -13864,11 +13869,11 @@ _TRACK_EXAMPLE = {"id": "trk_xxxxxxxxxxxxxxxxxxxxxxxx", "expires_utc": "2027-01-
                   "status_url": "https://strawberryking.synology.me/v1/token-track/status?id=trk_..."}
 TRACK_ALIASES: List[Dict[str, Any]] = [
     dict(_TRACK_COMMON, **{"path": "/v1/token-track", "key": "token_track",
-     "builder": lambda: build_track_preview({"chain": "base", "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"}),
-     "validate": only_where_tested(_track_validator), "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "builder": lambda: build_track_preview({"chain": "bnb", "token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82"}),
+     "validate": only_where_tested(_track_validator), "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "title": "Track a token for 30 days: critical on-chain alerts and daily risk verdict",
      "tags": ["token alerts", "track token", "rug pull alert", "liquidity removed alert", "contract upgrade alert"],
-     "description": "Pay once, 30 days of alerts on one EVM token: ?token=0x...&chain=base. Checked every 15 to 60 minutes for "
+     "description": "Pay once, 30 days of alerts on one EVM token: ?token=0x...&chain=bnb. Checked every 15 to 60 minutes for "
                     "contract upgrade, owner or admin change, pause, large mint, liquidity drop and stablecoin depeg, as far as "
                     "readable for that token. Plus a daily risk verdict and change log. Poll free or have alerts sent to your "
                     "https address. Unreadable tokens are refused before payment. No auto-renew. Not advice. $1.",
@@ -16443,7 +16448,7 @@ def llms_txt() -> str:
         "",
         "- Opening call of a crypto trading-agent loop: /v1/regime (decision label, confidence, evidence; ?coin=ETH).",
         "- Before a leveraged trade: /v1/crowding?coin=BTC and /v1/funding-arb?coin=BTC.",
-        "- Before buying a token (rug check on EVM chains, Solana and Sui; on Base, Ethereum, Arbitrum and Robinhood Chain a simulated buy and sale): /v1/token-check?token=0x...&chain=base ($0.005); reasons per "
+        "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now BNB Chain and Sui, elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
         "dimension: /v1/token-verdict ($0.02). Before providing liquidity: /v1/pool-verdict?pool=ETH-USDC ($0.05)." +
         (" Free short grade: MCP tool check_token_or_pool, or the page {}/check.".format(PUBLIC_BASE_URL) if CHECKER_ENABLED else ""),
         "- Cheapest hours to run a load in Europe: /v1/eu-energy?zone=NL (hourly slots ahead), /v1/nl-energy-cost.",

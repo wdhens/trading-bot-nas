@@ -97,7 +97,7 @@ class T(unittest.TestCase):
             self.assertIn("untested", tg.check_text(d))
             tg.handle_message(s, self.msg("/start rep-%s-%s" % (chain, tok), uid=9), 1000)
         self.assertEqual([m for m, p in calls if m == "sendInvoice"], [])
-        for chain in ("base", "ethereum", "arbitrum", "bnb"):
+        for chain in ("bnb",):
             d = {"decision": "CAUTION", "chain": chain, "token": "0x" + "a" * 40, "url": "u", "label": "Caution"}
             self.assertIn("Full report", str(tg.check_buttons(d)))
             self.assertNotIn("untested", tg.check_text(d))
@@ -118,10 +118,10 @@ class T(unittest.TestCase):
     def test_open_order_retried_after_restart_and_flow(self):
         s = tg.load(); calls = []
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
-        tg.handle_message(s, self.msg("/start rep-base-0x" + "a" * 40, uid=9), 1000)
+        tg.handle_message(s, self.msg("/start rep-bnb-0x" + "a" * 40, uid=9), 1000)
         inv = [p for m, p in calls if m == "sendInvoice"][0]
         self.assertEqual((inv["currency"], inv["prices"][0]["amount"], inv["provider_token"]), ("XTR", tg.REPORT_PRICE, ""))
-        tg.handle_message(s, self.msg("/start rep-base-bad;rm", uid=9), 1001)
+        tg.handle_message(s, self.msg("/start rep-bnb-bad;rm", uid=9), 1001)
         self.assertEqual(len([1 for m, p in calls if m == "sendInvoice"]), 1)
         got = []
         class P:

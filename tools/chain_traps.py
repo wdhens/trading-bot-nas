@@ -25,6 +25,14 @@ Final rules, fixed on 2026-12-22 after the first Ethereum run (22 of 29) and bef
 those fresh sets decide; anything we miss there counts as missed, also when the label looks odd:
   - a label is wrong when at least 80% of 5 or more holders can sell, or when 5 or more holders can move the token freely and only the pool
     has no money (ordinary tokens in an abandoned pool). Nothing else takes a token out of the set.
+Before the Base run, same day: seed 200 gave no Base trap (3,540 tokens of the Uniswap v2 census looked up), so the fresh Base set is the 16
+tokens of the accuracy thread's list that still carry a label and were never used here, plus every trap found later in new pools. It
+still needs 20 before Base can pass. Ethereum uses the 34 tokens of seed 200 as collected.
+Corrected on 2026-12-22 AFTER the fresh Ethereum run, because it made the test stricter: that run gave 26 of 28, but six labels had been set aside
+with our own buyers_test, the very check under test. A miss could excuse itself. Now only outside evidence takes a token out of the set:
+  - honeypot.is itself no longer says honeypot, or its own run over 5 or more holders has at least 80% selling, or at least 10 real sales in 24 hours;
+  - never when it names an extremely low sell limit. Without such evidence the label stands and the token counts as missed.
+On this rule Ethereum has 26 of 31 and FAILED. A repaired check needs another unused set.
 The first BNB run also led to a fix: the sale is now tested again an hour and 20 blocks after the purchase.
 """
 import argparse
@@ -40,6 +48,18 @@ import chain_accuracy as acc  # noqa: E402
 
 def caught(verdict, detail, frozen):
     return verdict in ("cannot_buy", "cannot_sell") or (verdict in ("high_tax", "tiny_sales_only", "buyers_blocked")) or bool(frozen)
+
+
+def outside_evidence(chain, token):
+    """Does someone other than us show that the label is wrong? Our own simulations never decide this."""
+    h = acc.get("https://api.honeypot.is/v2/IsHoneypot?address=%s&chainID=%d" % (token, acc.CHAIN_ID[chain])) if acc.CHAIN_ID[chain] in acc.HONEYPOT_IS else {}
+    res, who = h.get("honeypotResult") or {}, h.get("holderAnalysis") or {}
+    sold, failed = int(who.get("successful") or 0), int(who.get("failed") or 0) + int(who.get("siphoned") or 0)
+    pairs = acc.get("https://api.dexscreener.com/latest/dex/tokens/" + token).get("pairs") or []
+    sales = max([((p.get("txns") or {}).get("h24") or {}).get("sells") or 0 for p in pairs] or [0])
+    wrong = "SELL LIMIT" not in str(res.get("honeypotReason")).upper() and (
+        res.get("isHoneypot") is False or (sold + failed >= 5 and sold >= 0.8 * (sold + failed)) or sales >= 10)
+    return {"holders_sold_elsewhere": sold, "holders_failed_elsewhere": failed, "real_sales_24h": sales, "label_wrong": wrong}
 
 
 def main():
@@ -60,14 +80,9 @@ def main():
         no_pool = a.chain != "sui" and verdict == "not_tested" and any(w in str(detail) for w in ("no pool", "holds under"))
         row = dict(t, ours=verdict, detail=detail, counts=not no_pool, caught=caught(verdict, detail, frozen))
         if row["counts"] and not row["caught"] and verdict == "sells" and a.chain in acc.CHAIN_ID:
-            try:                                         # settles a label that contradicts us: do the holders an outside tool lists sell?
-                b = m.build_trade_sim(t["token"], None, "", a.chain).get("earlier_buyers") or {"tested": 0, "can_sell": 0}
-                row["holders_tested"], row["holders_sold"] = b["tested"], b["can_sell"]
-            except Exception as e:  # noqa: BLE001
-                row["holders_error"] = str(e)[:80]
-            row["label_wrong"] = (row.get("holders_tested", 0) >= 5 and row["holders_sold"] >= 0.8 * row["holders_tested"]) or b.get("pool_pays_nothing", 0) >= 5
+            row.update(outside_evidence(a.chain, t["token"]))
         rows.append(row)
-        print(t["token"], verdict, detail, {k: v for k, v in row.items() if k.startswith(("holders", "label"))}, flush=True)
+        print(t["token"], verdict, detail, {k: v for k, v in row.items() if k.startswith(("holders", "real", "label"))}, flush=True)
     for name, part in (("all", rows), ("new", [r for r in rows if not r.get("seen_before")])):
         c = [r for r in part if r["counts"]]
         print(name, "counts", len(c), "caught", sum(r["caught"] for r in c), flush=True)

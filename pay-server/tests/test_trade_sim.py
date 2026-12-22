@@ -199,6 +199,42 @@ class TradeSimTest(unittest.TestCase):
         self.assertNotIn("your_sale_after_owner_pulls_liquidity_pct", x)
 
 
+class EarlierBuyers(unittest.TestCase):
+    BASE = {"venue": "Uniswap v2", "size": "0.005 ETH", "buy_ok": True, "sell_ok": True, "buy_tax_pct": 0.0, "sell_tax_pct": 0.0, "round_trip_loss_pct": 1.0}
+
+    def level(self, **b):
+        d = m.sim_trading_dim(dict(self.BASE, earlier_buyers=dict({"tested": 0, "can_sell": 0, "pool_pays_nothing": 0}, **b)))
+        return d["level"], d["why"]
+
+    def test_levels(self):
+        self.assertEqual(self.level(tested=40, can_sell=8)[0], "critical")
+        self.assertIn("8 of 40 earlier buyers", self.level(tested=40, can_sell=8)[1])
+        self.assertEqual(self.level(tested=40, can_sell=31)[0], "elevated")
+        self.assertEqual(self.level(tested=40, can_sell=40)[0], "low")
+        self.assertEqual(self.level(tested=4, can_sell=0)[0], "low")          # too few to say anything
+        self.assertEqual(self.level(pool_pays_nothing=40)[0], "elevated")
+
+    def test_counting(self):
+        buyers = ["0x" + "7%d" % i * 20 for i in range(8)]                     # 0-2 can sell, 3-5 are blocked, 6-7 meet an empty pool
+        ok, no = {"status": "0x1", "returnData": "0x" + U(10 ** 9)}, {"status": "0x0", "returnData": "0x"}
+
+        class S:
+            chain, token, at = "base", T, {"weth": "0x" + "44" * 20, m.SIM_ROUTER_KEY["Uniswap v2"]: "0x" + "55" * 20}
+            call = staticmethod(lambda to, data, frm=None: (data[:8], frm))
+            swap = staticmethod(lambda p, a, b, n, who=None: ("swap", who, n))
+
+            def run(self, blocks):
+                out = []
+                for c in blocks[0]["calls"]:
+                    i = buyers.index(c[1]) if c[1] else 0
+                    if c[0] == "swap":
+                        assert c[2] == 50                                     # never more than a twentieth of our own purchase
+                    out.append(ok if c[0] in ("70a08231", "095ea7b3") or (c[0] == "swap" and i < 3) or (c[0] == "a9059cbb" and (i < 3 or i > 5)) else no)
+                return [{"calls": out}]
+        with mock.patch.object(m, "recent_buyers", return_value=buyers + [POOL]):
+            self.assertEqual(m.buyers_test(S(), {"venue": "Uniswap v2", "pool": POOL, "quote": "weth"}, 1000), {"tested": 6, "can_sell": 3, "pool_pays_nothing": 2})
+
+
 class CodeFamilyTest(unittest.TestCase):
     BODY = "6080604052" + "5b" * 200
 

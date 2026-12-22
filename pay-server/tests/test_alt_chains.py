@@ -308,7 +308,7 @@ class NameInsteadOfAddress(unittest.TestCase):
 class ChainSwitch(unittest.TestCase):
     def test_status_file_wins_over_the_list(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": False, "tron": True}, "busy": False}):
-            self.assertEqual([m.chain_tested(c) for c in ("base", "bnb", "tron", "polygon")], [True, False, True, False])
+            self.assertEqual([m.chain_tested(c) for c in ("sui", "bnb", "tron", "polygon")], [True, False, True, False])
 
     def test_bad_file_changes_nothing(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": 1.0, "chains": {"bnb": False}, "busy": True}), mock.patch.object(m, "_http_get_json", return_value={"chains": {"BAD!": {"paid_report": True}, "sui": {"paid_report": "yes"}}}):
@@ -326,13 +326,13 @@ class OnlySellWhereTested(unittest.TestCase):
 
     def test_page_and_json(self):
         box = m.pay_box("/x", "0.02")[:30]
-        for chain, tok in (("base", "0x" + "ab" * 20), ("ethereum", "0x" + "ab" * 20), ("arbitrum", "0x" + "ab" * 20), ("bnb", "0x" + "ab" * 20), ("sui", "0x2::sui::SUI")):
+        for chain, tok in (("bnb", "0x" + "ab" * 20), ("sui", "0x2::sui::SUI")):
             html, d = self.page(chain, tok)
             self.assertIn(box, html)
             self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertTrue(d["accuracy_tested"])
             self.assertEqual(d.get("accuracy_note") or "", m.CHECK_PROVEN.get(chain, ""))
-        for chain, tok in (("solana", BONK), ("ton", "EQ" + "A" * 46)):        # few false alarms, but traps not proven: free only
+        for chain, tok in (("solana", BONK), ("ton", "EQ" + "A" * 46), ("base", "0x" + "ab" * 20), ("ethereum", "0x" + "ab" * 20), ("arbitrum", "0x" + "ab" * 20)):        # few false alarms, but traps not proven: free only
             html, d = self.page(chain, tok)
             self.assertNotIn(box, html)
             self.assertIn(m.CHECK_NOT_PROVEN[chain], html)
@@ -342,6 +342,21 @@ class OnlySellWhereTested(unittest.TestCase):
             self.assertNotIn(box, html)
             self.assertIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertFalse(d["accuracy_tested"])
+
+    def test_paid_api_refuses_before_any_price(self):
+        tok, sent = "0x" + "ab" * 20, []
+        h = mock.Mock(headers={}, _send_json=lambda code, body, *a: sent.append((code, body)))
+        for path in ("/v1/verdict", "/v1/token-check", "/v1/token-verdict", "/v1/token-track"):
+            if path not in m.FEEDS_BY_PATH:
+                continue
+            for chain in ("base", "ethereum", "arbitrum", "polygon"):
+                h.path = "%s?token=%s&chain=%s" % (path, tok, chain)
+                m.Handler._handle_paid_feed(h, m.FEEDS_BY_PATH[path])
+                code, body = sent.pop()
+                self.assertEqual((code, body["charged"]), (422, False))
+                self.assertTrue(body["free_check"].endswith("/check/token/%s/%s" % (chain, tok)))
+                self.assertNotIn("accepts", body)
+        h._payment_required.assert_not_called()
 
     def test_unconfirmed_findings_are_gone(self):
         res = m.census_results()

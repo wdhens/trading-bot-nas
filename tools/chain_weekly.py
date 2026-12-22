@@ -6,6 +6,8 @@
    and opens or closes the paid report per chain. Rules, fixed on 2026-12-22:
      - an open chain closes when two samples in a row fail; a closed chain opens when two samples in a row pass
      - a chain also has to recognise its known traps (tools/chain_traps.py): failing closes it, and without a result it cannot open
+     - only chains in START_OPEN can open again. The trap set on disk was already used, so it can show that a check got worse, never
+       that a repaired one is good: that takes a fresh set and a new release
      - a run without an answer (node down, nothing tested) changes nothing
 2. Scores candidate chains and writes CHAINS.md. Every row holds: what trades there per day (DefiLlama), whether a free node simulates a sale,
    and whether buyers there can already pay us. A chain is worth adding from $25M a day; adding one is a row in SIM_CHAINS and SIM_RPCS.
@@ -19,8 +21,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHAINS = {"base": 150, "ethereum": 150, "arbitrum": 120, "bnb": 200, "polygon": 120, "optimism": 100, "solana": 160, "tron": 100, "ton": 100, "sui": 120}
-START_OPEN = ("base", "ethereum", "arbitrum", "bnb", "sui")          # as in CHECK_TESTED_CHAINS; only used while there is no file yet
-OLD_CHAINS = ("base", "ethereum", "arbitrum")
+START_OPEN = ("bnb", "sui")          # as in CHECK_TESTED_CHAINS; only used while there is no file yet
 PAYABLE = {"Base", "Polygon", "Arbitrum", "Avalanche", "Solana"}      # chains we take USDC on
 WORTH_USD_DAY = 25e6
 # free public nodes to try: chain name at DefiLlama -> address of the node
@@ -56,9 +57,7 @@ def run(chain, n, seed, folder):
 
 def traps(chain, folder):
     """Do we still recognise the known traps? True, False, or None when there is no answer (too few of them left, or a node was down).
-    Only chains added since 2026-12-22 need this; Base, Ethereum and Arbitrum have their own test set."""
-    if chain in OLD_CHAINS:
-        return True
+    Every chain needs this, Base, Ethereum and Arbitrum too."""
     if not os.path.exists(os.path.join(HERE, "traps", chain + ".json")):
         return False
     out = os.path.join(folder, "last-traps-{}.json".format(chain))
@@ -121,7 +120,7 @@ def main(folder):
             second, res = run(chain, n, 1001 + 2 * week, folder)
         now = decide(was, first, second)
         caught = traps(chain, folder)
-        if caught is False or (caught is None and not was):      # never open a chain on "few false alarms" alone
+        if caught is False or (not was and (caught is None or chain not in START_OPEN)):      # never open on "few false alarms" or a used set
             now = False
         new[chain] = {"paid_report": now, "checked": day, "runs": [first, second], "known_traps_caught": caught, "changed": day if now != was else (old.get(chain) or {}).get("changed"),
                       "sample": res.get("sample"), "tested": res.get("tested"), "checks": res.get("checks"), "error": res.get("error")}
