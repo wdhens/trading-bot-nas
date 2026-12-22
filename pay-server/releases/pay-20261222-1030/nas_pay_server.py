@@ -84,7 +84,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.99.2"
+VERSION = "3.100.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -4675,7 +4675,28 @@ def build_verdict_query(params: Dict[str, str]) -> Dict[str, Any]:
     if "pool" in params:
         return build_verdict_pool(params["pool"], params.get("chain", ""),
                                   float(params["range"]) if params.get("range") else None)
-    return build_verdict_token(params["chain"], params["token"])
+    return _cached("verdict:token:{}:{}".format(params["chain"], params["token"]), 300,
+                   lambda: build_verdict_token(params["chain"], params["token"]))[0]
+
+
+def build_token_check(params: Dict[str, str]) -> Dict[str, Any]:
+    """3.100.0 $0.005 pre-trade quick check: the verdict engine's answer, compacted. Shares a 5-minute cache with
+    /v1/token-verdict, so one call before every trade costs no extra upstream reads."""
+    v = build_verdict_query({"token": params["token"], "chain": params["chain"]})
+    f = v.get("factors") or {}
+    dims = v.get("dimensions") or {}
+    a = v.get("answer") or {}
+    return {"feed": "token_check", "query": v.get("query"),
+            "answer": {"decision": a.get("decision"), "confidence": a.get("confidence"),
+                       "reason": (a.get("reason") or "")[:240]},
+            "levels": {k: (dims.get(k) or {}).get("level") for k in ("contract", "trading", "liquidity")},
+            "liquidity_usd": f.get("pool_depth_usd"), "flags": f.get("flags"),
+            "recognized_protocol_reserve": a.get("recognized_protocol_reserve"), "peg": f.get("peg_label"),
+            "not_run": ["buy/sell simulation", "liquidity on Aerodrome, Uniswap v2 and other venues", "holders"],
+            "upgrade": {"path": "/v1/token-verdict", "adds": "four dimensions with reasons, owner type, not_checked list, sources"},
+            "as_of": v.get("as_of"),
+            "note": "Quick pre-trade screen from on-chain reads; decisions AVOID, CAUTION, INSUFFICIENT_DATA or "
+                    "NO_MATERIAL_RED_FLAGS_DETECTED. Not a safety guarantee and not advice."}
 
 
 def verdict_price(params: Dict[str, str]) -> str:
@@ -8859,6 +8880,16 @@ FEEDS: List[Dict[str, Any]] = [
                             "reason": "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_pause"},
                  "dimensions": {"contract": {"level": "elevated"}, "trading": {"level": "low"}, "liquidity": {"level": "low"},
                                 "economic": {"level": "n/a"}}}},
+    {"path": "/v1/token-check", "key": "token_check", "ttl": 300, "tier": "premium", "heavy": True,
+     "builder": lambda: build_token_check({"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"}),
+     "validate": validate_token_risk, "qbuilder": build_token_check,
+     "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "title": "Token quick check before a trade",
+     "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
+     "description": "Quick pre-trade token check, $0.005: ?token=0x...&chain=base. Short answer in one call: AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD and contract flags. Direct on-chain reads, cached 5 minutes so you can call it before every trade. No buy/sell simulation yet (stated). Upgrade: /v1/token-verdict. Not advice.",
+     "example": {"feed": "token_check", "answer": {"decision": "CAUTION", "confidence": 0.55,
+                 "reason": "liquidity: thin pool depth $8,200 (Uniswap v3 only)"},
+                 "levels": {"contract": "low", "trading": "not_tested", "liquidity": "elevated"}, "liquidity_usd": 8200}},
     {"path": "/v1/funding-history", "key": "funding_history", "ttl": 3600, "tier": "premium",
      "builder": lambda: build_funding_history("BTC", 365), "validate": validate_funding_history,
      "qbuilder": lambda p: build_funding_history(p["coin"], int(p["days"])), "optional_params": {"coin": "BTC", "days": "365"},
@@ -9286,7 +9317,7 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
      "validate": _verdict_kind_validator("token"), "qbuilder": build_verdict_query,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token risk verdict: avoid, caution or no red flags",
-     "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot check", "token security grade"],
+     "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
      "description": "Should I buy or route funds into this token? ?token=0x...&chain=base (Ethereum, Base, Arbitrum, Polygon and more). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Direct on-chain reads; no buy/sell simulation yet, stated in every answer. Not advice. $0.02.",
      "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
                                                 "confidence": 0.8}, "dimensions": {"contract": {"level": "elevated"}}}},
@@ -9553,7 +9584,7 @@ _TIER_PRICE = {"basic": PRICE_USDC_ATOMIC, "premium": PREMIUM_PRICE_USDC_ATOMIC,
 # Evaluate on 2026-12-17 with /v1/stats conversion_by_path. Revert = remove the entry below.
 # 3.26.0: /v1/yields $0.01 -> $0.005 (Bazaar median for yields $0.005). Evaluate 2027-01-04 on revenue per 1,000 quotes.
 PRICE_OVERRIDE: Dict[str, int] = {"/v1/discoverability-checklist": int(os.getenv("CHECKLIST_PRICE_ATOMIC", "2000000")),
-                                  "/v1/yields": 5000, "/v1/verdict": 20000, "/v1/token-verdict": 20000, "/v1/pool-verdict": 50000, "/v1/token-track": int(os.getenv("TRACK_PRICE_ATOMIC", "1000000")), "/v1/credit": int(os.getenv("CREDIT_PRICE_ATOMIC", "500000")),
+                                  "/v1/yields": 5000, "/v1/verdict": 20000, "/v1/token-check": 5000, "/v1/token-verdict": 20000, "/v1/pool-verdict": 50000, "/v1/token-track": int(os.getenv("TRACK_PRICE_ATOMIC", "1000000")), "/v1/credit": int(os.getenv("CREDIT_PRICE_ATOMIC", "500000")),
                                   "/v1/pass": int(os.getenv("PASS_PRICE_ATOMIC", "5000000")), **ALIAS_PRICES}
 # Cost floor (person's rule 2026-12-04): every paid answer must cover its own cost with margin.
 # Cost per call = facilitator fee (CDP $0.001/tx after 1,000 tx a month) + any model/cloud cost the feed declares
@@ -10334,7 +10365,6 @@ def public_stats() -> Dict[str, Any]:
                 "history_archive": archive_summary(),
                 "mcp_tool_calls": dict(_MCP_CALLS),
                 "free_page_hits": dict(_FREE_HITS),
-                "src_hits": {k: {r: list(v) for r, v in rows.items()} for k, rows in _SRC_HITS.items()},
                 "home_readings": home_readings_summary(),
                 "discovery_doc_reads": {k: dict(v) for k, v in _DOC_READS.items()},
                 "note": ("quotes = unpaid 402 answers (agents and crawlers checking the price). own_wallet_sales are payments "
@@ -10515,6 +10545,7 @@ ROUTE_NAMES = {
     "/v1/brief": "Crypto Market Brief",
     "/v1/token-risk": "Token Risk Flags EVM",
     "/v1/verdict": "Token and Pool Risk Verdict",
+    "/v1/token-check": "Token Quick Check Pre-Trade",
     "/v1/token-verdict": "Token Risk Verdict",
     "/v1/token-track": "Token Tracking 30 Days",
     "/v1/pool-verdict": "LP Pool Risk Verdict",
@@ -10529,7 +10560,8 @@ ROUTE_NAMES = {
 }
 ROUTE_NAMES.update(ROUTE_NAMES_EXTRA)
 SEARCH_TAGS = {
-    "/v1/token-verdict": ["token risk verdict", "is this token safe", "rug check", "honeypot check", "token security grade"],
+    "/v1/token-check": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
+    "/v1/token-verdict": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
     "/v1/pool-verdict": ["lp pool verdict", "should i provide liquidity", "defi pool risk", "uniswap pool risk", "impermanent loss"],
     "/v1/verdict": ["token verdict", "pool verdict", "defi risk grade", "rug check", "lp risk"],
     "/v1/battery-report": ["home battery", "thuisbatterij", "net metering netherlands", "saldering", "battery payback"],
@@ -11175,35 +11207,6 @@ MCP_TOOLS = [
 MCP_BY_NAME = {t["name"]: t for t in MCP_TOOLS}
 _MCP_CALLS: Dict[str, int] = {}
 _FREE_HITS: Dict[str, int] = {}
-
-# 3.99.2: channel source tags. A link like /check?src=x counts one visit for source "x" on route "/check" in
-# /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most 40 distinct
-# tags and 40 routes per tag (extra ones are dropped, never an error). No IP or user data is stored. Tags in use:
-# ops/LINKS.json in the project files (x, news, hf, ha, gh, dev, forum, dir, skill, plugin).
-_SRC_HITS: Dict[str, Dict[str, list]] = {}
-_SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
-
-
-def count_src(raw_path: str, user_agent) -> None:
-    if "src=" not in raw_path:
-        return
-    try:
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw_path).query)
-        src = ((qs.get("src") or [""])[0]).strip().lower()
-        if not _SRC_RE.match(src):
-            return
-        segs = urllib.parse.urlparse(raw_path).path.rstrip("/").split("/")
-        route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
-        bot = client_family(user_agent).startswith("bot:")
-        with _STATS_LOCK:
-            if src not in _SRC_HITS and len(_SRC_HITS) >= 40:
-                return
-            rows = _SRC_HITS.setdefault(src, {})
-            if route not in rows and len(rows) >= 40:
-                return
-            rows.setdefault(route, [0, 0])[1 if bot else 0] += 1
-    except Exception:  # noqa: BLE001 - tags must never break a request
-        return
 _DOC_READS: Dict[str, Dict[str, int]] = {}   # 3.40.0: reads of discovery docs by client kind (in memory)
 DISCOVERY_DOCS = {"/llms.txt", "/openapi.json", "/.well-known/x402", "/.well-known/agent-card.json",
                   "/.well-known/agent.json", "/skill.md", "/v1/feeds", "/discoverability", "/mcp"}   # 3.39.0: free teaser pages (in memory, resets on restart)
@@ -11658,7 +11661,7 @@ FEED_SOURCES: Dict[str, List[str]] = {
     "lending_rates": [_SRC_ONCHAIN], "aave_market": [_SRC_ONCHAIN], "liquidation_distance": [_SRC_ONCHAIN],
     "impermanent_loss": [_SRC_ONCHAIN + "; Binance daily closes for volatility"],
     "park_usd": [_SRC_ONCHAIN, "Lighter and Hyperliquid public APIs"],
-    "token_risk": [_SRC_ONCHAIN], "verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "token_verdict": [_SRC_ONCHAIN], "pool_verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "eth_staking": [_SRC_ONCHAIN], "wallet_health": [_SRC_ONCHAIN],
+    "token_risk": [_SRC_ONCHAIN], "verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "token_verdict": [_SRC_ONCHAIN], "token_check": [_SRC_ONCHAIN], "pool_verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "eth_staking": [_SRC_ONCHAIN], "wallet_health": [_SRC_ONCHAIN],
     "aerodrome_pool": [_SRC_ONCHAIN + "; Binance daily closes for volatility"],
     "liquidation_levels": ["Binance, Bybit and OKX public open interest, derived and aggregated (model estimate)"],
     "liquidations": ["Binance, Bybit and OKX public liquidation streams, totals only"],
@@ -13143,7 +13146,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
-        count_src(self.path, self.headers.get("User-Agent"))
         if path in DISCOVERY_DOCS:
             fam = client_family(self.headers.get("User-Agent"))
             with _STATS_LOCK:

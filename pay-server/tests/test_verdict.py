@@ -153,3 +153,34 @@ class Logger(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuickCheck(unittest.TestCase):
+    def test_registered_cheap_and_validated(self):
+        f = m.FEEDS_BY_PATH.get("/v1/token-check")
+        if f is None:
+            return  # heavy feeds disabled by env
+        self.assertEqual(int(m.PRICE_OVERRIDE["/v1/token-check"]), 5000)
+        self.assertGreaterEqual(5000, m.feed_cost_floor(f) * 1e6)
+        self.assertLessEqual(len(f["description"]), 520)
+        self.assertLessEqual(len(m.ROUTE_NAMES["/v1/token-check"]), 32)
+        self.assertEqual(len(f["tags"]), 5)
+        self.assertIsNone(f["validate"]({})[0])
+        self.assertIsNotNone(f["validate"]({"token": [A], "chain": ["base"]})[0])
+
+    def test_compact_answer_from_verdict(self):
+        fake = {"query": {"token": A, "chain": "base"}, "as_of": 1,
+                "answer": {"decision": "CAUTION", "confidence": 0.55, "reason": "liquidity: thin", "recognized_protocol_reserve": False},
+                "dimensions": {"contract": {"level": "low"}, "trading": {"level": "not_tested"}, "liquidity": {"level": "elevated"}},
+                "factors": {"flags": ["active_owner"], "pool_depth_usd": 8200, "peg_label": None}}
+        old = m.build_verdict_query
+        try:
+            m.build_verdict_query = lambda p: fake
+            out = m.build_token_check({"token": A, "chain": "base"})
+        finally:
+            m.build_verdict_query = old
+        self.assertEqual(out["answer"]["decision"], "CAUTION")
+        self.assertEqual(out["levels"]["liquidity"], "elevated")
+        self.assertEqual(out["liquidity_usd"], 8200)
+        self.assertIn("buy/sell simulation", out["not_run"])
+        self.assertEqual(out["upgrade"]["path"], "/v1/token-verdict")
