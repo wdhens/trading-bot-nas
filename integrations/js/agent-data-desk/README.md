@@ -8,14 +8,14 @@ npm install agent-data-desk ai
 ```
 
 ```ts
-import { generateText, stepCountIs } from "ai";
+import { generateText, isStepCount } from "ai";
 import { dataDeskTools } from "agent-data-desk";
 
 const { text } = await generateText({
   model: "openai/gpt-5",
   prompt: "Is this a good moment to open an ETH position?",
   tools: dataDeskTools(),
-  stopWhen: stepCountIs(5),
+  stopWhen: isStepCount(5),
 });
 ```
 

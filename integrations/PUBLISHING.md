@@ -24,9 +24,10 @@
 
 ## Listings, after the packages are live
 
-- LangChain: file an "Integration listing" issue on `langchain-ai/docs`. They do not take pull requests for this.
-  Name `Agent Data Desk`, language Python, component Tools, package `langchain-agent-data-desk`.
-- Vercel AI SDK: add an entry to `content/tools-registry/registry.ts` in `vercel/ai` with a pull request.
-- elizaOS: add the plugin to `elizaos-plugins/registry` with a pull request. It asks for a 400x400 `logo.jpg` and a
-  1280x640 `banner.jpg`.
+- LangChain: file the "Integration listing" issue form on `langchain-ai/docs`. They do not take pull requests for this.
+- Vercel AI SDK: add an entry to `content/tools-registry/registry.ts` in `vercel/ai` with a pull request titled
+  `feat(tools-registry): add agent-data-desk`.
+- elizaOS: agents recognise npm packages with the keyword `elizaos`, so the plugin can be found without a listing. The old
+  `elizaos-plugins/registry` is archived. For the curated list, follow the current registry guide in `elizaOS/eliza`.
+  Unscoped community plugins are named `elizaos-plugin-*`. The logo and banner are in the package's `images` folder.
 - CrewAI: no list to join. People find tools on PyPI by the `crewai-` prefix.

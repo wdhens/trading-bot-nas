@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { generateText, stepCountIs } from "ai";
+import { generateText, isStepCount } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { DataDeskClient, type DataDeskOptions, dataDeskTools, toolDefinitions } from "../src/index.js";
 
@@ -139,7 +139,7 @@ test("runs inside the AI SDK", async () => {
           }
         : { content: [{ type: "text", text: "done" }], finishReason: { unified: "stop" }, usage, warnings: [] }) as never,
   });
-  const result = await generateText({ model, prompt: "x", tools: dataDeskTools(client), stopWhen: stepCountIs(2) });
+  const result = await generateText({ model, prompt: "x", tools: dataDeskTools(client), stopWhen: isStepCount(2) });
   assert.equal(result.text, "done");
   assert.equal(calls[0]?.url.search, "?coin=ETH");
 });
