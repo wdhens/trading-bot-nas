@@ -5638,7 +5638,7 @@ def verdict_price(params: Dict[str, str]) -> str:
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
-CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum", "bnb", "solana", "tron", "ton", "sui")
+CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum")
 # 3.119.0: the samples of 2026-12-22 on these chains (solana 125 tokens, tron 250, ton 79, sui 145) gave no false alarm, but they held no
 # token that cannot be sold either. So we know that a clean result is not an error, and less about how many traps we would miss.
 CHECK_FEW_TRAPS = ("solana", "tron", "ton", "sui")
