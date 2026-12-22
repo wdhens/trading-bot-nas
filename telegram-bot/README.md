@@ -12,6 +12,8 @@ Free token checks for chats, and paid data alerts. Runs on the NAS, started by `
   payment method Telegram allows for digital goods in bots. Payout: Stars -> TON via Fragment (min 1,000 Stars, ~21 day hold) to the owner's TON wallet.
 - Free teaser: optional channel (`TG_FREE_CHANNEL`) gets alerts after a 60 min delay plus the digest.
 - Env: `TELEGRAM_BOT_TOKEN` (required), `TG_FREE_CHANNEL`, `TG_ADMIN_ID` (payment pings, `/stats`), `TG_PRICE_STARS`, `TG_TRIAL_DAYS`, `TG_FREE_DELAY_MIN`.
+- From outside: `/health` of the pay server shows `telegram_bot` (running, name, inline on or off, groups, checks; no ids). The bot writes it
+  to `status.json`. `error: conflict` means a second program reads the same bot token. `/check` links the bot while it runs.
 - State: `telegram-bot/state.json`, `payments.jsonl`, `bot.log` next to pay_tick.py. Stores only Telegram ids and expiry.
 - Data alerts only, no advice wording. Park rule: no paying subscriber 8 weeks after go-live (stop the task env var).
 - Launch test: 10 groups or 100 checks by others within 4 weeks of going live; otherwise no more building for chat users.

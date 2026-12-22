@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DIR = os.environ.get("TG_BOT_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot")
 STATE_F = os.path.join(DIR, "state.json")
+STATUS_F = os.path.join(DIR, "status.json")      # counts only, read by the pay server for /health and the link on /check
 LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
 CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
@@ -235,6 +236,23 @@ def free_channel_flush(s, t=None):
 
 
 _BOTNAME = []
+_ME = {}
+
+
+def write_status(s, error=""):
+    """What the owner can see from outside: is the bot alive, how much is it used. No ids, no addresses, no payments."""
+    if not _ME:
+        try:
+            _ME.update(api("getMe"))
+        except Exception:  # noqa: BLE001
+            pass
+    st = s["stats"]
+    d = {"t": now(), "username": _ME.get("username"), "inline": bool(_ME.get("supports_inline_queries")), "groups": len(s["groups"]),
+         "checks": st.get("checks", 0), "inline_checks": st.get("inline", 0), "chats": len(s["users"]),
+         "error": "conflict" if "onflict" in error else "error" if error else ""}
+    with open(STATUS_F + ".tmp", "w") as f:
+        json.dump(d, f)
+    os.replace(STATUS_F + ".tmp", STATUS_F)
 
 
 def BOTNAME():
@@ -642,8 +660,13 @@ def main():
             watch_schedule(s, t)
             free_channel_flush(s, t)
             save(s)
+            write_status(s)
         except Exception as e:  # keep running; the watchdog restarts us if we die
             print("loop error: %s" % str(e)[:160])
+            try:
+                write_status(s, str(e))
+            except OSError:
+                pass
             time.sleep(10)
 
 

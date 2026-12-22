@@ -160,6 +160,21 @@ class Page(unittest.TestCase):
         self.assertEqual((code, d["decision"], d["chain"], d["token"], d["trade"]), (200, "CAUTION", "solana", BONK, None))
         self.assertIn("/check/card/caution.png", m.checker_result_page(summ))
 
+    def test_telegram_status(self):
+        with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(tempfile.mkdtemp(), "status.json")):
+            self.assertEqual((m.telegram_status()["running"], m.telegram_card()), (False, ""))
+            d = {"t": 1000, "username": "DeskBot", "inline": True, "groups": 2, "checks": 5, "error": ""}
+            for change, running in (({}, True), ({"error": "conflict"}, False), ({"t": 1}, False)):
+                with open(m.TG_STATUS_PATH, "w") as f:
+                    json.dump(dict(d, **change), f)
+                self.assertEqual(m.telegram_status(1010)["running"], running)
+            with open(m.TG_STATUS_PATH, "w") as f:
+                json.dump(dict(d, t=m.time.time()), f)
+            self.assertIn("https://t.me/DeskBot", m.checker_home_page([]))
+            with open(m.TG_STATUS_PATH, "w") as f:
+                json.dump(dict(d, t=m.time.time(), username='x"><script>'), f)
+            self.assertNotIn("In Telegram", m.checker_home_page([]))
+
     def test_loan_view(self):
         res = {"answer": {"label": "caution", "health_factor": 1.2}, "as_of": 1, "markets_failed": [],
                "positions": {"base": {"collateral_fall_to_liquidation_pct": 9.0}, "gnosis": {"collateral_fall_to_liquidation_pct": 30.0}},
