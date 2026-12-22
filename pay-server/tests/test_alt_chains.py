@@ -279,7 +279,7 @@ class NameInsteadOfAddress(unittest.TestCase):
 class ChainSwitch(unittest.TestCase):
     def test_status_file_wins_over_the_list(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": False, "tron": True}, "busy": False}):
-            self.assertEqual([m.chain_tested(c) for c in ("base", "bnb", "tron", "sui")], [True, False, True, False])
+            self.assertEqual([m.chain_tested(c) for c in ("base", "bnb", "tron", "polygon")], [True, False, True, False])
 
     def test_bad_file_changes_nothing(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": 1.0, "chains": {"bnb": False}, "busy": True}), mock.patch.object(m, "_http_get_json", return_value={"chains": {"BAD!": {"paid_report": True}, "sui": {"paid_report": "yes"}}}):
@@ -302,7 +302,12 @@ class OnlySellWhereTested(unittest.TestCase):
             self.assertIn(box, html)
             self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertTrue(d["accuracy_tested"])
-        for chain, tok in (("solana", BONK), ("sui", "0x2::sui::SUI"), ("robinhood", "0x" + "ab" * 20)):
+        for chain, tok in (("solana", BONK), ("sui", "0x2::sui::SUI")):        # tested, but with an open remark
+            html, d = self.page(chain, tok)
+            self.assertIn(box, html)
+            self.assertIn(m.CHECK_FEW_TRAPS_NOTE, html)
+            self.assertEqual((d["accuracy_tested"], d["accuracy_note"]), (True, m.CHECK_FEW_TRAPS_NOTE))
+        for chain, tok in (("polygon", "0x" + "ab" * 20), ("robinhood", "0x" + "ab" * 20)):
             html, d = self.page(chain, tok)
             self.assertNotIn(box, html)
             self.assertIn(m.CHECK_UNTESTED_NOTE, html)

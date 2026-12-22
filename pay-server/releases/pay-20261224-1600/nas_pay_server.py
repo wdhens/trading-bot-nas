@@ -4575,7 +4575,8 @@ TRADE_SIM = os.getenv("TRADE_SIM", "1") == "1"
 SIM_RPCS = {"base": ["https://base-rpc.publicnode.com", "https://mainnet.base.org"],
             "ethereum": ["https://ethereum-rpc.publicnode.com"], "arbitrum": ["https://arbitrum-one-rpc.publicnode.com"],
             "robinhood": ["https://robinhood-rpc.publicnode.com", "https://rpc.mainnet.chain.robinhood.com"],
-            "bnb": ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.bnbchain.org"]}
+            "bnb": ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.bnbchain.org"],
+            "polygon": ["https://polygon-bor-rpc.publicnode.com"], "optimism": ["https://optimism-rpc.publicnode.com"]}
 # Adding a chain is a matter of settings: one row in SIM_RPCS (free public nodes that answer eth_simulateV1) and one here.
 #   weth / usdc    the wrapped native coin and the main dollar coin: the two quotes we look for
 #   native, size   name of the native coin and the amount we trade, in wei (default ETH, 0.005); keep it near $15
@@ -4614,13 +4615,29 @@ SIM_CHAINS: Dict[str, Dict[str, Any]] = {
         "cake2_factory": "0xca143ce32fe78f1f7019d7d551a6402fc5350c73", "cake2_router": "0x10ed43c718714eb63d5aa57b78b54704e256024e",
         "cake3_factory": "0x0bfbcf9fa4f9c56b0f40a671ad40e0805a091865", "cake3_router": "0x13f4ea83d0bd40e75c8222255bc855a974568dd4",
         "v2_factory": "0x8909dc15e40173ff4699343b6eb8132c65e18ec6", "v2_router": "0x4752ba5dbc23f44d87826276bf6fd6b1c372ad24",
-        "v3_factory": "0xdb1d10011ad0ff90774d0c6bb92e5c5c8b4461f7", "v3_router": "0xb971ef87ede563556b2ed4b1c0b0019111dd85d2"}}
-SIM_CHAIN_TEXT = "Base, Ethereum, Arbitrum, Robinhood Chain, BNB Chain and Tron"
+        "v3_factory": "0xdb1d10011ad0ff90774d0c6bb92e5c5c8b4461f7", "v3_router": "0xb971ef87ede563556b2ed4b1c0b0019111dd85d2"},
+    # the two that the weekly scorecard (tools/chain_weekly.py) named first; routers read back on 2026-12-22
+    "polygon": {
+        "weth": "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270", "usdc": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+        "native": "POL", "size": 60 * 10 ** 18, "fund": ["Uniswap v3", 500],
+        "quick_factory": "0x5757371414417b8c6caad45baef941abc7d3ab32", "quick_router": "0xa5e0829caced8ffdd4de3c43696c57f7d7a678ff",
+        "v2_factory": "0x9e5a52f57b3038f1b8eee45f28b3c1967e22799c", "v2_router": "0xedf6066a2b290c185783862c7f4776a2c8077ad1",
+        "v3_factory": "0x1f98431c8ad98523631ae4a59f267346ea31f984", "v3_router": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45"},
+    "optimism": {
+        "weth": "0x4200000000000000000000000000000000000006", "usdc": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+        "velo_factory": "0xf1046053aa5682b4f9a81b5481394da16be5ff5a", "velo_router": "0xa062ae8a9c5e11aaa026fc2670b0d65ccc8b2858",
+        "velocl_factory": "0xcc0bddb707055e04e497ab22a59c2af4391cd12f", "velocl_router": "0x0792a633f0c19c351081cf4b211f68f79bcc9676",
+        "v2_factory": "0x0c3c1c532f1e39edf36be9fe0be1410313e074bf", "v2_router": "0x4a7b5da61326a6379179b40d00f57e5bbdc962c2",
+        "v3_factory": "0x1f98431c8ad98523631ae4a59f267346ea31f984", "v3_router": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45"}}
+SIM_CHAIN_TEXT = "Base, Ethereum, Arbitrum, Robinhood Chain, BNB Chain, Polygon, Optimism and Tron"
 SIM_VENUES = (("Uniswap v2", "v2_factory", "e6a43905", (None,)), ("Uniswap v3", "v3_factory", "1698ee82", (100, 500, 3000, 10000)),
               ("PancakeSwap v2", "cake2_factory", "e6a43905", (None,)), ("PancakeSwap v3", "cake3_factory", "1698ee82", (100, 500, 2500, 10000)),
-              ("Aerodrome", "aero_factory", "79bc57d5", (0, 1)), ("Aerodrome Slipstream", "cl_factory", "28af8d0b", (1, 50, 100, 200, 2000)))
+              ("Aerodrome", "aero_factory", "79bc57d5", (0, 1)), ("Aerodrome Slipstream", "cl_factory", "28af8d0b", (1, 50, 100, 200, 2000)),
+              ("Velodrome", "velo_factory", "79bc57d5", (0, 1)), ("Velodrome Slipstream", "velocl_factory", "28af8d0b", (1, 50, 100, 200, 2000)),
+              ("QuickSwap v2", "quick_factory", "e6a43905", (None,)))
 SIM_ROUTER_KEY = {v[0]: v[1].replace("_factory", "_router") for v in SIM_VENUES}
-SIM_V2_KIND, SIM_V3_KIND = ("Uniswap v2", "PancakeSwap v2"), ("Uniswap v3", "PancakeSwap v3")     # same router calls
+SIM_AERO_KIND = ("Aerodrome", "Velodrome")
+SIM_V2_KIND, SIM_V3_KIND = ("Uniswap v2", "PancakeSwap v2", "QuickSwap v2"), ("Uniswap v3", "PancakeSwap v3")     # same router calls
 SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH unless the chain sets its own size: small, so price impact stays low in any pool worth trading
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
 SIM_TAX_ELEVATED, SIM_TAX_CRITICAL = 10.0, 50.0   # percent; assumptions, like the other verdict thresholds
@@ -4780,8 +4797,8 @@ class TradeSim:
         zero = _sim_u(0)
         if p["venue"] in SIM_V2_KIND:
             data = "5c11d795" + n + zero + _sim_u(160) + me + dl + _sim_u(2) + i + o
-        elif p["venue"] == "Aerodrome":
-            data = "88cd821e" + n + zero + _sim_u(160) + me + dl + _sim_u(1) + i + o + x + _addr_arg(b["aero_factory"])
+        elif p["venue"] in SIM_AERO_KIND:
+            data = "88cd821e" + n + zero + _sim_u(160) + me + dl + _sim_u(1) + i + o + x + _addr_arg(b.get("aero_factory") or b["velo_factory"])
         elif p["venue"] in SIM_V3_KIND:
             data = "04e45aaf" + i + o + x + me + n + zero + zero
         else:
@@ -4847,7 +4864,7 @@ class TradeSim:
     def insider_exit(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str) -> Dict[str, Any]:
         """What is left for the buyer if the owner sells everything first, or takes its liquidity out first."""
         b, own, dead = self.at, _addr_arg(owner), _addr_arg("0x" + "dead".rjust(40, "0"))
-        lp_pool = p["venue"] in SIM_V2_KIND + ("Aerodrome",)          # the pool contract is itself the liquidity token
+        lp_pool = p["venue"] in SIM_V2_KIND + SIM_AERO_KIND          # the pool contract is itself the liquidity token
         ask = [self.call(self.token, "18160ddd"), self.call(self.token, "70a08231" + own)]
         if lp_pool:
             ask += [self.call(p["pool"], "18160ddd")] + [self.call(p["pool"], "70a08231" + x) for x in (own, dead, _sim_u(0))]
@@ -5368,7 +5385,7 @@ def verdict_not_checked(sim: Optional[Dict[str, Any]]) -> List[str]:
     return ["trades larger than " + (sim.get("size") or "0.005 ETH") + ", other pools, and changes the token makes later (the simulation is one small trade now)",
             "owner powers behind custom functions or other roles than owner()",
             "large holders and liquidity owners other than owner()"] + [
-        "liquidity on venues other than Uniswap v2 and v3, PancakeSwap v2 and v3 and Aerodrome, or SunSwap v2 on Tron (Uniswap v4, SushiSwap, Curve and others are not read)" if x.startswith("liquidity on")
+        "liquidity on venues other than Uniswap v2 and v3, PancakeSwap v2 and v3, QuickSwap v2, Aerodrome and Velodrome, or SunSwap v2 on Tron (Uniswap v4, SushiSwap, Curve and others are not read)" if x.startswith("liquidity on")
         else x for x in VERDICT_NOT_CHECKED[1:]]
 
 
@@ -5463,7 +5480,7 @@ def build_verdict_token(chain: str, token: str) -> Dict[str, Any]:
             "dimensions": d["dimensions"], "factors": d["factors"], "liquidity": inp["liq"], "trade_simulation": inp.get("sim"),
             "inputs": ["token-risk (bytecode and owner flags)", "owner type", "Aave V3 listing and reserve (context)",
                        "Chainlink peg for stablecoins", "pool depth", "simulated buy, sell and owner powers (Base, Ethereum, Arbitrum, Robinhood Chain)"],
-            "not_checked": verdict_not_checked(inp.get("sim")), "sources": VERDICT_SOURCES, "as_of": int(time.time()),
+            "not_checked": verdict_not_checked(inp.get("sim")) + ([chain_note(chain)] if chain_note(chain) else []), "sources": VERDICT_SOURCES, "as_of": int(time.time()),
             "note": "Decision from on-chain facts and fixed, published rules; not a prediction or advice. "
                     "NO_MATERIAL_RED_FLAGS_DETECTED never means safe: see not_checked. INSUFFICIENT_DATA means we could "
                     "not read enough to judge. Thresholds are assumptions and not yet backtested."}
@@ -5621,10 +5638,14 @@ def verdict_price(params: Dict[str, str]) -> str:
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
-CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum", "bnb")
-# 3.119.0: the weekly accuracy run (tools/chain_accuracy.py) writes pay-server/chain-status.json in our own repository. A chain that fails
+CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum", "bnb", "solana", "tron", "ton", "sui")
+# 3.119.0: the samples of 2026-12-22 on these chains (solana 125 tokens, tron 250, ton 79, sui 145) gave no false alarm, but they held no
+# token that cannot be sold either. So we know that a clean result is not an error, and less about how many traps we would miss.
+CHECK_FEW_TRAPS = ("solana", "tron", "ton", "sui")
+CHECK_FEW_TRAPS_NOTE = "Our test sample on this chain held no token that cannot be sold, so our trap test is less proven here than on Base."
+# 3.119.0: the weekly accuracy run (tools/chain_accuracy.py) writes chain-status.json on the branch chain-data. A chain that fails
 # there loses its paid report within hours, and one that passes gets it, without a new release. Unreadable file = the list above.
-CHAIN_STATUS_URL = os.getenv("CHAIN_STATUS_URL", "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/pay-server/chain-status.json")
+CHAIN_STATUS_URL = os.getenv("CHAIN_STATUS_URL", "https://raw.githubusercontent.com/wdhens/trading-bot-nas/chain-data/chain-status.json")
 _CHAIN_STATUS: Dict[str, Any] = {"at": 0.0, "chains": {}, "busy": False}
 
 
@@ -5636,6 +5657,10 @@ def _load_chain_status() -> None:
         print("chain status: {}".format(str(exc)[:120]), file=sys.stderr)
     finally:
         _CHAIN_STATUS["busy"] = False
+
+
+def chain_note(chain: str) -> str:
+    return CHECK_UNTESTED_NOTE if not chain_tested(chain) else CHECK_FEW_TRAPS_NOTE if chain in CHECK_FEW_TRAPS else ""
 
 
 def chain_tested(chain: str) -> bool:
@@ -5755,7 +5780,7 @@ def solana_liquidity(mint: str) -> Optional[Dict[str, Any]]:
             vaults.append((q, dex, pool, at[q]))
     if not vaults:
         return pumpfun_curve(mint)
-    sol = _usd_price("SOL") if any(v[0] == SOL_WRAPPED for v in vaults) else 1.0
+    sol = native_price("SOL") if any(v[0] == SOL_WRAPPED for v in vaults) else 1.0
     if not sol:
         raise RuntimeError("no SOL price")
     best = None
@@ -5777,7 +5802,7 @@ def pumpfun_curve(mint: str) -> Optional[Dict[str, Any]]:
     d = base64.b64decode(acc["data"][0]) if acc and acc.get("owner") == SOL_PUMP else b""
     if len(d) < 49 or d[48]:                             # 48 = completed: the liquidity has left the curve
         return None
-    sol = _usd_price("SOL")
+    sol = native_price("SOL")
     if not sol:
         raise RuntimeError("no SOL price")
     return {"venue": "pump.fun bonding curve", "pool": curve, "quote": "SOL",
@@ -6065,7 +6090,7 @@ def tron_probe(token: str, pool: str, mid: str = "", share: float = 1.0, trx: in
 def tron_pools(token: str) -> List[Dict[str, Any]]:
     """SunSwap v2 pools of a token (0x form) against TRX and USDT, deepest first."""
     out = []
-    trx = _usd_price("TRX")
+    trx = native_price("TRX")
     for sym, q, dec, usd in (("TRX", TRON_WTRX, 6, trx), ("USDT", TRON_USDT, 6, 1.0)):
         q = tron_hex(q)
         if q == token:
@@ -6134,7 +6159,7 @@ def tron_trade_sim(token: str) -> Dict[str, Any]:
 TON_API = os.getenv("TON_API_URL", "https://toncenter.com/api")
 TON_STONFI = "https://api.ston.fi/v1"
 TON_NATIVE = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
-TON_SIM_TON = 3
+TON_SIM_TON = 10
 TON_WALLETS = {"wallet v3 r1": 3, "wallet v3 r2": 3, "wallet v4 r1": 4, "wallet v4 r2": 4, "wallet v5 r1": 5}
 _TON_GATE = {"lock": threading.Lock(), "last": 0.0}      # the free service allows one question per second
 
@@ -6299,7 +6324,7 @@ def ton_liquidity(token: str) -> Optional[Dict[str, Any]]:
         return None
     p = _ton_get("{}/pools/{}".format(TON_STONFI, q["pool_address"])).get("pool") or {}
     side = next((p["reserve{}".format(i)] for i in (0, 1) if ton_raw(p.get("token{}_address".format(i)) or TON_NATIVE) != ton_raw(token)), None)
-    usd = _usd_price("TON")
+    usd = native_price("TON")
     if side is None or not usd:
         raise RuntimeError("no TON pool size or price")
     return {"venue": "STON.fi", "pool": q["pool_address"], "quote": "TON", "depth_usd": round(2 * int(side) / 1e9 * usd, 2)}
@@ -6337,6 +6362,48 @@ def ton_trade_sim(token: str, admin: Optional[str]) -> Dict[str, Any]:
     else:
         out["why"] = "the sale could not be simulated"
     return out
+
+
+SOL_PRICE_POOL = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"      # Orca SOL/USDC, the deepest one
+_NATIVE_PX: Dict[str, Tuple[float, float]] = {}
+
+
+def _chain_price(sym: str) -> Optional[float]:
+    """Price of a chain's own coin from the biggest pool on that chain."""
+    if sym == "SOL":
+        d = base64.b64decode(_sol_accounts([SOL_PRICE_POOL])[0]["data"][0])
+        if b58encode(d[101:133]) != SOL_WRAPPED or b58encode(d[181:213]) != SOL_USDC:
+            return None
+        return (int.from_bytes(d[65:81], "little") / 2 ** 64) ** 2 * 1e3
+    if sym == "TRX":
+        q, w = tron_hex(TRON_USDT), tron_hex(TRON_WTRX)
+        pool = "0x" + _eth_call("tron", tron_hex(TRON_FACTORY), "0xe6a43905" + _addr_arg(q) + _addr_arg(w))[-40:]
+        usd, trx = (_words(_eth_call("tron", c, "0x" + _SEL["balanceOf"] + _addr_arg(pool)))[0] for c in (q, w))
+        return usd / trx if usd > 1e11 else None         # at least $100,000 on the dollar side
+    if sym == "TON":
+        q = ton_quote(TON_NATIVE, "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", 10 ** 9)
+        return int(q["ask_units"]) / 1e6 if q else None
+    if sym == "SUI":
+        c = _sui_gql('{{object(address:"{}"){{asMoveObject{{contents{{json}}}}}}}}'.format(SUI_USDC_POOL), {})["object"]["asMoveObject"]["contents"]["json"]
+        return 1e3 / (int(c["current_sqrt_price"]) / 2 ** 64) ** 2
+    return None
+
+
+def native_price(sym: str) -> Optional[float]:
+    """3.119.0: Binance first; when it does not answer, the chain itself, so that one outside service cannot blank a whole chain."""
+    at, px = _NATIVE_PX.get(sym, (0.0, 0.0))
+    if time.time() - at < 300:
+        return px
+    px = _usd_price(sym)
+    if not px:
+        try:
+            px = _chain_price(sym)
+        except Exception as exc:  # noqa: BLE001
+            print("price {}: {}".format(sym, str(exc)[:120]), file=sys.stderr)
+    if not px:
+        return None
+    _NATIVE_PX[sym] = (time.time(), px)
+    return px
 
 
 def _clean_symbol(v: Any) -> Optional[str]:
@@ -6449,7 +6516,7 @@ def sui_liquidity(coin: str) -> Optional[Dict[str, Any]]:
             if v is None:
                 continue
             if px[n] is None:
-                px[n] = _usd_price("SUI")
+                px[n] = native_price("SUI")
                 if not px[n]:
                     raise RuntimeError("no SUI price")
             usd = 2 * int(v) / (1e9 if n == "SUI" else 1e6) * px[n]
@@ -6485,7 +6552,7 @@ def alt_chain_of(token: str) -> str:
 # ─────────────────────────────────────────────────────────────
 SUI_COIN = "0x2::sui::SUI"
 SUI_SIM_WALLET = os.getenv("SUI_SIM_WALLET", "0x935029ca5219502a47ac9b69f556ccf6e2198b5e7815cf50f68846f723739cbd")     # Binance, public
-SUI_SIM_IN = 2 * 10 ** 9                       # 2 SUI, also when the pool is against USDC
+SUI_SIM_IN = 10 ** 10                          # 10 SUI, also when the pool is against USDC
 SUI_USDC_POOL = "0x51e883ba7c0b566a26cbc8a94cd33eb0abd418a77cc1e60ad22fd9b1f29cd2ab"      # Cetus, USDC first
 SUI_CLOCK = "0x6"
 SUI_CETUS_CONFIG = "0xdaa46292632c3c4d8f31f23ea0f9b36a28ff3677e9684980e4438403a67a3d8f"
@@ -6580,7 +6647,7 @@ def sui_sim_result(out: Dict[str, Any], spent: int, sim: Dict[str, Any], bought:
 
 def sui_trade_sim(coin: str, pool: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Same shape as build_trade_sim(). Failures that are ours, not the coin's, end as tested=False."""
-    out: Dict[str, Any] = {"tested": False, "size": "2 SUI", "method": "simulateTransaction on live chain state; nothing was signed or spent"}
+    out: Dict[str, Any] = {"tested": False, "size": "10 SUI", "method": "simulateTransaction on live chain state; nothing was signed or spent"}
     if not pool:
         out["why"] = "no pool on the exchanges we simulate"
         return out
@@ -6660,11 +6727,11 @@ def build_alt_risk(chain: str, token: str) -> Dict[str, Any]:
 
 ALT_NAMES = {"solana": "Solana", "sui": "Sui", "ton": "TON"}
 ALT_NOT_CHECKED = {
-    "ton": ["a sale by a real holder in simulation", "a purchase in simulation, and trades larger than 3 TON", "pools on DeDust and exchanges other than STON.fi",
+    "ton": ["a sale by a real holder in simulation", "a purchase in simulation, and trades larger than 10 TON", "pools on DeDust and exchanges other than STON.fi",
             "what the token's own contract code can still do later", "holder and deployer concentration", "liquidity lock", "off-chain issuer controls"],
     "solana": ["a simulated purchase and sale (transfer rules are read instead)", "trades larger than 0.2 SOL", SOL_POOLS_NOT_READ, "holder and deployer concentration",
                "liquidity lock", "audits and source verification", "off-chain issuer controls"],
-    "sui": ["a simulated purchase and sale (issuer rights are read instead)", "trades larger than 2 SUI", "pools on exchanges other than Cetus and Bluefin",
+    "sui": ["a simulated purchase and sale (issuer rights are read instead)", "trades larger than 10 SUI", "pools on exchanges other than Cetus and Bluefin",
             "whether the coin's package can be upgraded", "holder and deployer concentration", "liquidity lock", "off-chain issuer controls"]}
 
 
@@ -6736,7 +6803,7 @@ def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
     return {"feed": "verdict", "query": {"token": token, "chain": chain}, "answer": _verdict_answer("token", sym, chain, d, "now"),
             "dimensions": d["dimensions"], "factors": d["factors"], "liquidity": res.get("liq"), "trade_simulation": sim,
             "inputs": ["rights over the token", "transfer rules"] + (["simulated purchase and sale"] if (sim or {}).get("tested") else []) + ["largest pool against the main quote coins"],
-            "not_checked": (ALT_NOT_CHECKED[chain][1:] if (sim or {}).get("tested") else ALT_NOT_CHECKED[chain][:1] + ALT_NOT_CHECKED[chain][2:]) + list((risk or {}).get("unknown") or []),
+            "not_checked": (ALT_NOT_CHECKED[chain][1:] if (sim or {}).get("tested") else ALT_NOT_CHECKED[chain][:1] + ALT_NOT_CHECKED[chain][2:]) + ([chain_note(chain)] if chain_note(chain) else []) + list((risk or {}).get("unknown") or []),
             "sources": [{"input": "token account and pools", "source": "public {} node".format(ALT_NAMES[chain]) + (" (toncenter.com) and STON.fi" if chain == "ton" else ""), "terms": "public chain state",
                          "commercial": "verify per provider", "checked": "2026-12-22"},
                         {"input": "SOL and SUI price", "source": "Binance public market data", "terms": "as used by other feeds",
@@ -7062,7 +7129,11 @@ def checker_find_chain(token: str) -> str:
             return "base"
     chains = [c for c in AUTO_CHAINS if c in LEND_RPCS]
     res, _ = _parallel({c: (lambda c=c: _rpc_chain(c, "eth_getCode", [token, "latest"])) for c in chains}, workers=8)
-    hit = next((c for c in chains if len(str(res.get(c) or "")) > 4), "")
+    hits = [c for c in chains if len(str(res.get(c) or "")) > 4]
+    if len(hits) > 1:                                    # one address can hold different contracts: take the chain where it is a token
+        sym, _ = _parallel({c: (lambda c=c: _eth_call(c, token, "0x" + _SEL["symbol"])) for c in hits}, workers=8)
+        hits = [c for c in hits if sym.get(c)] or hits
+    hit = hits[0] if hits else ""
     if hit:
         with _CHECKER_LOCK:
             if len(_AUTO_SEEN) > 5000:
@@ -7087,7 +7158,7 @@ def checker_json(s: Dict[str, Any]) -> Dict[str, Any]:
     q, lab = s.get("query") or {}, CHECKER_LABEL[s["decision"]]
     chain = q.get("chain") or "base"
     return {"decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
-            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain_tested(chain),
+            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain_tested(chain), "accuracy_note": chain_note(chain) or None,
             "url": _checker_url(s["subject"], chain, q.get("token") or q.get("pool"))}
 
 
@@ -7863,7 +7934,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
             '<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]),
         tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
-        un="" if tested else '<p class="amber">{}</p>'.format(e(CHECK_UNTESTED_NOTE)), chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
+        un='<p class="amber">{}</p>'.format(e(chain_note(chain))) if subj == "token" and chain_note(chain) else "", chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05",
         box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05") if tested else "<br>")
     return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"))
@@ -8156,7 +8227,7 @@ def mcp_tool_check_token_or_pool(args: Dict) -> Dict:
             "meaning": label[2], "reason": summ["reason"], "confidence": summ["confidence"], "levels": summ["dims"],
             "trade_test": summ.get("trade"),
             "checked_at_utc": _utc(summ["ts"]), "share_url": _checker_url(subject, chain, ident), "full_answer": full,
-            "note": "Automated on-chain screen. A buy and a sale are simulated for tokens on Base, Ethereum, Arbitrum, BNB Chain, Robinhood Chain, Solana, Tron and Sui, "
+            "note": "Automated on-chain screen. A buy and a sale are simulated for tokens on Base, Ethereum, Arbitrum, BNB Chain, Polygon, Optimism, Robinhood Chain, Solana, Tron and Sui, "
                     "and a sale by a real holder on TON, when the token has a pool on an exchange we cover; otherwise trading reads not_tested. Not a safety guarantee and not advice."}
 
 

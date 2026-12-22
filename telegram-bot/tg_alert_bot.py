@@ -392,6 +392,8 @@ def check_text(d):
         lines.append(d.get("trade") or "We did not simulate a sale of this token.")
         if not report_open(d.get("chain")):
             lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
+        elif d.get("accuracy_note"):
+            lines.append(str(d["accuracy_note"])[:200])
     lines.append("Automatic check, not advice and not a safety guarantee.")
     return "\n".join(lines)
 
