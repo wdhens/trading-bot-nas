@@ -84,6 +84,21 @@ class T(unittest.TestCase):
         d = {"decision": "INSUFFICIENT_DATA", "chain": "base", "token": "0x" + "a" * 40, "url": "u"}
         self.assertNotIn("Full report", str(tg.check_buttons(d)))
 
+    def test_report_only_on_tested_chains(self):
+        s = tg.load(); calls = []
+        tg.api = lambda m, **p: (calls.append((m, p)) or {})
+        sol = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+        for chain, tok in (("solana", sol), ("robinhood", "0x" + "a" * 40), ("bnb", "0x" + "a" * 40)):
+            d = {"decision": "CAUTION", "chain": chain, "token": tok, "url": "u", "label": "Caution"}
+            self.assertNotIn("Full report", str(tg.check_buttons(d)))
+            self.assertIn("untested", tg.check_text(d))
+            tg.handle_message(s, self.msg("/start rep-%s-%s" % (chain, tok), uid=9), 1000)
+        self.assertEqual([m for m, p in calls if m == "sendInvoice"], [])
+        for chain in ("base", "ethereum", "arbitrum"):
+            d = {"decision": "CAUTION", "chain": chain, "token": "0x" + "a" * 40, "url": "u", "label": "Caution"}
+            self.assertIn("Full report", str(tg.check_buttons(d)))
+            self.assertNotIn("untested", tg.check_text(d))
+
     def test_open_order_retried_after_restart_and_flow(self):
         s = tg.load(); calls = []
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
