@@ -4446,7 +4446,7 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
     elif (sim or {}).get("tested"):
         trading = sim_trading_dim(sim)
     elif (sim or {}).get("pools_empty"):
-        trading = _dim("elevated", "the pools we found hold next to nothing, so nobody can sell there now; the liquidity was taken out, or the token trades on an exchange we do not read")
+        trading = _dim("elevated", "the pools we found hold next to nothing and the token hardly moved in the last hour, so a holder may not be able to sell")
     else:
         trading = _dim("not_tested", "buy/sell not simulated: {}; no peg feed for this token".format(
             (sim or {}).get("why") or "the simulation covers tokens on {} that Aave does not list".format(SIM_CHAIN_TEXT)))
@@ -4595,6 +4595,8 @@ SIM_VENUES = (("Uniswap v2", "v2_factory", "e6a43905", (None,)), ("Uniswap v3", 
 SIM_ROUTER_KEY = {"Uniswap v2": "v2_router", "Uniswap v3": "v3_router", "Aerodrome": "aero_router",
                   "Aerodrome Slipstream": "cl_router", "Aerodrome Slipstream 2": "cl2_router", "Aero": "cl3_router"}
 SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH: small, so price impact stays low in any pool worth trading
+SIM_HOUR_BLOCKS = {"base": 1800, "ethereum": 300, "arbitrum": 14400}
+SIM_STILL_MOVES = 3                             # this many transactions in the last hour: the token trades somewhere, read or not
 SIM_DUST_USD = 25.0                             # under this a pool counts as emptied
 SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
@@ -4866,7 +4868,7 @@ V4_MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11"      # reads the bal
 V4_ZERO = "0x" + "0" * 40
 V4_DYNAMIC = 0x800000
 V4_CHAINS: Dict[str, Dict[str, Any]] = {
-    "base": {"manager": "0x498581ff718922c3f8e6a244956af099b2652b2b", "view": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71",
+    "base": {"manager": "0x498581ff718922c3f8e6a244956af099b2652b2b", "view": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71", "positions": "0x7c5f5a4bbd8fd63184577525326123b519429bdc",
              "router": "0x6ff5693b99212da76ad316178a184ab56d299b43", "zora": "0x1111111111166b7fe7bd91427724b487980afc69",
              "keys": (("weth", V4_DYNAMIC, 200, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("zora", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"),
                       ("weth", 0, 60, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("eth", 5000, 100, V4_ZERO),
@@ -4879,16 +4881,18 @@ V4_CHAINS: Dict[str, Dict[str, Any]] = {
                       ("weth", 10000, 60, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("weth", 10000, 200, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"),
                       ("usdc", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"), ("weth", V4_DYNAMIC, 200, "0xf8df392d399af9c1235b02e5df8c56fedb7978cc"), ("eth", 0, 200, "0xab4336dc7e479a2fdaa63be5cbfc97fec77e60cc"),
                       ("eth", V4_DYNAMIC, 200, "0x0d9ddcc907658e3c61318d0f979f978e600aa880"), ("weth", V4_DYNAMIC, 60, "0xacf358b129423f0107b0bf892b3eff6c770128cc"))},
-    "ethereum": {"manager": "0x000000000004444c5dc75cb358380d2e3de08a90", "view": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227",
+    "ethereum": {"manager": "0x000000000004444c5dc75cb358380d2e3de08a90", "view": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227", "positions": "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e",
                  "router": "0x66a9893cc07d91d95644aedd05d03f95e1dba8af", "usdt": "0xdac17f958d2ee523a2206206994597c13d831ec7",
                  "keys": (("weth", 0, 200, "0x322dcec4958c14e021a9f1cd49df11b9457968cc"),
                           ("usdt", 100, 1, V4_ZERO), ("usdt", 500, 10, V4_ZERO), ("usdt", 3000, 60, V4_ZERO), ("usdt", 10000, 200, V4_ZERO))},
-    "arbitrum": {"manager": "0x360e68faccca8ca495c1b759fd9eee466db9fb32", "view": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990",
+    "arbitrum": {"manager": "0x360e68faccca8ca495c1b759fd9eee466db9fb32", "view": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990", "positions": "0xd88f38f930b7952f2db2432cb002e7abbf3dd869",
                  "router": "0xa51afafe0263b40edaef0df8781ea9aa03e381a3", "keys": ()},
 }
 V4_INIT_TOPIC = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438"
 V4_SCAN = {"base": (49000, 7), "ethereum": (9900, 4), "arbitrum": (49000, 6)}          # blocks per read, reads
 V4_PROBE_USD = (10.0, 90.0)
+V4_SWAP_TOPIC = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f"
+V4_RECEIPTS = 4                                # recent transfers whose transaction is read to find the pool in use
 V4_PLAIN = tuple((q, fee, tick, V4_ZERO) for q in ("eth", "usdc") for fee, tick in ((100, 1), (500, 10), (3000, 60), (10000, 200)))
 _V4_RATE: Dict[str, Tuple[float, int]] = {}
 
@@ -4943,7 +4947,34 @@ class V4Sim(TradeSim):
         if not self.eth_usd:
             raise RuntimeError("no ETH price to size the pools")
         out = self.live([(q, self.quote_address(q), fee, tick, hook) for q, fee, tick, hook in self.v4["keys"] + V4_PLAIN])
-        return out if out and out[0]["quote_usd"] >= SIM_MIN_POOL_USD else sorted(self.live(self.recent_keys()) + out, key=lambda p: -p["tokens"])
+        for more in (self.recent_keys, self.traded_keys):
+            if out and out[0]["quote_usd"] >= SIM_MIN_POOL_USD:
+                break
+            known = {p["key"] for p in out}
+            out = sorted(out + [p for p in self.live(more()) if p["key"] not in known], key=lambda p: -p["tokens"])
+        return out
+
+    def traded_keys(self) -> List[Tuple[str, str, int, int, str]]:
+        """Keys of the pools that the newest transfers went through, whatever their age: Uniswap's position contract knows the key of a pool."""
+        try:
+            ids: Dict[str, int] = {}
+            for tx in recent_moves(self)[:V4_RECEIPTS]:
+                for log in (self.rpc("eth_getTransactionReceipt", [tx]) or {}).get("logs") or []:
+                    if log["address"].lower() == self.v4["manager"] and log["topics"][0] == V4_SWAP_TOPIC:
+                        ids[log["topics"][1]] = 1
+            found = self.run([{"calls": [self.call(self.v4["positions"], "86b6be7d" + i[2:52] + "0" * 14) for i in ids]}])[0]["calls"] if ids else []
+        except Exception:  # noqa: BLE001
+            return []
+        names = {self.quote_address(q): q for q in ("eth", "weth", "usdc") + tuple(q for q in ("zora", "usdt") if q in self.v4)}
+        keys = []
+        for c in found:
+            w = _words(str(c.get("returnData") or "0x")[2:])
+            pair = ["0x" + hex(v)[2:].rjust(40, "0") for v in w[:2]]
+            if len(w) >= 5 and self.token in pair:
+                other = pair[1 - pair.index(self.token)]
+                if other in names and w[3] < 2 ** 23:
+                    keys.append((names[other], other, w[2], w[3], "0x" + hex(w[4])[2:].rjust(40, "0")))
+        return keys
 
     def recent_keys(self) -> List[Tuple[str, str, int, int, str]]:
         """Pool keys from the token's Initialize events of the last days."""
@@ -5065,6 +5096,14 @@ class V4Sim(TradeSim):
         return size_result(self.run([self.buy_block(p, big)])[0]["calls"], big, small_in, small_out) if big and small_out else None
 
 
+def recent_moves(s: TradeSim) -> List[str]:
+    """Transactions of about the last hour that moved the token, newest first. Raises when the node does not answer."""
+    head = int(s.rpc("eth_blockNumber", []), 16)
+    logs = s.rpc("eth_getLogs", [{"address": s.token, "topics": [SIM_TRANSFER_TOPIC],
+                                  "fromBlock": hex(head - SIM_HOUR_BLOCKS.get(s.chain, 1800)), "toBlock": hex(head)}])
+    return list(dict.fromkeys(str(x["transactionHash"]) for x in reversed(logs or [])))
+
+
 def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base",
                     skip: str = "") -> Dict[str, Any]:
     """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target); skip = pool to leave out."""
@@ -5084,7 +5123,16 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
     else:
         opened, best = len(pools), max([x["quote_usd"] for x in pools] or [0.0])
     if opened and best < SIM_DUST_USD and not skip:
-        out.update(pools_empty=True, why="the deepest pool we found holds next to nothing (${:,.2f})".format(best))
+        # A token that still moves trades in a pool we do not know. "No market" is only said when nothing moves any more.
+        try:
+            moves: Optional[int] = len(recent_moves(s))
+        except Exception:  # noqa: BLE001
+            moves = None
+        out.update(moves_last_hour=moves, why="the deepest pool we found holds next to nothing (${:,.2f}){}".format(
+            best, ", but the token moved {} times in the last hour, so it is probably traded where we do not read".format(moves)
+            if moves is not None and moves >= SIM_STILL_MOVES else ""))
+        if moves is not None and moves < SIM_STILL_MOVES:
+            out["pools_empty"] = True
         return out
     in_v4 = isinstance(s, V4Sim)
     pools = [x for x in pools if not skip or x.get("key", x["pool"]) != skip]
@@ -5550,7 +5598,7 @@ EVIDENCE_KINDS = {
     "measured_problem": ("Measured problem", "Our test trade failed, was refused or cost far more than normal."),
     "owner_can_hurt": ("Owner can hurt you", "Trading works today, but one owner action we could show or calculate would block, tax or empty your sale."),
     "owner_powers": ("Owner keeps control", "Trading works today. The owner has powers in the code that could be used against holders; we did not see them used."),
-    "no_market": ("No working market found", "The pools we found hold next to nothing. A holder may not be able to sell, unless the token trades on an exchange we do not read."),
+    "no_market": ("No working market found", "The pools we found hold next to nothing and the token hardly moved in the last hour. A holder may not be able to sell, unless it trades where we do not read."),
     "small_market": ("Small market", "Nothing found against the token itself, but larger trades move the price a lot."),
     "usual_powers": ("Powers that are usual", "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep."),
     "not_measured": ("Not tested", "We could not run a test trade, so this rests on the code and the pools alone."),
