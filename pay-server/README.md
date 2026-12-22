@@ -36,6 +36,9 @@ backtested trading signal. Indicative prices and slippage are not guaranteed exe
 ## Free samples on Hugging Face
 Feed catalog (CC0) and dated sample answers: https://huggingface.co/datasets/agentdatadesk/x402-feed-catalog and https://huggingface.co/datasets/agentdatadesk/agent-data-samples (refreshed daily by `.github/workflows/hf-refresh.yml`, see `hf/`).
 
+## Channel source tags
+Add `?src=<tag>` (lower-case, max 24 chars: x, news, hf, ha, gh, dev, forum, dir, skill, plugin) to any public link. `/v1/stats` then shows `src_hits`: visits per tag and route as `[humans, bots]`. No IP or user data is stored.
+
 ## Free MCP endpoint
 `POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `nl_energy_cheapest_hours`, `crypto_event_risk`,
 `defi_regime`, `cve_known_exploited` and `paid_data_catalog` (lists the paid feeds with prices).
