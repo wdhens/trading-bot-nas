@@ -6,7 +6,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import desk_report as d  # noqa: E402
 
-STATS = {"version": "3.100.1", "external": {"wallets_short": {"a": 44, "b": 30, "c": 21, "e": 11, "f": 5, "g": 2, "h": 1, "i": 1, "j": 1, "k": 1, "l": 1, "m": 1}},
+STATS = {"version": "3.100.1", "external": {"wallets_short": {"0xeda6...d776": 44, "0x171d...0fca": 30, "0x20bb...ba1e": 21, "0xef15...266b": 11, "f": 5, "g": 2, "h": 1, "i": 1, "j": 1, "k": 1, "l": 1, "m": 1}},
          "src_hits": {"hf": {"/check": [3, 1]}}, "free_page_hits": {"/check": 7}}
 
 
@@ -20,6 +20,11 @@ class Desk(unittest.TestCase):
         self.assertIn("13 calls from 8 wallets", t)
         self.assertIn("- hf: 3 / 1", t)
         self.assertNotIn("12 outside", t)
+
+    def test_new_busy_wallet_flagged_not_hidden(self):
+        s = d.organic_split({"wallets_short": {"0xeda6...d776": 40, "new": 9}})
+        self.assertEqual(s["check"], {"new": 9})
+        self.assertEqual(s["organic_calls"], 9)
 
     def test_no_src_yet(self):
         self.assertIn("none yet", d.build({"version": "x", "external": {}}, "2026-12-22"))
