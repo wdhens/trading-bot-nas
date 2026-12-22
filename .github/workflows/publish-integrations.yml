@@ -6,10 +6,10 @@ on:
     paths: [integrations/**, .github/workflows/publish-integrations.yml]
   workflow_dispatch:
     inputs:
-      registry:
-        description: Where to publish
+      target:
+        description: What to publish
         type: choice
-        options: [pypi, npm]
+        options: [pypi-core, pypi-langchain, pypi-crewai, npm]
         required: true
 permissions:
   contents: read
@@ -50,29 +50,23 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - name: Publish to npm
-        if: github.event_name == 'workflow_dispatch' && inputs.registry == 'npm' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && inputs.target == 'npm' && github.ref == 'refs/heads/main'
         run: npm publish --workspaces --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
   pypi:
     needs: python
-    if: github.event_name == 'workflow_dispatch' && inputs.registry == 'pypi' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.target, 'pypi-') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        # PyPI allows one new project per repository, workflow and environment, so each package has its own environment.
-        include:
-          - {package: agent-data-desk, environment: pypi-core}
-          - {package: langchain-agent-data-desk, environment: pypi-langchain}
-          - {package: crewai-agent-data-desk, environment: pypi-crewai}
-    environment: ${{ matrix.environment }}
+    # PyPI allows one new project per repository, workflow and environment, so each package has its own environment.
+    environment: ${{ inputs.target }}
+    env:
+      PACKAGES: '{"pypi-core": "agent-data-desk", "pypi-langchain": "langchain-agent-data-desk", "pypi-crewai": "crewai-agent-data-desk"}'
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
-        with: {name: "python-${{ matrix.package }}", path: dist}
+        with: {name: "python-${{ fromJSON(env.PACKAGES)[inputs.target] }}", path: dist}
       - uses: pypa/gh-action-pypi-publish@release/v1
         with: {skip-existing: true}
