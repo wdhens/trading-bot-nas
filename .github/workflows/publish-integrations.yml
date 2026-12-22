@@ -59,10 +59,20 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.registry == 'pypi' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: pypi
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        # PyPI allows one new project per repository, workflow and environment, so each package has its own environment.
+        include:
+          - {package: agent-data-desk, environment: pypi-core}
+          - {package: langchain-agent-data-desk, environment: pypi-langchain}
+          - {package: crewai-agent-data-desk, environment: pypi-crewai}
+    environment: ${{ matrix.environment }}
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
-        with: {pattern: python-*, merge-multiple: true, path: dist}
+        with: {name: "python-${{ matrix.package }}", path: dist}
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with: {skip-existing: true}
