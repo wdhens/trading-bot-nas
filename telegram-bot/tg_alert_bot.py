@@ -39,6 +39,8 @@ FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
 REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sides when an invited person starts a trial
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
+REPORT_PRICE = int(os.environ.get("TG_REPORT_STARS", "40"))   # one-off full token report, ~USD 0.52 to us; costs us about nothing per read
+REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
@@ -375,7 +377,10 @@ def check_text(d):
 
 
 def check_buttons(d):
-    return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}],
+    rep = "rep-%s-%s" % (d.get("chain"), d.get("token"))
+    rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
+        PAID and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") != "NO_CONTRACT") else []
+    return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
                                 [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
                                     urllib.parse.quote("https://t.me/%s" % BOTNAME(), safe=""), urllib.parse.quote("Free token and pool check in Telegram", safe=""))}]]}
@@ -558,6 +563,57 @@ WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stable
            "/stop  mute alerts\n/paysupport  payment help\n/terms\n\n%s")
 
 
+def report_invoice(chat, chain, token):
+    """One-off purchase in Stars: the full answer of our paid token verdict (reasons per dimension, liquidity, what was not checked)."""
+    return api("sendInvoice", chat_id=chat, title="Full token report", description="Reasons for each of the four levels, liquidity in USD, trade test, "
+               "what was NOT checked, sources. One report for %s on %s. Data, not advice." % (token[:10] + "...", chain),
+               payload="rep:%s:%s" % (chain, token), provider_token="", currency="XTR", prices=[{"label": "Full report", "amount": REPORT_PRICE}])
+
+
+def report_text(v):
+    a = v.get("answer") or {}
+    sym = re.sub(r"[^A-Za-z0-9$_+-]", "", str(a.get("symbol") or ""))[:16]
+    lines = ["Full report %s on %s: %s (confidence %s)" % (sym or "token", (v.get("query") or {}).get("chain"), a.get("decision"), a.get("confidence")),
+             str(a.get("reason") or "")[:400], ""]
+    for k, dd in (v.get("dimensions") or {}).items():
+        if dd.get("level") != "n/a":
+            lines.append("%s: %s. %s" % (k, dd.get("level"), str(dd.get("why") or "")[:200]))
+    f = v.get("factors") or {}
+    if f.get("pool_depth_usd") is not None:
+        lines.append("Pool depth: about $%s" % format(int(f["pool_depth_usd"]), ","))
+    if f.get("trade_test"):
+        lines.append("Trade test: %s" % json.dumps(f["trade_test"])[:300])
+    if f.get("flags"):
+        lines.append("Flags: %s" % ", ".join(str(x) for x in f["flags"])[:300])
+    lines.append("")
+    lines.append("Not checked: " + "; ".join(str(x) for x in (v.get("not_checked") or []))[:500])
+    lines.append("Automatic on-chain screen, not advice and not a safety guarantee. " + DISCLAIMER)
+    return "\n".join(lines)[:3900]
+
+
+def deliver_report(s, uid, chat, sp, t):
+    try:
+        _, chain, token = (sp.get("invoice_payload") or "").split(":", 2)
+        req = urllib.request.Request(DESK + "/internal/tg-full?" + urllib.parse.urlencode({"token": token, "chain": chain}),
+                                     headers={"User-Agent": "desk-telegram/1.0", "X-Desk-Key": REPORT_KEY})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            v = json.loads(r.read().decode())
+        if not (v.get("answer") or {}).get("decision"):
+            raise ValueError("no verdict")
+        send(chat, report_text(v))
+        s["stats"]["reports"] = s["stats"].get("reports", 0) + 1
+        send(chat, "Want this kind of warning before it happens? /trial gives %d days of alerts free." % TRIAL_DAYS)
+    except Exception as e:  # noqa: BLE001 - we could not deliver, so give the Stars back
+        try:
+            api("refundStarPayment", user_id=int(uid), telegram_payment_charge_id=sp.get("telegram_payment_charge_id"))
+            send(chat, "We could not read this token right now, so your %d Stars were refunded." % REPORT_PRICE)
+            s["stats"]["refunds"] = s["stats"].get("refunds", 0) + 1
+        except Exception as e2:  # noqa: BLE001
+            send(chat, "We could not deliver the report and the refund failed. Write /paysupport.")
+            if ADMIN:
+                send(ADMIN, "REFUND FAILED %s: %s / %s" % (sp.get("telegram_payment_charge_id"), str(e)[:80], str(e2)[:80]))
+
+
 def handle_message(s, m, t=None):
     t = t or now()
     chat = m["chat"]["id"]
@@ -567,6 +623,18 @@ def handle_message(s, m, t=None):
     known = uid in s["users"]
     u = s["users"].setdefault(uid, {"chat": chat, "until": 0, "trial": False, "joined": t})
     sp = m.get("successful_payment")
+    if sp and str(sp.get("invoice_payload") or "").startswith("rep:"):
+        charge = sp.get("telegram_payment_charge_id")
+        if charge and charge in u.setdefault("charges", []):
+            return
+        if charge:
+            u["charges"] = (u["charges"] + [charge])[-12:]
+        s["stats"]["report_stars"] = s["stats"].get("report_stars", 0) + int(sp.get("total_amount", 0))
+        os.makedirs(DIR, exist_ok=True)
+        with open(LEDGER_F, "a") as f:
+            f.write(json.dumps({"t": t, "user": uid, "stars": sp.get("total_amount"), "charge": charge, "report": True}) + "\n")
+        POOL.submit(deliver_report, s, uid, chat, sp, t)
+        return
     if sp:
         charge = sp.get("telegram_payment_charge_id")
         if charge and charge in u.setdefault("charges", []):
@@ -594,6 +662,17 @@ def handle_message(s, m, t=None):
         u["ref"] = words[1][4:]   # counts only once the invited person starts the trial
     if cmd == "/invite":
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
+    elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
+        parts = words[1].split("-", 2)
+        if len(parts) == 3 and re.fullmatch(r"[a-z0-9]{3,12}", parts[1]) and re.fullmatch(r"[A-Za-z0-9]{8,64}", parts[2]):
+            try:
+                report_invoice(chat, parts[1], parts[2])
+            except RuntimeError as e:
+                send(chat, "Payment could not start, try again later.")
+                if ADMIN:
+                    send(ADMIN, "report invoice error: %s" % e)
+        else:
+            send(chat, "That report link is not valid. Send /check and a token address.")
     elif cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":

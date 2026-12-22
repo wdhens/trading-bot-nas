@@ -50,6 +50,30 @@ class T(unittest.TestCase):
         tg.handle_message(s, self.msg("/start ref_8", uid=7), 3000)  # existing user can't be invited
         self.assertNotIn("ref", s["users"]["7"])
 
+    def test_report_purchase_flow(self):
+        s = tg.load(); calls = []
+        tg.api = lambda m, **p: (calls.append((m, p)) or {})
+        tg.handle_message(s, self.msg("/start rep-base-0x" + "a" * 40, uid=9), 1000)
+        inv = [p for m, p in calls if m == "sendInvoice"][0]
+        self.assertEqual((inv["currency"], inv["prices"][0]["amount"], inv["provider_token"]), ("XTR", tg.REPORT_PRICE, ""))
+        tg.handle_message(s, self.msg("/start rep-base-bad;rm", uid=9), 1001)       # junk is never turned into an invoice
+        self.assertEqual(len([1 for m, p in calls if m == "sendInvoice"]), 1)
+        got = []
+        class P:
+            def submit(self, f, *a): got.append(a)
+        tg.POOL, old = P(), tg.POOL
+        try:
+            pay = {"invoice_payload": inv["payload"], "total_amount": 40, "telegram_payment_charge_id": "c1"}
+            tg.handle_message(s, self.msg(uid=9, successful_payment=pay), 1002)
+            tg.handle_message(s, self.msg(uid=9, successful_payment=pay), 1003)     # redelivered: delivered once
+        finally:
+            tg.POOL = old
+        self.assertEqual(len(got), 1)
+        self.assertEqual(s["users"]["9"].get("paid_n", 0), 0)                       # a report is not a subscription
+        v = {"answer": {"decision": "CAUTION", "confidence": 0.8, "reason": "x", "symbol": "AB"}, "query": {"chain": "base"},
+             "dimensions": {"contract": {"level": "low", "why": "ok"}}, "factors": {"pool_depth_usd": 12345}, "not_checked": ["holders"]}
+        self.assertIn("$12,345", tg.report_text(v))
+
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
                               {"symbol": "SML", "pegType": "peggedUSD", "price": 0.5, "circulating": {"peggedUSD": 1e6}},
