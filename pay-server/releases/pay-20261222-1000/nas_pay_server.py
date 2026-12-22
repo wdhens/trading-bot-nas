@@ -8885,7 +8885,7 @@ FEEDS: List[Dict[str, Any]] = [
      "validate": validate_token_risk, "qbuilder": build_token_check,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token quick check before a trade",
-     "tags": ["honeypot check", "token risk check", "pre-trade token check", "rug check", "token safety check"],
+     "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
      "description": "Quick pre-trade token check, $0.005: ?token=0x...&chain=base. Short answer in one call: AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD and contract flags. Direct on-chain reads, cached 5 minutes so you can call it before every trade. No buy/sell simulation yet (stated). Upgrade: /v1/token-verdict. Not advice.",
      "example": {"feed": "token_check", "answer": {"decision": "CAUTION", "confidence": 0.55,
                  "reason": "liquidity: thin pool depth $8,200 (Uniswap v3 only)"},
@@ -9317,7 +9317,7 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
      "validate": _verdict_kind_validator("token"), "qbuilder": build_verdict_query,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token risk verdict: avoid, caution or no red flags",
-     "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot check", "token security grade"],
+     "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
      "description": "Should I buy or route funds into this token? ?token=0x...&chain=base (Ethereum, Base, Arbitrum, Polygon and more). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Direct on-chain reads; no buy/sell simulation yet, stated in every answer. Not advice. $0.02.",
      "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
                                                 "confidence": 0.8}, "dimensions": {"contract": {"level": "elevated"}}}},
@@ -10560,8 +10560,8 @@ ROUTE_NAMES = {
 }
 ROUTE_NAMES.update(ROUTE_NAMES_EXTRA)
 SEARCH_TAGS = {
-    "/v1/token-check": ["honeypot check", "token risk check", "pre-trade token check", "rug check", "token safety check"],
-    "/v1/token-verdict": ["token risk verdict", "is this token safe", "rug check", "honeypot check", "token security grade"],
+    "/v1/token-check": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
+    "/v1/token-verdict": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
     "/v1/pool-verdict": ["lp pool verdict", "should i provide liquidity", "defi pool risk", "uniswap pool risk", "impermanent loss"],
     "/v1/verdict": ["token verdict", "pool verdict", "defi risk grade", "rug check", "lp risk"],
     "/v1/battery-report": ["home battery", "thuisbatterij", "net metering netherlands", "saldering", "battery payback"],
