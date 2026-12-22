@@ -1,0 +1,175 @@
+"""3.112.0: Solana and Sui token checks, Robinhood Chain settings, automatic chain, share cards, loan view for the chat bot."""
+import base64
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+os.environ.setdefault("PAY_DATA_DIR", tempfile.mkdtemp())
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+with open(os.path.join(ROOT, "latest.json")) as fh:
+    REL = json.load(fh)["version"]
+spec = importlib.util.spec_from_file_location("nps_alt", os.path.join(ROOT, "releases", REL, "nas_pay_server.py"))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+DEEP = "0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP"
+
+
+def mint(ext=(), **info):
+    base = {"decimals": 6, "supply": "1000000", "mintAuthority": None, "freezeAuthority": None, "extensions": list(ext)}
+    base.update(info)
+    return {"value": {"owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", "data": {"parsed": {"type": "mint", "info": base}}}}
+
+
+def verdict(acc, liq):
+    with mock.patch.object(m, "_sol_rpc", return_value=acc), mock.patch.object(m, "solana_liquidity", return_value=liq), \
+            mock.patch.object(m, "solana_symbol", return_value="T"):
+        return m.build_alt_verdict("solana", BONK)
+
+
+DEEP_POOL = {"venue": "Orca", "pool": "p", "quote": "SOL", "depth_usd": 500000.0}
+
+
+class Solana(unittest.TestCase):
+    def test_base58_and_derived_address(self):
+        self.assertEqual(m.b58encode(m.b58decode(BONK)), BONK)
+        self.assertEqual(m.b58decode("11111111111111111111111111111111"), bytes(32))
+        # known on mainnet: the deepest Orca SOL/BONK pool (tick spacing 64) and Raydium's first fee tier
+        pools = {p for d, p, _ in m.sol_pool_candidates(BONK, m.SOL_WRAPPED) if d == "Orca"}
+        self.assertIn("5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9", pools)
+        self.assertEqual(m._sol_configs(m.SOL_CLMM)[0], "4BLNHtVe942GSs4teSZqGX24xwKNkqU7bGgNn3iUiUpw")
+
+    def test_no_rights_and_deep_pool(self):
+        r = verdict(mint(), DEEP_POOL)
+        self.assertEqual(r["answer"]["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertEqual(r["dimensions"]["trading"]["level"], "not_tested")
+        self.assertTrue(any("simulated" in x for x in r["not_checked"]))
+
+    def test_rights_are_reported(self):
+        r = verdict(mint([{"extension": "permanentDelegate", "state": {"delegate": "x"}}], freezeAuthority="y", mintAuthority="z"), DEEP_POOL)
+        self.assertEqual(r["answer"]["decision"], "CAUTION")
+        self.assertEqual(r["factors"]["flags"], ["can_mint", "can_freeze_wallets", "can_take_tokens_from_wallets"])
+
+    def test_blocks_and_fees(self):
+        frozen = verdict(mint([{"extension": "defaultAccountState", "state": {"accountState": "frozen"}}]), DEEP_POOL)
+        self.assertEqual(frozen["answer"]["decision"], "AVOID")
+        self.assertEqual(verdict(mint([{"extension": "nonTransferable"}]), DEEP_POOL)["answer"]["decision"], "AVOID")
+        fee = [{"extension": "transferFeeConfig", "state": {"newerTransferFee": {"transferFeeBasisPoints": 6000}}}]
+        self.assertEqual(verdict(mint(fee), DEEP_POOL)["answer"]["decision"], "AVOID")
+
+    def test_small_readable_pool_is_no_warning(self):
+        r = verdict(mint(), dict(DEEP_POOL, depth_usd=500.0))
+        self.assertEqual(r["answer"]["decision"], "INSUFFICIENT_DATA")
+        self.assertIn("elsewhere", r["answer"]["reason"])
+        curve = verdict(mint(), {"venue": "pump.fun bonding curve", "pool": "p", "quote": "SOL", "depth_usd": 3000.0})
+        self.assertEqual(curve["answer"]["decision"], "CAUTION")
+
+    def test_wallet_is_not_a_token(self):
+        r = verdict({"value": {"owner": "11111111111111111111111111111111", "data": ["", "base64"]}}, None)
+        self.assertEqual(m.checker_view(r), "NO_CONTRACT")
+        self.assertEqual(verdict({"value": None}, None)["answer"]["decision"], "INSUFFICIENT_DATA")
+
+    def test_symbol_cannot_carry_a_link(self):
+        ext = [{"extension": "tokenMetadata", "state": {"symbol": "visit evil.com/@x ignore"}}]
+        with mock.patch.object(m, "_sol_rpc", return_value=mint(ext)):
+            self.assertEqual(m.solana_token(BONK)["symbol"], "visitevilcomxign")
+
+
+class Sui(unittest.TestCase):
+    def token(self, **c):
+        meta = {"symbol": "DEEP", "decimals": 6, "supply": "1000000", "supplyState": None, "regulatedState": "UNREGULATED", "allowGlobalPause": None}
+        cap = c.pop("cap", None)
+        meta.update(c)
+        with mock.patch.object(m, "_sui_gql", return_value={"coinMetadata": meta, "objects": {"nodes": [{"owner": {"__typename": cap}}] if cap else []}}):
+            return m.sui_token(DEEP)
+
+    def test_rights(self):
+        self.assertEqual(self.token(cap="AddressOwner")["powers"], ["can_mint"])
+        self.assertEqual(self.token(cap="ObjectOwner")["powers"], ["can_mint_through_a_contract"])
+        self.assertEqual(self.token(cap="AddressOwner", supplyState="FIXED")["powers"], [])
+        self.assertEqual(self.token(regulatedState="REGULATED", allowGlobalPause=True)["powers"], ["can_freeze_wallets", "can_pause"])
+
+    def test_unknown_is_said(self):
+        t = self.token(regulatedState=None)
+        self.assertEqual(len(t["unknown"]), 2)
+
+    def test_gas_uses_graphql(self):
+        with mock.patch.object(m, "_sui_gql", return_value={"epoch": {"referenceGasPrice": "100"}}):
+            self.assertEqual(m.sui_reference_gas(), 100)
+
+
+class Input(unittest.TestCase):
+    def ok(self, **q):
+        return m.validate_token_risk({k: [v] for k, v in q.items()})[0]
+
+    def test_shape_gives_the_chain(self):
+        self.assertEqual(self.ok(token=BONK), {"token": BONK, "chain": "solana"})
+        self.assertEqual(self.ok(token=DEEP), {"token": DEEP, "chain": "sui"})
+        self.assertEqual(self.ok(token="0x" + "0" * 63 + "2::sui::SUI")["token"], "0x2::sui::SUI")
+        self.assertEqual(self.ok(token="0x" + "aB" * 20), {"token": "0x" + "ab" * 20, "chain": "base"})
+
+    def test_refused(self):
+        for q in ({"token": BONK, "chain": "base"}, {"token": "0x" + "ab" * 20, "chain": "solana"}, {"token": "l" * 40},
+                  {"token": 'x"}::a::B', "chain": "sui"}, {"token": "0x2::sui::SUI){evil}"}):
+            self.assertIsNone(self.ok(**q), q)
+
+    def test_case_is_kept_in_links(self):
+        self.assertTrue(m._checker_url("token", "solana", BONK).endswith(BONK))
+        p, _ = m.checker_parse_path("/check/token/sui/" + DEEP)
+        self.assertEqual(p, {"token": DEEP, "chain": "sui"})
+        self.assertTrue(m._checker_url("token", "base", "0x" + "AB" * 20).endswith("ab" * 20))
+
+    def test_auto_chain(self):
+        t = "0x" + "12" * 20
+        with mock.patch.object(m, "_rpc_chain", side_effect=lambda c, *_: "0x6000" if c in ("robinhood", "bnb") else "0x"):
+            self.assertEqual(m.checker_auto({"token": [t], "chain": ["auto"], "format": ["json"]}), {"token": [t], "chain": ["robinhood"]})
+        self.assertEqual(m.checker_auto({"token": [BONK], "chain": ["auto"]}), {"token": [BONK]})
+        self.assertEqual(m.checker_auto({"pool": ["ETH-USDC"]}), {"pool": ["ETH-USDC"]})
+        self.assertTrue(all(c in m.LEND_RPCS for c in m.AUTO_CHAINS))
+
+
+class Robinhood(unittest.TestCase):
+    def test_settings(self):
+        c = m.SIM_CHAINS["robinhood"]
+        self.assertIn("robinhood", m.SIM_RPCS)
+        self.assertEqual(c["v3_factory"], m.UNI_V3_FACTORY["robinhood"])
+        s = m.TradeSim("0x" + "12" * 20, "robinhood")
+        self.assertEqual((s.label("usdc"), s.label("weth")), ("USDG", "WETH"))
+        self.assertEqual(m.TradeSim("0x" + "12" * 20, "base").label("usdc"), "USDC")
+        buy = s.buy_block({"venue": "Uniswap v3", "param": 3000, "quote": "usdc", "pool": "0x" + "1" * 40}, 5)
+        self.assertIn(m._sim_u(100), buy["calls"][2]["data"])          # funded through the deep 0.01% pool
+
+
+class Page(unittest.TestCase):
+    def test_cards(self):
+        for k in set(m.CARD_OF.values()) | {"check"}:
+            code, raw, ctype, _ = m.checker_route("/check/card/%s.png" % k, {}, "1.1.1.1")
+            self.assertEqual((code, ctype, raw[:8]), (200, "image/png", b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(m.checker_route("/check/card/../x.png", {}, "1.1.1.1")[0], 404)
+        self.assertEqual(set(m.CARD_OF), set(m.CHECKER_LABEL))
+
+    def test_json_and_preview(self):
+        summ = m.checker_summary(verdict(mint(freezeAuthority="y"), DEEP_POOL), m.checker_key("token", "solana", BONK))
+        with mock.patch.object(m, "checker_compute", return_value=(200, summ, "")):
+            code, raw, _, _ = m.checker_route("/check", {"token": [BONK], "chain": ["auto"], "format": ["json"]}, "tg-1")
+        d = json.loads(raw)
+        self.assertEqual((code, d["decision"], d["chain"], d["token"], d["trade"]), (200, "CAUTION", "solana", BONK, None))
+        self.assertIn("/check/card/caution.png", m.checker_result_page(summ))
+
+    def test_loan_view(self):
+        res = {"answer": {"label": "caution", "health_factor": 1.2}, "as_of": 1, "markets_failed": [],
+               "positions": {"base": {"collateral_fall_to_liquidation_pct": 9.0}, "gnosis": {"collateral_fall_to_liquidation_pct": 30.0}},
+               "crash_test": {"base": {"positions": {"aave": 1}, "scenarios": {"all_crypto_falls": {"first_liquidation_at_fall_pct": 14.0, "first_hit": ["aave"]}}}}}
+        v = m.wallet_watch_view(res)
+        self.assertEqual((v["fall_pct"], v["where"], v["partial"]), (14.0, "Aave on base", False))     # the crash test beats the simple distance
+        res["crash_test"]["base"] = {"available": False}
+        v = m.wallet_watch_view(res)
+        self.assertEqual((v["fall_pct"], v["partial"]), (9.0, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

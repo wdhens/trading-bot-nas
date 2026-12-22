@@ -5,17 +5,25 @@ Started and kept alive by pay_tick.py when TELEGRAM_BOT_TOKEN is set. One long-r
   * Subscribers pay in Telegram Stars (monthly subscription, Telegram's own rule for digital goods) and get
     data alerts in a private chat: stablecoin depegs, extreme perp funding, Fear & Greed zone changes, and a daily digest.
   * Optional free channel (TG_FREE_CHANNEL=@name or -100id): same alerts after a delay + the daily digest, as a teaser.
-  * Data only, never advice. State is one JSON file. Nothing else is stored about a user than ids and expiry.
+  * Free for everyone: a token check. In a group, "/check <address>" or a message that is only an address; in any other
+    chat "@bot <address>" (inline mode). The answer comes from our own pay server on this machine (/check, same limits).
+  * For subscribers: /watch <wallet> re-reads the wallet's loans every hour and warns when a liquidation comes closer.
+  * It never writes to a chat first: groups add it themselves, and it only answers there.
+  * Data only, never advice. State is one JSON file. Stored about a user: ids, expiry and the wallets they asked us
+    to watch (/unwatch deletes them).
 Env: TELEGRAM_BOT_TOKEN (required), TG_FREE_CHANNEL, TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
 TG_FREE_DELAY_MIN (60), TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
 """
 import json
 import os
+import queue
+import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 DIR = os.environ.get("TG_BOT_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot")
@@ -31,6 +39,13 @@ MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
 DISCLAIMER = "Data alerts, not financial advice. Source data can be wrong or late."
 BRAND = "Agent Data Desk"
+DESK = os.environ.get("TG_DESK_URL") or "http://127.0.0.1:%s" % os.environ.get("PORT", "8402")
+GROUP_HOURLY = 20        # answers per chat per hour, so the bot can never flood a group
+REPEAT_SEC = 600         # the same bare address is answered once per 10 minutes per chat
+WATCH_EVERY = 3600
+WATCH_PER_USER = 2
+WATCH_TOTAL = int(os.environ.get("TG_WATCH_TOTAL", "40"))   # each reading costs the NAS about 100 chain reads
+WATCH_LEVELS = (20.0, 10.0, 5.0)                            # percent of price fall left; assumptions, stated in /watch
 
 
 # ---------- plumbing ----------
@@ -68,7 +83,7 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {})):
+    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {})):
         s.setdefault(k, v)
     return s
 
@@ -245,16 +260,228 @@ def maybe_digest(s, g, t=None):
             send(u["chat"], txt)
 
 
+# ---------- free token check ----------
+POOL = ThreadPoolExecutor(2)
+DONE = queue.Queue()     # finished wallet readings; only the main loop touches the state
+_ANSWERED = {}           # chat -> [times]; memory only
+_REPEATS = {}            # (chat, token) -> time; memory only
+_B58 = r"[1-9A-HJ-NP-Za-km-z]{32,44}"
+TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(0x[0-9a-fA-F]{1,64}::[A-Za-z]\w{0,60}::[A-Za-z]\w{0,60}|0x[0-9a-fA-F]{40}|%s)(?![0-9A-Za-z:])" % _B58)
+MARK = {"AVOID": "\U0001F534", "CAUTION": "\U0001F7E0", "THIN_POOL": "\U0001F7E0", "NO_MATERIAL_RED_FLAGS_DETECTED": "\U0001F7E2"}
+
+
+def desk(path, who, form=None):
+    """Ask our own server on this machine. `who` keeps the free limits per chat. Returns (status, dict)."""
+    data = urllib.parse.urlencode(form).encode() if form else None
+    req = urllib.request.Request(DESK + path, data=data, headers={"User-Agent": "desk-telegram/1.0", "X-Real-IP": who})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode())
+        except Exception:
+            return e.code, {}
+    except Exception:
+        return 0, {}
+
+
+def token_check(token, who):
+    return desk("/check?" + urllib.parse.urlencode({"token": token, "chain": "auto", "format": "json", "src": "telegram"}), who)
+
+
+def check_text(d):
+    """The answer in a chat. The symbol is text from a stranger's contract: strip all that could become a link or a mention."""
+    sym = re.sub(r"[^A-Za-z0-9$_+-]", "", str(d.get("symbol") or ""))[:16]
+    lines = ["%s %s on %s: %s" % (MARK.get(d["decision"], "\u26AA"), sym or d["token"][:10] + "...", d["chain"], d["label"])]
+    if d["decision"] in ("NO_CONTRACT", "THIN_POOL"):
+        lines.append(d["meaning"])
+    elif d.get("reason") and d["reason"] != "no material red flags in the checks run":
+        why = d["reason"].replace("no material red flags in the checks run; context: ", "").replace("_", " ")
+        lines.append(why[:1].upper() + why[1:] + ".")
+    if d["decision"] != "NO_CONTRACT":
+        lines.append(d.get("trade") or "We did not simulate a sale of this token.")
+    lines.append("Automatic check, not advice and not a safety guarantee.")
+    return "\n".join(lines)
+
+
+def check_buttons(d):
+    return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}],
+                                [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}]]}
+
+
+def allow_answer(chat, token, asked, t):
+    """Flood guard. asked = someone used /check, so a repeat is wanted."""
+    hits = [x for x in _ANSWERED.get(chat, []) if x > t - 3600]
+    if len(hits) >= GROUP_HOURLY or (not asked and _REPEATS.get((chat, token), 0) > t - REPEAT_SEC):
+        return False
+    if len(_REPEATS) > 5000:
+        _REPEATS.clear()
+        _ANSWERED.clear()
+    _ANSWERED[chat] = hits + [t]
+    _REPEATS[(chat, token)] = t
+    return True
+
+
+def answer_check(chat, msg_id, token, asked, private):
+    code, d = token_check(token, "tg-%s" % chat)
+    if code != 200 or "decision" not in d:
+        if asked:
+            send(chat, d.get("error") or "The check is not available right now. Try again in a few minutes.", reply_to_message_id=msg_id)
+        return
+    if d["decision"] == "NO_CONTRACT" and not asked:
+        return                                   # someone shared a wallet address: nothing to say in a group
+    txt = check_text(d)
+    if private and d["decision"] == "NO_CONTRACT" and re.fullmatch(r"0x[0-9a-fA-F]{40}", token):
+        txt += "\nIs this a wallet with a loan? /watch %s" % token
+    send(chat, txt, reply_to_message_id=msg_id, allow_sending_without_reply=True, reply_markup=check_buttons(d))
+
+
+def answer_inline(qid, uid, token):
+    code, d = token_check(token, "tg-u%s" % uid)
+    if code != 200 or "decision" not in d:
+        return
+    try:
+        api("answerInlineQuery", inline_query_id=qid, cache_time=300, results=[
+            {"type": "article", "id": "1", "title": check_text(d).split("\n")[0], "description": d.get("reason") or d["meaning"],
+             "input_message_content": {"message_text": check_text(d), "link_preview_options": {"is_disabled": True}},
+             "reply_markup": check_buttons(d)}])
+    except RuntimeError as e:                    # Telegram forgets a query after some seconds; the result is cached for the next one
+        print("inline: %s" % e)
+
+
+def handle_check(s, m, t):
+    """True when the message was a token check."""
+    text = (m.get("text") or "").strip()
+    private = m["chat"].get("type") == "private"
+    cmd = text.split()[0].lower() if text else ""
+    name, _, at = cmd.partition("@")
+    if at and at != BOTNAME().lower():
+        return False
+    asked = name == "/check"
+    hit = TOKEN_RE.search(text)
+    chat = m["chat"]["id"]
+    if asked and not hit:
+        send(chat, "Send /check with a token address. Works for Base, Ethereum, Robinhood Chain, Arbitrum, Solana, Sui and more.")
+        return True
+    if not hit or (not asked and hit.group(0) != text):
+        return False
+    if allow_answer(chat, hit.group(0), asked or private, t):
+        s["stats"]["checks"] = s["stats"].get("checks", 0) + 1
+        POOL.submit(answer_check, chat, m.get("message_id"), hit.group(0), asked or private, private)
+    return True
+
+
+# ---------- wallet watch ----------
+def watch_level(d):
+    """0 = more than 20% of price fall left, 1 to 3 = 20, 10, 5% or less, 3 also when a loan can be liquidated now. None = no verdict."""
+    if d.get("liquidatable_now"):
+        return 3
+    f = d.get("fall_pct")
+    if f is None:
+        return None if d.get("partial") else 0
+    lvl = sum(1 for x in WATCH_LEVELS if f <= x)
+    return lvl if lvl or not d.get("partial") else None
+
+
+def watch_text(addr, d):
+    short = addr[:6] + "..." + addr[-4:]
+    if d.get("liquidatable_now"):
+        return "Wallet %s: a loan can be liquidated right now on %s." % (short, ", ".join(d["liquidatable_now"]))
+    if d.get("fall_pct") is None:
+        return "Wallet %s: %s." % (short, "some lenders did not answer, no complete reading yet" if d.get("partial") else
+                                   "no loan found that a fall in crypto prices would liquidate")
+    return "Wallet %s: if crypto prices fall about %.1f%%, liquidation can start (%s)." % (short, d["fall_pct"], d["where"])
+
+
+WATCH_NOTE = ("Read about once an hour from Aave, Compound, Moonwell and the larger Morpho markets. Prices can move faster than that, "
+              "so do not rely on this alone.")
+
+
+def read_wallet(uid, addr):
+    code, d = desk("/check/wallet", "tg-watch", {"address": addr, "format": "json"})
+    DONE.put((uid, addr, d if code == 200 and "label" in d else None))
+
+
+def watch_schedule(s, t):
+    """Start at most one due reading per round."""
+    for uid, u in s["users"].items():
+        if u.get("watch") and not active(u, t) and not u.get("watch_off"):
+            u["watch_off"] = True
+            send(u["chat"], "Wallet watch is paused: %s /subscribe turns it on again." % (
+                "alerts are muted." if u.get("until", 0) > t else "your access has ended."))
+    due = [(w["t"], uid, w) for uid, u in s["users"].items() if active(u, t) for w in u.get("watch", []) if w["t"] <= t - WATCH_EVERY]
+    if due:
+        _, uid, w = min(due, key=lambda x: x[0])
+        w["t"] = t
+        POOL.submit(read_wallet, uid, w["a"])
+
+
+def watch_result(s, uid, addr, d, t):
+    u = s["users"].get(uid) or {}
+    w = next((x for x in u.get("watch", []) if x["a"] == addr), None)
+    if not w or not active(u, t):
+        return
+    u.pop("watch_off", None)
+    lvl = watch_level(d) if d else None
+    if lvl is None:
+        w["miss"] = w.get("miss", 0) + 1
+        if w["miss"] == 3:
+            send(u["chat"], "I could not fully read wallet %s...%s for about 3 hours, so I cannot warn you about it now. I keep trying." % (addr[:6], addr[-4:]))
+        return
+    missed, w["miss"] = w.get("miss", 0) >= 3, 0
+    old = w.get("lvl")
+    if old is not None and lvl < old and not d.get("liquidatable_now") and d.get("fall_pct") is not None and d["fall_pct"] <= WATCH_LEVELS[old - 1] + 2:
+        lvl = old                                # just above the line: no back and forth
+    if old is None or missed:
+        send(u["chat"], "%s\n\n%s\n%s" % (watch_text(addr, d), WATCH_NOTE, DISCLAIMER))
+    elif lvl > old or (lvl >= 2 and t - w.get("said", 0) >= 86400):
+        send(u["chat"], "LOAN WARNING: %s\n\n%s" % (watch_text(addr, d), DISCLAIMER))
+        s["stats"]["loan_warnings"] = s["stats"].get("loan_warnings", 0) + 1
+    elif lvl < old and old >= 2:
+        send(u["chat"], "More room again. %s" % watch_text(addr, d))
+    else:
+        w["lvl"] = lvl
+        return
+    w["lvl"], w["said"] = lvl, t
+
+
+def watch_command(s, u, chat, cmd, arg, t):
+    ws = u.setdefault("watch", [])
+    addr = arg.lower()
+    if cmd == "/wallets":
+        send(chat, "Watching: %s. /unwatch stops and deletes them." % ", ".join(w["a"] for w in ws) if ws else "No wallet watched. /watch 0x... starts.")
+    elif cmd == "/unwatch":
+        u["watch"] = [w for w in ws if addr and w["a"] != addr]
+        send(chat, "Deleted. Still watching %d wallet(s)." % len(u["watch"]))
+    elif not re.fullmatch(r"0x[0-9a-f]{40}", addr):
+        send(chat, "Send /watch and the public address of a wallet with a DeFi loan (0x...). I warn you when a price fall of 20%, 10% or 5% "
+                   "would be enough to start a liquidation. " + WATCH_NOTE + " Never share a private key or seed phrase.")
+    elif not active(u, t):
+        send(chat, "Wallet watch is part of the alerts: /trial (%d days free) or /subscribe." % TRIAL_DAYS)
+    elif any(w["a"] == addr for w in ws):
+        send(chat, "I already watch that wallet.")
+    elif len(ws) >= WATCH_PER_USER:
+        send(chat, "You can watch %d wallets. /unwatch 0x... removes one." % WATCH_PER_USER)
+    elif sum(len(x.get("watch", [])) for x in s["users"].values()) >= WATCH_TOTAL:
+        send(chat, "All places for wallet watch are taken right now. The free check is at /check/wallet on our site.")
+    else:
+        ws.append({"a": addr, "t": t})
+        send(chat, "Watching. The first reading follows in a minute or two. I store this address to do it; /unwatch deletes it.")
+        POOL.submit(read_wallet, str(chat), addr)
+
+
 # ---------- commands ----------
 def invoice_link():
     return api("createInvoiceLink", title="%s alerts, 30 days" % BRAND,
-               description="Instant data alerts: stablecoin depegs, funding spikes, Fear & Greed changes, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
+               description="Instant data alerts: stablecoin depegs, funding spikes, Fear & Greed changes, wallet loan warnings, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
                payload="sub30", currency="XTR", prices=[{"label": "30 days", "amount": PRICE}],
                subscription_period=MONTH)
 
 
 WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stablecoin depegs, extreme perp funding, "
-           "Fear & Greed zone changes, plus a daily digest.\n\n/trial  free %d days\n/subscribe  %d Stars per 30 days\n/status  your access\n"
+           "Fear & Greed zone changes, plus a daily digest. It can also watch a wallet and warn when its loan comes close to liquidation.\n\n"
+           "Free, also in groups: /check and a token address. In any chat: type the bot's name and an address.\n\n/watch  loan warnings for a wallet\n/trial  free %d days\n/subscribe  %d Stars per 30 days\n/status  your access\n"
            "/stop  mute alerts\n/paysupport  payment help\n/terms\n\n%s")
 
 
@@ -262,7 +489,7 @@ def handle_message(s, m, t=None):
     t = t or now()
     chat = m["chat"]["id"]
     uid = str((m.get("from") or {}).get("id", chat))
-    if m["chat"].get("type") != "private":
+    if (m.get("from") or {}).get("is_bot") or handle_check(s, m, t) or m["chat"].get("type") != "private":
         return
     u = s["users"].setdefault(uid, {"chat": chat, "until": 0, "trial": False, "joined": t})
     sp = m.get("successful_payment")
@@ -286,8 +513,8 @@ def handle_message(s, m, t=None):
         if ADMIN:
             send(ADMIN, "Payment: %s Stars (total %s)" % (sp.get("total_amount"), s["stats"]["stars"]))
         return
-    cmd = (m.get("text") or "").strip().split()[:1]
-    cmd = cmd[0].split("@")[0].lower() if cmd else ""
+    words = (m.get("text") or "").strip().split()
+    cmd = words[0].split("@")[0].lower() if words else ""
     if cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":
@@ -314,7 +541,9 @@ def handle_message(s, m, t=None):
             send(chat, "No active access. /trial or /subscribe.")
     elif cmd == "/stop":
         u["muted"] = True
-        send(chat, "Alerts muted. Paid renewal is cancelled in Telegram Settings > Subscriptions. /subscribe unmutes.")
+        send(chat, "Alerts and wallet warnings muted. Paid renewal is cancelled in Telegram Settings > Subscriptions. /subscribe unmutes.")
+    elif cmd in ("/watch", "/unwatch", "/wallets"):
+        watch_command(s, u, chat, cmd, words[1] if len(words) > 1 else "", t)
     elif cmd == "/paysupport":
         send(chat, "Payments are in Telegram Stars. For a refund or payment problem reply here with your question; we answer within 2 days. Refund for a month with no alert delivered is granted.")
         if ADMIN:
@@ -324,8 +553,9 @@ def handle_message(s, m, t=None):
     elif cmd == "/stats" and uid == ADMIN:
         act = sum(1 for x in s["users"].values() if active(x, t))
         paid = sum(1 for x in s["users"].values() if x.get("paid_n"))
-        send(chat, "users %d, active %d, ever paid %d, stars %d, alerts sent %d" % (
-            len(s["users"]), act, paid, s["stats"].get("stars", 0), s["stats"].get("alerts_sent", 0)))
+        send(chat, "users %d, active %d, ever paid %d, stars %d, alerts sent %d, groups %d, checks %d, inline %d, loan warnings %d" % (
+            len(s["users"]), act, paid, s["stats"].get("stars", 0), s["stats"].get("alerts_sent", 0), len(s["groups"]),
+            s["stats"].get("checks", 0), s["stats"].get("inline", 0), s["stats"].get("loan_warnings", 0)))
     elif cmd.startswith("/"):
         send(chat, "Unknown command. /start")
 
@@ -337,6 +567,23 @@ def handle_update(s, up, t=None):
             api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=True)
         except RuntimeError as e:
             print("precheckout: %s" % e)
+    elif "inline_query" in up:
+        q = up["inline_query"]
+        hit = TOKEN_RE.fullmatch((q.get("query") or "").strip())
+        if hit and allow_answer("u%s" % q["from"]["id"], hit.group(0), True, t or now()):
+            s["stats"]["inline"] = s["stats"].get("inline", 0) + 1
+            POOL.submit(answer_inline, q["id"], q["from"]["id"], hit.group(0))
+    elif "my_chat_member" in up:                 # a group added or removed the bot
+        c = up["my_chat_member"]
+        if c["chat"].get("type") in ("group", "supergroup"):
+            gid = str(c["chat"]["id"])
+            if c["new_chat_member"]["status"] in ("member", "administrator"):
+                if gid not in s["groups"]:
+                    s["groups"][gid] = t or now()
+                    send(c["chat"]["id"], "Thanks for adding me. Send /check and a token address, and I read the chain: who controls the token, "
+                                          "is there liquidity, and on Base, Ethereum, Arbitrum and Robinhood Chain, can you sell it again.")
+            else:
+                s["groups"].pop(gid, None)
     elif "message" in up:
         handle_message(s, up["message"], t)
 
@@ -367,6 +614,13 @@ def main():
         print("already running")
         return 0
     s = load()
+    try:
+        api("setMyCommands", commands=[{"command": c, "description": d} for c, d in (
+            ("check", "Check a token: /check and its address"), ("watch", "Loan warnings for a wallet"), ("trial", "Alerts free for %d days" % TRIAL_DAYS),
+            ("subscribe", "Alerts, %d Stars per 30 days" % PRICE), ("status", "Your access"), ("unwatch", "Stop and delete watched wallets"),
+            ("stop", "Mute alerts"), ("help", "What this bot does"))])
+    except Exception as e:  # noqa: BLE001
+        print("setMyCommands: %s" % str(e)[:120])
     last_poll = 0
     g = {}
     while True:
@@ -374,7 +628,7 @@ def main():
             with open(LOCK_F) as f:
                 if int(f.read().strip() or 0) != os.getpid():
                     return 0  # someone else took the lock
-            for up in api("getUpdates", offset=s["offset"], timeout=25, allowed_updates=["message", "pre_checkout_query"]):
+            for up in api("getUpdates", offset=s["offset"], timeout=25, allowed_updates=["message", "pre_checkout_query", "inline_query", "my_chat_member"]):
                 s["offset"] = up["update_id"] + 1
                 handle_update(s, up)
             t = now()
@@ -383,6 +637,9 @@ def main():
                 g = fetch_all()
                 deliver(s, run_detectors(g, s), t)
                 maybe_digest(s, g, t)
+            while not DONE.empty():
+                watch_result(s, *DONE.get(), t)
+            watch_schedule(s, t)
             free_channel_flush(s, t)
             save(s)
         except Exception as e:  # keep running; the watchdog restarts us if we die
