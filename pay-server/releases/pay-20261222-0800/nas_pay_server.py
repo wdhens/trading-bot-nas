@@ -4688,14 +4688,20 @@ def verdict_price(params: Dict[str, str]) -> str:
 # reason, four dimension levels. The full answer (reasons per dimension, factors, liquidity, not_checked, sources, JSON
 # for agents) is the paid call. Each result has its own URL (/check/token/<chain>/<address>, /check/pool/<chain>/<pair>)
 # that is cached, rendered on the server and listed in /check/sitemap.xml, so search engines can index it.
-# OFF unless FREE_CHECKER=1 (a new public service is the owner's call). Costs are capped because the NAS has a small daily
+# ON by default since the owner approved going public on 2026-12-22; FREE_CHECKER=0 turns every /check path into a 404. Costs are capped because the NAS has a small daily
 # RPC quota that the paid feeds also use: fresh computations are limited per IP per hour and per UTC day, results are
-# cached CHECKER_TTL seconds, cached pages are always served even when the budget is spent. Never says "safe".
+# cached CHECKER_TTL seconds, cached pages are always served even when the budget is spent. Crawlers only ever get stored
+# results, and fresh checks stop once CHECKER_CU_SHARE of the day's Alchemy quota is used. Never says "safe".
+# Two findings are shown differently from the raw decision and are never indexed, because a public "Avoid" would mislead:
+# NO_CONTRACT (a wallet address or the wrong chain) and THIN_POOL (the only critical finding is a small Uniswap v3 pool;
+# the token may trade mostly on a DEX we do not read).
 # ─────────────────────────────────────────────────────────────
-CHECKER_ENABLED = os.getenv("FREE_CHECKER", "0") == "1"
+CHECKER_ENABLED = os.getenv("FREE_CHECKER", "1") == "1"
 CHECKER_TTL = int(os.getenv("CHECKER_TTL", str(6 * 3600)))
 CHECKER_DAILY_BUDGET = int(os.getenv("CHECKER_DAILY_BUDGET", "100"))   # fresh computations per UTC day (pool counts 2)
 CHECKER_IP_HOURLY = int(os.getenv("CHECKER_IP_HOURLY", "6"))           # fresh computations per IP per hour
+CHECKER_CU_SHARE = float(os.getenv("CHECKER_CU_SHARE", "0.6"))
+CHECKER_RETRY_TTL = 600                                                # INSUFFICIENT_DATA is often a passing read failure
 CHECKER_MAX_STORED = 1500
 CHECKER_SITEMAP_MAX = 500
 CHECKER_PATH = os.path.join(DATA_DIR, "checker", "results.json")
@@ -4708,6 +4714,10 @@ CHECKER_LABEL = {
     "INSUFFICIENT_DATA": ("Not enough data", "grey", "We could not read enough on-chain data to judge."),
     "NO_MATERIAL_RED_FLAGS_DETECTED": ("No material red flags found", "green",
                                        "None of the checks run found a material red flag. This is not a safety guarantee."),
+    "NO_CONTRACT": ("No token contract here", "grey",
+                    "There is no contract at this address on this chain. It may be a wallet address, or the token may live on another chain."),
+    "THIN_POOL": ("Little liquidity found", "amber",
+                  "The Uniswap v3 pools we read hold very little for this token. It may trade mostly on another exchange, which we do not read."),
 }
 CHECKER_DIM_NAMES = (("contract", "Contract"), ("trading", "Trading"), ("liquidity", "Liquidity"), ("economic", "Pool economics"))
 
@@ -4716,11 +4726,23 @@ def checker_key(subject: str, chain: str, ident: str) -> str:
     return "{}:{}:{}".format(subject, chain, ident.lower() if subject == "token" else ident.upper())
 
 
+def checker_view(resp: Dict[str, Any]) -> str:
+    """Which label the public page shows for a verdict answer (see the block comment above)."""
+    dec = str((resp.get("answer") or {}).get("decision") or "INSUFFICIENT_DATA")
+    if (resp.get("answer") or {}).get("subject") == "token" and dec == "AVOID":
+        if "no_contract_code" in ((resp.get("factors") or {}).get("flags") or []):
+            return "NO_CONTRACT"
+        crit = [k for k, d in (resp.get("dimensions") or {}).items() if (d or {}).get("level") in ("critical", "unfavourable")]
+        if crit == ["liquidity"]:
+            return "THIN_POOL"
+    return dec if dec in CHECKER_LABEL else "INSUFFICIENT_DATA"
+
+
 def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
     """Public, free part of a verdict answer: decision, confidence, reason and the level of each dimension. Nothing else."""
     ans = resp.get("answer") or {}
     dims = resp.get("dimensions") or {}
-    return {"key": key, "subject": ans.get("subject"), "symbol": ans.get("symbol"), "decision": ans.get("decision"),
+    return {"key": key, "subject": ans.get("subject"), "symbol": ans.get("symbol"), "decision": checker_view(resp),
             "confidence": ans.get("confidence"), "reason": str(ans.get("reason") or "")[:300],
             "dims": {k: (dims[k] or {}).get("level") for k in ("contract", "trading", "liquidity", "economic") if k in dims},
             "query": resp.get("query"), "ts": int(time.time())}
@@ -4752,15 +4774,21 @@ def checker_cached(key: str, now: Optional[float] = None, any_age: bool = False)
     with _CHECKER_LOCK:
         _checker_load()
         r = _CHECKER_STATE["results"].get(key)
-    if r and (any_age or (now or time.time()) - r["ts"] <= CHECKER_TTL):
+    ttl = CHECKER_RETRY_TTL if r and r["decision"] == "INSUFFICIENT_DATA" else CHECKER_TTL
+    if r and (any_age or (now or time.time()) - r["ts"] <= ttl):
         return r
     return None
+
+
+CHECKER_FULL_MSG = "Today's shared free capacity is used up. Results that were already computed stay available. Try again after 00:00 UTC."
 
 
 def checker_allow(ip: str, cost: int, now: Optional[float] = None) -> Tuple[bool, str]:
     """Reserve `cost` fresh computations for this caller, or say why not. Pure apart from the counters."""
     now = now or time.time()
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
+    if ALCHEMY_API_KEY and _ALCH_USE["day"] == day and _ALCH_USE["cu"] > CHECKER_CU_SHARE * ALCHEMY_DAILY_CU:
+        return False, CHECKER_FULL_MSG
     with _CHECKER_LOCK:
         st = _CHECKER_STATE
         if st["day"] != day:
@@ -4770,7 +4798,7 @@ def checker_allow(ip: str, cost: int, now: Optional[float] = None) -> Tuple[bool
             st["ip"][ip] = hits
             return False, "You have used your free checks for this hour. Try again later, or use the paid API."
         if st["used"] + cost > CHECKER_DAILY_BUDGET:
-            return False, "Today's free capacity is used up (it is shared, and the same on-chain quota serves the paid API). Try again after 00:00 UTC."
+            return False, CHECKER_FULL_MSG
         st["used"] += cost
         hits.extend([now] * cost)
         st["ip"][ip] = hits
@@ -4779,7 +4807,7 @@ def checker_allow(ip: str, cost: int, now: Optional[float] = None) -> Tuple[bool
     return True, ""
 
 
-def checker_compute(params: Dict[str, str], ip: str) -> Tuple[int, Optional[Dict[str, Any]], str]:
+def checker_compute(params: Dict[str, str], ip: str, bot: bool = False) -> Tuple[int, Optional[Dict[str, Any]], str]:
     """(http status, summary, message). Cached results first; fresh computation only within the budgets."""
     if "pool" in params:
         ch = params.get("chain", "") or "base"
@@ -4789,6 +4817,9 @@ def checker_compute(params: Dict[str, str], ip: str) -> Tuple[int, Optional[Dict
     hit = checker_cached(key)
     if hit:
         return 200, hit, ""
+    if bot:                              # crawlers re-reading the sitemap must not spend the visitors' budget
+        old = checker_cached(key, any_age=True)
+        return (200, old, "") if old else (404, None, "This result has not been computed yet.")
     ok, why = checker_allow(ip, cost)
     if not ok:
         stale = checker_cached(key, any_age=True)
@@ -4798,15 +4829,15 @@ def checker_compute(params: Dict[str, str], ip: str) -> Tuple[int, Optional[Dict
     try:
         resp = build_verdict_query(params)
     except Exception:  # noqa: BLE001
-        return 502, None, "A data source did not answer. Try again in a minute."
+        return 502, None, ("We could not read that pair. Use token symbols such as ETH-USDC, or try again in a minute." if "pool" in params
+                           else "A data source did not answer. Try again in a minute.")
     finally:
         _CHECKER_SEM.release()
     summ = checker_summary(resp, key)
-    if checker_indexable(summ):      # INSUFFICIENT_DATA is often a transient RPC failure: never cached
-        with _CHECKER_LOCK:
-            _checker_load()
-            _CHECKER_STATE["results"][key] = summ
-            _checker_save()
+    with _CHECKER_LOCK:
+        _checker_load()
+        _CHECKER_STATE["results"][key] = summ
+        _checker_save()
     return 200, summ, ""
 
 
@@ -4836,7 +4867,7 @@ _CHECKER_CSS = ("body{margin:0;font:16px/1.55 system-ui,Arial,sans-serif;backgro
                 ".chips span{display:inline-block;background:#2a2a2a;border-radius:14px;padding:.15rem .7rem;margin:.2rem .3rem .2rem 0;font-size:.9rem}"
                 "input,select,button{font:inherit;padding:.5rem .7rem;border-radius:6px;border:1px solid #444;background:#222;color:#eee;margin:.2rem 0}"
                 "input[type=text]{width:100%;box-sizing:border-box}button{background:#4fc3f7;color:#111;border:0;cursor:pointer}"
-                "a{color:#4fc3f7}small,footer{color:#999;font-size:.85rem}.cta{border-left:3px solid #4fc3f7}code{word-break:break-all}")
+                "a{color:#4fc3f7;overflow-wrap:anywhere}small,footer{color:#999;font-size:.85rem}.cta{border-left:3px solid #4fc3f7}code{word-break:break-all}")
 
 
 def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool) -> str:
@@ -4844,7 +4875,7 @@ def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>{t}</title><meta name="description" content="{d}"><meta name="robots" content="{r}">{c}'
             '<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website">'
-            '<style>{css}</style></head><body><main>{b}<footer><p>Free check by {s}. Built only from on-chain reads and published rules; '
+            '<style>{css}</style></head><body><main>{b}<footer><p>Free check by {s}. Built from on-chain reads (pools also use public price history) and fixed rules; '
             'not financial advice, not a prediction, and never a safety guarantee. '
             '<a href="{base}/check">Check another</a> · <a href="{base}/llms.txt">For AI agents</a></p></footer></main></body></html>').format(
         t=e(title), d=e(desc), r="index,follow" if index else "noindex,follow",
@@ -4853,17 +4884,17 @@ def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool)
 
 def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # error pages are noindex
     e = html_escape
-    chains = "".join('<option value="{0}">{0}</option>'.format(e(c)) for c in LEND_RPCS if c != "ethereum-prime")
+    chains = "".join('<option value="{0}"{1}>{0}</option>'.format(e(c), " selected" if c == "base" else "") for c in LEND_RPCS if c != "ethereum-prime")
     rows = "".join('<li><a href="{u}">{n}</a>: {l}</li>'.format(
         u=e(_checker_url(r["subject"], r["query"].get("chain") or "base", r["query"].get("token") or r["query"].get("pool"))),
-        n=e(str(r.get("symbol") or r["key"])), l=e(CHECKER_LABEL[r["decision"]][0])) for r in recent)
-    body = ('<h1>Free token and pool risk check</h1><p>Paste a token contract address or a pool pair. You get a short risk grade read '
-            'straight from the chain, with the reasons behind each part available through the paid API.</p>'
+        n=e("{} on {}".format(r.get("symbol") or r["key"], r["query"].get("chain") or "base")), l=e(CHECKER_LABEL[r["decision"]][0])) for r in recent)
+    body = ('<h1>Free token and pool risk check</h1><p>Paste a token contract address or a pool pair. You get a short risk grade, read '
+            'straight from the chain, on a page you can share.</p>'
             + ('<p class="amber">{}</p>'.format(e(msg)) if msg else "")
             + '<div class="card"><form method="get" action="/check"><b>Token</b><br><input type="text" name="token" placeholder="0x... contract address" '
               'pattern="0x[0-9a-fA-F]{{40}}"><br><select name="chain">{ch}</select> <button type="submit">Check token</button></form>'
               '<hr style="border-color:#333"><form method="get" action="/check"><b>Pool</b><br><input type="text" name="pool" placeholder="ETH-USDC">'
-              '<br><button type="submit">Check pool</button></form></div>'.format(ch=chains)
+              '<br><select name="chain">{ch}</select> <button type="submit">Check pool</button></form></div>'.format(ch=chains)
             + ('<div class="card"><b>Recent checks</b><ul>{}</ul></div>'.format(rows) if rows else "")
             + '<div class="card cta"><b>Want the full answer inside your bot or agent?</b><br>The paid call returns every reason, the factors, '
               'the liquidity read, what was not checked and the sources, as JSON: token $0.02, pool $0.05, pay per call in USDC (x402), no signup. '
@@ -4880,20 +4911,22 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     ident = q.get("token") or q.get("pool")
     lab, colour, expl = CHECKER_LABEL[s["decision"]]
     url = _checker_url(subj, chain, ident)
-    chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k, "not rated")))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
+    chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k) or "not rated").replace("_", " "))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
     paid = "{}/v1/{}-verdict?{}".format(PUBLIC_BASE_URL, subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
-    name = s.get("symbol") or ident
-    age = max(0, int(time.time()) - s["ts"])
-    title = "{} on {}: {} (risk check)".format(name, chain, lab) if subj == "token" else "{} pool: {} (risk check)".format(name, lab)
+    name = s.get("symbol") if s.get("symbol") not in (None, "", "?") else ident
+    short = "{}...{}".format(ident[:6], ident[-4:]) if subj == "token" else ""     # symbols can be faked: always show the address
+    title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
+    if subj == "pool":
+        title = "{} pool on {}: {}, risk check".format(name, chain, lab)
     body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
-            '<small>{what}: <code>{i}</code> · computed {age} min ago · cached up to {ttl} h</small></div>'
+            '<small>{what}: <code>{i}</code> · checked {when} UTC</small></div>'
             '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources, '
             'as JSON for your bot or agent: <a href="{p}">{p}</a> (pay per call in USDC with x402, ${price}). '
-            'The free page only shows the grade.</div>'
+            'The free page shows the grade and the main reason.</div>'
             '<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]), conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
-        chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), age=age // 60, ttl=CHECKER_TTL // 3600,
+        chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05")
     return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s))
 
@@ -4919,7 +4952,7 @@ def checker_recent(n: int = 10) -> List[Dict[str, Any]]:
         return sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r)), key=lambda r: -r["ts"])[:n]
 
 
-def checker_route(path: str, query: Dict[str, List[str]], ip: str) -> Tuple[int, bytes, str, Dict[str, str]]:
+def checker_route(path: str, query: Dict[str, List[str]], ip: str, bot: bool = False) -> Tuple[int, bytes, str, Dict[str, str]]:
     """Pure router for GET /check*, returns (status, body, content type, headers)."""
     html_t = "text/html; charset=utf-8"
     if not CHECKER_ENABLED:
@@ -4940,10 +4973,10 @@ def checker_route(path: str, query: Dict[str, List[str]], ip: str) -> Tuple[int,
     params, err = checker_parse_path(path)
     if not params:
         return 400, checker_home_page(checker_recent(), err).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
-    code, summ, msg = checker_compute(params, ip)
+    code, summ, msg = checker_compute(params, ip, bot)
     if summ is None:
         return code, checker_home_page(checker_recent(), msg).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
-    return 200, checker_result_page(summ).encode("utf-8"), html_t, {"Cache-Control": "public, max-age=900"}
+    return 200, checker_result_page(summ).encode("utf-8"), html_t, {"Cache-Control": "public, max-age=900" if checker_indexable(summ) else "no-store"}
 
 
 def mcp_tool_verdict_sample(args: Dict) -> Dict:
@@ -11235,6 +11268,8 @@ def llms_txt() -> str:
               "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
               "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector, day-ahead; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
               "- [Stablecoin Watch: free depeg and MiCA status page]({}/stablecoin-watch)".format(PUBLIC_BASE_URL),
+              *(["- [Free token and pool risk check: short grade per token or pool, one shareable page each]({}/check)".format(PUBLIC_BASE_URL)]
+                if CHECKER_ENABLED else []),
               "- [Dutch public EV charging, free sample (charge points, types, status, ad-hoc EUR/kWh; NDW open data CC0)]({}/ev-charging-sample)".format(PUBLIC_BASE_URL),
               "- EU MiCA tag: /v1/stablecoins, /v1/defi and /v1/yields?asset= answers carry a per-stablecoin 'mica' field "
               "(authorised e-money token issuer, issuer jurisdiction, competent authority) read live from ESMA's interim MiCA register; "
@@ -12994,10 +13029,11 @@ class Handler(BaseHTTPRequestHandler):
             if not CHECKER_ENABLED:
                 self._send(404, b"Not found", "text/plain")
                 return
-            if not client_family(self.headers.get("User-Agent")).startswith("bot:"):
+            bot = client_family(self.headers.get("User-Agent")).startswith("bot:")
+            if not bot:
                 with _STATS_LOCK:
                     _FREE_HITS["/check"] = _FREE_HITS.get("/check", 0) + 1
-            code, raw, ctype, hdrs = checker_route(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self._client_ip())
+            code, raw, ctype, hdrs = checker_route(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self._client_ip(), bot)
             self._send(code, raw, ctype, hdrs)
             return
         if path == "/stablecoin-watch":
