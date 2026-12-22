@@ -42,8 +42,9 @@ class TokenDims(unittest.TestCase):
 
     def test_unlisted_rules(self):
         deep = {"depth_usd": 500000}
-        self.assertEqual(dims(["can_change_fees", "can_limit_tx"], liq=deep)["decision"], "AVOID")
-        self.assertEqual(dims(["trading_switch", "active_owner"], liq=deep)["decision"], "AVOID")
+        # 3.117.0: switches in the code need a test trade that went wrong before they mean AVOID (see test_evidence.py)
+        self.assertEqual(dims(["can_change_fees", "can_limit_tx"], liq=deep)["decision"], "CAUTION")
+        self.assertEqual(dims(["trading_switch", "active_owner"], liq=deep)["decision"], "CAUTION")
         self.assertEqual(dims(["can_change_fees"], liq=deep)["decision"], "CAUTION")
         self.assertEqual(dims(["active_owner"], liq=deep, owner="wallet")["decision"], "CAUTION")
         self.assertEqual(dims([], liq=deep)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")

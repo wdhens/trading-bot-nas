@@ -30,7 +30,9 @@ class Evidence(unittest.TestCase):
 
     def test_switches_stay_avoid_without_a_good_sale(self):
         flags = ["trading_switch", "active_owner"]
-        for s in (None, {"tested": False, "why": "x"}, sim(sell_ok=False), sim(buy_ok=False), sim(sell_tax_pct=30.0),
+        for s in (None, {"tested": False, "why": "x"}):              # no test trade: the code alone is not enough for AVOID
+            self.assertEqual(check(flags, owner="wallet", s=s)["decision"], "CAUTION", s)
+        for s in (sim(sell_ok=False), sim(buy_ok=False), sim(sell_tax_pct=30.0),
                   sim(owner_test={"can_trap_buyers": True, "how": ["pause"]})):
             self.assertEqual(check(flags, owner="wallet", s=s)["decision"], "AVOID", s)
 
@@ -43,6 +45,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(kind([], s=sim(sell_tax_pct=20.0)), "measured_problem")
         self.assertEqual(kind([], s=sim(buy_ok=False)), "measured_problem")
         self.assertEqual(kind([], s=None), "not_measured")
+        self.assertEqual(kind([], None, s={"tested": False, "pools_empty": True, "why": "x"}), "no_market")
         self.assertEqual(kind(["active_owner"], owner="wallet", s=sim(insider_exit={"your_sale_after_owner_sells_pct": 4.0})), "owner_can_hurt")
 
     def test_lists_are_separate(self):

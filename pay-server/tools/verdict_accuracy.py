@@ -158,13 +158,14 @@ def main():
         harvest(url, a.blocks, a.days, 1, path)
     got = json.load(open(path))
     seen = got["tokens"]
-    for t in json.load(open(a.extra)) if a.extra else []:
-        seen.setdefault(t.lower(), {"buys": 0, "sells": 0, "sellers": [], "venues": ["extra"]})
+    extra = {t.lower() for t in json.load(open(a.extra))} if a.extra else set()
+    for t in extra:
+        seen.setdefault(t, {"buys": 0, "sells": 0, "sellers": [], "venues": []})
     skip = {str(v).lower() for v in m.SIM_CHAINS[a.chain].values()}
     pool = [t for t in sorted(seen) if half(t) == a.split and t not in skip]
     random.Random(2).shuffle(pool)
     # tokens many people sold, and tokens bought but hardly sold, first: those are the ones that can be labelled
-    pool.sort(key=lambda t: 0 if len(seen[t]["sellers"]) >= 5 or "extra" in seen[t]["venues"] else 1 if seen[t]["buys"] and len(seen[t]["sellers"]) < 2 else 2)
+    pool.sort(key=lambda t: 0 if len(seen[t]["sellers"]) >= 5 or t in extra else 1 if seen[t]["buys"] and len(seen[t]["sellers"]) < 2 else 2)
     pick = pool[:a.max]
     st = Store(os.path.join(a.work, "cache_{}.jsonl".format(a.chain)))
     cid = int(get(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []})["result"], 16)
@@ -217,6 +218,7 @@ def report(a, rel, got, rows):
     good, bad = [r for r in rows if r[1] == "good"], [r for r in rows if r[1] == "bad"]
     kind = lambda v: (v.get("evidence") or {}).get("kind") or "none"
     tested = lambda v: bool((v.get("trade") or {}).get("tested"))
+    empty = lambda v: kind(v) == "no_market"       # sold by many a few days ago, emptied since: that is a finding
     pct = lambda n, d: 100.0 * n / d if d else 0.0
     bt = [r for r in bad if tested(r[2])]
     kinds = collections.Counter(kind(v) for _, _, v in rows)
@@ -225,7 +227,7 @@ def report(a, rel, got, rows):
         ("wrong AVOID on good tokens", sum(v["decision"] == "AVOID" for _, _, v in good), len(good), MIN_GOOD, lambda p: p <= MAX_WRONG_AVOID_PCT, "<= {}%".format(MAX_WRONG_AVOID_PCT)),
         ("bad tokens with no red flags", sum(v["decision"].startswith("NO_MAT") for _, _, v in bad), len(bad), MIN_BAD, lambda p: p <= MAX_BAD_CLEAN_PCT, "<= {}%".format(MAX_BAD_CLEAN_PCT)),
         ("tested bad tokens: AVOID or measured problem", sum(v["decision"] == "AVOID" or kind(v) == "measured_problem" for _, _, v in bt), len(bt), MIN_BAD, lambda p: p >= MIN_BAD_CAUGHT_PCT, ">= {}%".format(MIN_BAD_CAUGHT_PCT)),
-        ("good tokens with a trade test or Aave listing", sum(tested(v) or bool(v.get("listed")) for _, _, v in good), len(good), MIN_GOOD, lambda p: p >= MIN_TESTED_PCT, ">= {}%".format(MIN_TESTED_PCT)),
+        ("good tokens: trade tested, Aave-listed or found empty", sum(tested(v) or bool(v.get("listed")) or empty(v) for _, _, v in good), len(good), MIN_GOOD, lambda p: p >= MIN_TESTED_PCT, ">= {}%".format(MIN_TESTED_PCT)),
         ("largest single evidence kind ({})".format(top[0]), top[1], len(rows), MIN_GOOD, lambda p: p <= MAX_ONE_KIND_PCT, "<= {}%".format(MAX_ONE_KIND_PCT))]
     print("{} | release {} | {} half | {} tokens checked: {} good, {} bad, {} unclear | blocks {}".format(
         a.chain, rel, a.split, len(rows), len(good), len(bad), len(rows) - len(good) - len(bad), got.get("blocks")))
