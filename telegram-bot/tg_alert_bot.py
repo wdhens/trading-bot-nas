@@ -35,6 +35,7 @@ CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
 ADMIN = os.environ.get("TG_ADMIN_ID", "")
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
 FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
+PAID = os.environ.get("TG_PAID", "0") == "1"   # no payment link exists until the owner approves charging; default off
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
@@ -290,12 +291,13 @@ def lifecycle(s, t=None):
         if 0 < left <= 86400 and not u.get("paid_n") and u.get("ending_for") != u["until"]:
             u["ending_for"] = u["until"]
             link = link or invoice_link()
-            send(u["chat"], "Your free %s access ends within a day. To keep the alerts and wallet warnings: %d Stars per 30 days, renews monthly, cancel any time.\n%s" % (BRAND, PRICE, link))
+            if link:
+                send(u["chat"], "Your free %s access ends within a day. To keep the alerts and wallet warnings: %d Stars per 30 days, renews monthly, cancel any time.\n%s" % (BRAND, PRICE, link))
         elif left <= 0 and u.get("ended_for") != u["until"]:
             u["ended_for"] = u["until"]
             link = link or invoice_link()
             send(u["chat"], ("Your subscription was not renewed, so alerts stopped." if u.get("paid_n") else "Your free access has ended, so alerts stopped.") +
-                 " Restart any time: %d Stars per 30 days.\n%s" % (PRICE, link))
+                 (" Restart any time: %d Stars per 30 days.\n%s" % (PRICE, link) if link else " Paid alerts open soon."))
             s["stats"]["lapsed"] = s["stats"].get("lapsed", 0) + 1
         elif left > 0 and t - u.get("recap", u.get("joined", t)) >= 7 * 86400:
             u["recap"] = t
@@ -520,6 +522,8 @@ def watch_command(s, u, chat, cmd, arg, t):
 
 # ---------- commands ----------
 def invoice_link():
+    if not PAID:
+        return ""
     return api("createInvoiceLink", title="%s alerts, 30 days" % BRAND,
                description="Instant data alerts: stablecoin depegs, funding spikes, Fear & Greed changes, wallet loan warnings, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
                payload="sub30", currency="XTR", prices=[{"label": "30 days", "amount": PRICE}],
@@ -576,6 +580,9 @@ def handle_message(s, m, t=None):
     elif cmd == "/subscribe":
         try:
             link = invoice_link()
+            if not link:
+                send(chat, "Paid alerts are not open yet. /trial gives %d days free, token checks stay free." % TRIAL_DAYS)
+                return
             send(chat, "%d Stars per 30 days, renews monthly.\nPay here: %s" % (PRICE, link))
         except RuntimeError as e:
             send(chat, "Payment link failed, try again later.")
