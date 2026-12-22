@@ -278,6 +278,35 @@ def maybe_digest(s, g, t=None):
             send(u["chat"], txt)
 
 
+def lifecycle(s, t=None):
+    """Messages to people who asked for access themselves (/trial or paid): trial ending, access ended, weekly recap.
+    Each goes out once per period, so nobody gets nagged. Never to groups or people who never started a private chat."""
+    t = t or now()
+    link = None
+    for uid, u in s["users"].items():
+        if u.get("muted") or not u.get("until"):
+            continue
+        left = u["until"] - t
+        if 0 < left <= 86400 and not u.get("paid_n") and u.get("ending_for") != u["until"]:
+            u["ending_for"] = u["until"]
+            link = link or invoice_link()
+            send(u["chat"], "Your free %s access ends within a day. To keep the alerts and wallet warnings: %d Stars per 30 days, renews monthly, cancel any time.\n%s" % (BRAND, PRICE, link))
+        elif left <= 0 and u.get("ended_for") != u["until"]:
+            u["ended_for"] = u["until"]
+            link = link or invoice_link()
+            send(u["chat"], ("Your subscription was not renewed, so alerts stopped." if u.get("paid_n") else "Your free access has ended, so alerts stopped.") +
+                 " Restart any time: %d Stars per 30 days.\n%s" % (PRICE, link))
+            s["stats"]["lapsed"] = s["stats"].get("lapsed", 0) + 1
+        elif left > 0 and t - u.get("recap", u.get("joined", t)) >= 7 * 86400:
+            u["recap"] = t
+            week = [q for q in s["queue"] if q["t"] > t - 7 * 86400]
+            if week:
+                body = "%d alerts in the last 7 days. Latest:\n- %s" % (len(week), "\n- ".join(q["text"].split("\n")[0][:140] for q in week[-3:]))
+            else:
+                body = "A quiet week: no depeg, funding spike or Fear & Greed change crossed our thresholds. Silence means nothing to report, the checks kept running every 5 minutes."
+            send(u["chat"], "Weekly note from %s.\n%s\n\n%s" % (BRAND, body, DISCLAIMER))
+
+
 # ---------- free token check ----------
 POOL = ThreadPoolExecutor(2)
 DONE = queue.Queue()     # finished wallet readings; only the main loop touches the state
@@ -520,6 +549,7 @@ def handle_message(s, m, t=None):
         exp = sp.get("subscription_expiration_date") or t + MONTH
         u["until"] = max(u.get("until", 0), int(exp))
         u["muted"] = False
+        u["recap"] = t
         u["paid_n"] = u.get("paid_n", 0) + 1
         s["stats"]["stars"] = s["stats"].get("stars", 0) + int(sp.get("total_amount", 0))
         os.makedirs(DIR, exist_ok=True)
@@ -659,6 +689,7 @@ def main():
                 watch_result(s, *DONE.get(), t)
             watch_schedule(s, t)
             free_channel_flush(s, t)
+            lifecycle(s, t)
             save(s)
             write_status(s)
         except Exception as e:  # keep running; the watchdog restarts us if we die

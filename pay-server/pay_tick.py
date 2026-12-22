@@ -45,6 +45,7 @@ LOG = os.path.join(D, "server.log")
 TICKLOG = os.path.join(D, "pay_tick.log")
 STATUS = os.path.join(D, "pay-server-STATUS.txt")
 PIDFILE = os.path.join(D, "pay_server.pid")
+INCIDENTS = os.path.join(D, "incidents.jsonl")  # read by the server's free /status page
 PORT = int(os.environ.get("PORT", "8402"))
 TEST_PORT = int(os.environ.get("PAY_TEST_PORT", "18403"))
 URL = os.environ.get("PAY_UPDATE_URL",
@@ -65,11 +66,17 @@ HOME = os.path.join(D, "home_sender.py")
 SHADOW_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/shadow.py"
 SHADOW_SHA256 = "73b59a6945d8f3fbe296615bc29908ff5253f278e428a71e4122b66267ae5e0c"
 SHADOW = os.path.join(D, "home_shadow.py")
+# Telegram alert bot (person: "you decide", 2026-12-17): long-running process, started here when TELEGRAM_BOT_TOKEN is set in the
+# DSM task. Subscriptions are paid in Telegram Stars. State in ./telegram-bot/. Script pinned by sha256.
+TG_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/telegram-bot/tg_alert_bot.py"
+TG_SHA256 = "ca2e7b2a9d1f2fece452bc4d4e4eb2c9c113556c161b0456b3c7530e76f96203"
+TG = os.path.join(D, "tg_alert_bot.py")
 # Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
 # hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,
 # posts, moves money or edits rules.json. Every file is pinned by sha256; ENERGY_RUN=0 turns it off.
 ENERGY_BASE = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/energy-calc/"
 ENERGY_FILES = {
+    "affiliates.json": "69996211160e20c237420b7ab3d36949211b9dd8713ac3fec47093ec6111db1a",
     "automation/fulfil.py": "b22ce9c0765512b96745ac03b7728cc27101496d9b920049379c88167627d5fb",
     "automation/golden_tests.py": "88a09a7a5f34463989d4a8d1d10d573ee6ff1064c1b019436811ce2f4040d02a",
     "automation/partner_check.py": "e0ad5ccc34f25863b9e13d46d2fae97525e3555a60cb2118211d866349f84cf2",
@@ -94,6 +101,15 @@ ENERGY_FILES = {
     "site-draft/thuisbatterij-na-saldering.html": "64cfaf76886139c2a359fed68543a2625f210037213f7c47c5895fdaaf91dc99",
 }
 ENERGY_DIR = os.path.join(D, "energy-calc")
+# 3.71.0: cross-market opportunity engine, imported by the pay server from ./cross_market_engine (sha256-pinned).
+XM_BASE = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/cross_market_engine/"
+XM_FILES = {
+    "collector.py": "330eb18e37631f27761c6d7d457820ce533d29e003a62ed607e49b575eeb0c12",
+    "engine.py": "2eb7b851014e1d9b4e6d6d9dbec2a291e415cb6c4d0880eb7917d0f8a0709320",
+    "telemetry.py": "8d44162b5db72d20c1d2a7bbce62009b51f3d09f06d90713b11ccbaa51f9fd9d",
+    "weekly_report.py": "c1de9f2d97e16324d967f76d0172ea42f406f0020e3d78cd7b9e7c7b1fa66992",
+}
+XM_DIR = os.path.join(D, "cross_market_engine")
 ENERGY_WEEKDAY = int(os.environ.get("ENERGY_WEEKDAY", "0"))  # Monday
 ENERGY_HOUR = int(os.environ.get("ENERGY_HOUR", "12"))  # UTC, after the 11:00 update
 
@@ -147,8 +163,18 @@ def get(url, timeout=6):
         return 0, {}, b""
 
 
-def health(port):
-    code, _, body = get("http://127.0.0.1:{}/health".format(port))
+def incident(kind, detail, now=None, **extra):
+    """One line per event the outside world could notice: down, restart, recovered, nas_gap, update."""
+    row = dict({"ts": int((now or time.time())), "kind": kind, "detail": str(detail)[:200]}, **extra)
+    try:
+        with open(INCIDENTS, "a") as f:
+            f.write(json.dumps(row, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def health(port, timeout=10):
+    code, _, body = get("http://127.0.0.1:{}/health".format(port), timeout=timeout)
     if code != 200:
         return None
     try:
@@ -285,13 +311,19 @@ def update(st):
         if os.path.exists(SERVER):
             shutil.copy2(SERVER, SERVER + ".previous")
         shutil.move(os.path.join(new, "nas_pay_server.py"), SERVER)
+        t0 = time.time()
         stop_live()
-        if not start_live():
+        if start_live():
+            incident("update", "installed {}; switch-over {:.0f} s".format(m.get("version"), time.time() - t0),
+                     down_sec=int(time.time() - t0))
+        else:
             # roll back: the previous version keeps earning
             if os.path.exists(SERVER + ".previous"):
                 shutil.copy2(SERVER + ".previous", SERVER)
             stop_live()
             start_live()
+            incident("update", "{} did not start; previous version restored after {:.0f} s".format(
+                m.get("version"), time.time() - t0), down_sec=int(time.time() - t0))
             shutil.rmtree(new, ignore_errors=True)
             return "update {}: did not start live, previous version restored".format(m.get("version"))
     if "pay_tick.py" in files:
@@ -329,6 +361,52 @@ def ledger_run(st, today):
         except Exception as e:
             out.append("{}: failed {}".format(cmd, str(e)[:60]))
     return "ledger " + "; ".join(out)
+
+
+def tg_run(st):
+    """Keep the Telegram alert bot running (detached, own lock file) when TELEGRAM_BOT_TOKEN is set. Never raises."""
+    if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        return None
+    have = None
+    if os.path.exists(TG):
+        with open(TG, "rb") as f:
+            have = hashlib.sha256(f.read()).hexdigest()
+    restart = False
+    if have != TG_SHA256:
+        data = fetch(TG_URL)
+        if hashlib.sha256(data).hexdigest() != TG_SHA256:
+            return "telegram bot: download checksum wrong, not run"
+        with open(TG + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(TG + ".tmp", TG)
+        restart = True
+    d = os.path.join(D, "telegram-bot")
+    os.makedirs(d, exist_ok=True)
+    lock = os.path.join(d, "bot.lock")
+    pid = 0
+    try:
+        with open(lock) as f:
+            pid = int(f.read().strip() or 0)
+        os.kill(pid, 0)
+    except Exception:
+        pid = 0
+    if pid and restart:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+        time.sleep(2)
+        pid = 0
+    if pid:
+        return "telegram bot running (pid {})".format(pid)
+    try:
+        os.remove(lock)
+    except OSError:
+        pass
+    out = open(os.path.join(d, "bot.log"), "ab")
+    p = subprocess.Popen([PY, TG], cwd=D, env=dict(os.environ, TG_BOT_DIR=d), stdout=out, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    return "telegram bot started (pid {})".format(p.pid)
 
 
 def home_run(st):
@@ -377,6 +455,28 @@ def shadow_run(st, now):
     lines = p.stdout.decode(errors="replace").strip().splitlines()
     keep = [x[:300] for x in lines if x.startswith("shadow")][-2:]  # hourly line + daily summary line
     return "\n".join(keep) if keep else (lines[-1] if lines else "shadow: rc {}".format(p.returncode))[:340]
+
+
+def xm_sync():
+    """Keep ./cross_market_engine equal to the pinned files. Only a hash check unless a release changed them."""
+    changed = []
+    for rel, want in sorted(XM_FILES.items()):
+        dst = os.path.join(XM_DIR, rel)
+        have = None
+        if os.path.exists(dst):
+            with open(dst, "rb") as f:
+                have = hashlib.sha256(f.read()).hexdigest()
+        if have == want:
+            continue
+        data = fetch(XM_BASE + rel)
+        if hashlib.sha256(data).hexdigest() != want:
+            return "cross-market engine: checksum wrong for {}, not installed".format(rel)
+        os.makedirs(XM_DIR, exist_ok=True)
+        with open(dst + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(dst + ".tmp", dst)
+        changed.append(rel)
+    return "cross-market engine: synced {}".format(", ".join(changed)) if changed else None
 
 
 def energy_run(st, now):
@@ -478,13 +578,32 @@ def main():
     st = load_state()
     now = dt.datetime.now(dt.timezone.utc)
     lines = []
+    last_tick = st.get("last_tick_ts")
+    if last_tick and now.timestamp() - last_tick > 3 * TICK_MIN * 60:
+        # the NAS (or its task scheduler) did not run us: NAS off, rebooting or asleep. Outside checks failed then.
+        incident("nas_gap", "watchdog did not run for {:.0f} min (NAS off, reboot or scheduler)".format(
+            (now.timestamp() - last_tick) / 60), now.timestamp(), gap_min=int((now.timestamp() - last_tick) / 60))
+    st["last_tick_ts"] = int(now.timestamp())
     h = health(PORT)
     if not h:
-        log("server not answering on port {}: starting it".format(PORT))
+        time.sleep(10)  # one slow answer under load is not an outage
+        h = health(PORT, timeout=20)
+    if not h:
+        st.setdefault("down_since", int(now.timestamp()))
+        incident("down", "/health did not answer twice (10 s and 20 s timeouts)", now.timestamp())
+        # 3.70.0: a hung server keeps the port, so a plain start fails forever. Stop it first (pid file, then
+        # its command line, then SIGKILL), then start.
+        stopped = stop_live()
+        log("server not answering on port {}: restarting it (old one stopped: {})".format(PORT, stopped))
         h = start_live()
-        msg = "server started (version {})".format(h.get("version")) if h else "server does NOT start: see server.log"
+        msg = "server restarted (version {})".format(h.get("version")) if h else "server does NOT start: see server.log"
+        incident("restart", msg)
         log(msg)
         lines.append(msg)
+    if h and st.get("down_since"):
+        incident("recovered", "answering again after {:.0f} min".format(
+            (time.time() - st["down_since"]) / 60), down_min=int((time.time() - st["down_since"]) / 60))
+        st.pop("down_since", None)
     today = now.date().isoformat()
     if (now.hour == UPDATE_HOUR or not st.get("version")) and st.get("last_update") != today:
         st["last_update"] = today
@@ -512,6 +631,13 @@ def main():
             lines.append(msg)
             st["last_ledger"] = msg
     try:
+        msg = tg_run(st)
+    except Exception as e:
+        msg = "telegram bot failed: {}".format(str(e)[:160])
+    if msg and msg != st.get("last_tg"):
+        log(msg)
+    st["last_tg"] = msg
+    try:
         msg = home_run(st)
     except Exception as e:
         msg = "home solar failed: {}".format(str(e)[:160])
@@ -525,6 +651,13 @@ def main():
         msg = "shadow failed: {}".format(str(e)[:160])
     if msg:
         st["last_shadow"] = msg
+    try:
+        msg = xm_sync()
+    except Exception as e:
+        msg = "cross-market sync failed: {}".format(str(e)[:160])
+    if msg:
+        log(msg)
+        st["last_xm"] = msg
     try:
         msg = energy_run(st, now)
     except Exception as e:
