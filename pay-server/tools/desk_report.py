@@ -2,8 +2,7 @@
 """Daily desk report: one set of facts for X, the newsletter, HF samples and the landing page.
 
 Reads the public /v1/stats (stdlib only) and writes a markdown report with:
-  * the ORGANIC split of outside paid calls (wallets with >= VERIFIER_MIN calls are treated as verifiers, i.e. other
-    services checking us; this is a heuristic, shown as such),
+  * the ORGANIC split of outside paid calls (known verifier wallets listed apart; new busy wallets are flagged \"check\", never hidden),
   * calls per channel from src_hits (humans/bots) once the pay server serves it (3.100.1+),
   * free page visits, and a short draft line per channel using ONLY organic numbers.
 Usage: desk_report.py [--base URL] [--out FILE] [--stats FILE]   (--stats reads a saved stats JSON, for tests)
@@ -14,25 +13,34 @@ import sys
 import urllib.request
 
 BASE = "https://strawberryking.synology.me"
-VERIFIER_MIN = 10
 
 
-def organic_split(ext: dict, verifier_min: int = VERIFIER_MIN) -> dict:
+# Known verifier wallets (other services checking us), short form as shown in /v1/stats. Confirmed by the X review of
+# 2026-12-22 (106 of 119 outside calls). A NEW wallet is never assumed to be a verifier: with >= CHECK_MIN calls it is
+# listed as "possible repeat buyer, check" so real repeat demand is not hidden.
+KNOWN_VERIFIERS = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xef15...266b"}
+CHECK_MIN = 5
+
+
+def organic_split(ext: dict, known=KNOWN_VERIFIERS, check_min: int = CHECK_MIN) -> dict:
     wallets = ext.get("wallets_short") or {}
-    ver = {w: n for w, n in wallets.items() if n >= verifier_min}
-    org = {w: n for w, n in wallets.items() if n < verifier_min}
+    ver = {w: n for w, n in wallets.items() if w in known}
+    org = {w: n for w, n in wallets.items() if w not in known}
+    check = {w: n for w, n in org.items() if n >= check_min}
     return {"total_calls": sum(wallets.values()), "verifier_calls": sum(ver.values()), "verifier_wallets": len(ver),
             "organic_calls": sum(org.values()), "organic_wallets": len(org),
-            "organic_repeat_wallets": sum(1 for n in org.values() if n >= 2)}
+            "organic_repeat_wallets": sum(1 for n in org.values() if n >= 2), "check": check}
 
 
 def build(stats: dict, today: str) -> str:
     sp = organic_split(stats.get("external") or {})
     out = ["# Desk report " + today, "",
-           "Pay server %s. Source: public /v1/stats. Verifier = wallet with >= %d calls (heuristic, not proof)." % (stats.get("version"), VERIFIER_MIN), "",
+           "Pay server %s. Source: public /v1/stats. Verifiers = the %d known wallets in KNOWN_VERIFIERS; any other wallet counts as organic." % (stats.get("version"), len(KNOWN_VERIFIERS)), "",
            "## Real use (organic)",
            "- Outside paid calls: %d, of which %d from %d verifier wallets." % (sp["total_calls"], sp["verifier_calls"], sp["verifier_wallets"]),
-           "- Organic: %d calls from %d wallets (%d came back at least once)." % (sp["organic_calls"], sp["organic_wallets"], sp["organic_repeat_wallets"]), ""]
+           "- Organic: %d calls from %d wallets (%d came back at least once)." % (sp["organic_calls"], sp["organic_wallets"], sp["organic_repeat_wallets"])]
+    out += ["- Possible repeat buyer, check: %s (%d calls)" % (w, n) for w, n in sorted(sp["check"].items(), key=lambda kv: -kv[1])]
+    out.append("")
     src = stats.get("src_hits") or {}
     out.append("## Channels (?src= visits, humans / bots)")
     if src:
