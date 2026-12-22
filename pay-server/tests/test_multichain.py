@@ -3,11 +3,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REL = os.environ.get("PAY_RELEASE_DIR") or os.path.join(HERE, "..", "releases", json.load(open(os.path.join(HERE, "..", "latest.json")))["version"])
 sp = importlib.util.spec_from_file_location("srv_mc", os.path.join(REL, "nas_pay_server.py"))
 m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-FEED = {"price": "5000", "path": "/v1/x"}
+FEED = {"price": "50000", "path": "/v1/x"}
 
 class T(unittest.TestCase):
     def setUp(self):
         m._SOL_FP.update({"v": "FEEPAYER", "ts": 9e12})
+        if hasattr(m, "_PAYAI_FEES"):  # 3.103.0: offer depends on the PayAI fee; pin it, test at a price all chains pass
+            m._PAYAI_FEES.update({"v": dict(m.PAYAI_FEE_FALLBACK), "ts": 9e12})
+            m._PAYAI_OFF.update({"until": 0.0})
 
     def test_base_first_and_extras(self):
         a = m.payment_required_v2.__globals__["extra_accepts_v2"](FEED)

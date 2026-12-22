@@ -11245,9 +11245,66 @@ def _solana_fee_payer() -> str:
     return _SOL_FP["v"]
 
 
+# 3.103.0: PayAI charges the payTo address a flat fee per settled payment (gas + margin, refreshed daily, 1,000 free
+# credits = $1 first). A chain is offered only when the price is at least PAYAI_MIN_MULTIPLE x its fee, so each sale
+# keeps at least half its price. When PayAI says the free credits are used up, the PayAI chains stop for PAYAI_OFF_SEC
+# (topping up credits is a fund move for the person). Fallback fees = facilitator.payai.network/pricing on 2026-12-22.
+PAYAI_FEE_FALLBACK = {"eip155:137": 0.0024, "eip155:42161": 0.00415, "eip155:43114": 0.00526, SOLANA_NET: 0.00076}
+PAYAI_MIN_MULTIPLE = float(os.getenv("PAYAI_MIN_MULTIPLE", "2") or 2)
+PAYAI_OFF_SEC = int(os.getenv("PAYAI_OFF_SEC", "86400") or 86400)
+_PAYAI_FEES: Dict[str, Any] = {"v": {}, "ts": 0.0}
+_PAYAI_OFF: Dict[str, Any] = {"until": 0.0, "reason": ""}
+
+
+def _payai_fees() -> Dict[str, float]:
+    """USD fee per 'exact' settle by network (cached 6 h; fallback table when /pricing is unreachable)."""
+    now = time.time()
+    if _PAYAI_FEES["v"] and now - _PAYAI_FEES["ts"] < 6 * 3600:
+        return _PAYAI_FEES["v"]
+    if now - _PAYAI_FEES["ts"] < 300:  # failed recently: do not hammer
+        return _PAYAI_FEES["v"] or dict(PAYAI_FEE_FALLBACK)
+    _PAYAI_FEES["ts"] = now
+    try:
+        d = _http_get_json(PAYAI_FACILITATOR + "/pricing", timeout=4)
+        fees: Dict[str, float] = {}
+        for r in (d or {}).get("rates", []):
+            if r.get("scheme") == "exact" and r.get("transferMethod") in ("eip3009", "svm_transfer", None):
+                fees[str(r.get("network"))] = max(fees.get(str(r.get("network")), 0.0), float(r.get("usd") or 0))
+        for r in (d or {}).get("upcoming") or []:  # be safe: price against the higher of now and the next rate
+            if r.get("scheme") == "exact" and str(r.get("network")) in fees:
+                fees[str(r.get("network"))] = max(fees[str(r.get("network"))], float(r.get("usd") or 0))
+        if fees:
+            _PAYAI_FEES["v"] = fees
+    except Exception:
+        pass
+    return _PAYAI_FEES["v"] or dict(PAYAI_FEE_FALLBACK)
+
+
+def payai_chain_ok(network: str, price_atomic: Any) -> bool:
+    if time.time() < _PAYAI_OFF["until"]:
+        return False
+    fee = _payai_fees().get(network, PAYAI_FEE_FALLBACK.get(network))
+    if fee is None:
+        return False
+    try:
+        return int(price_atomic) / 1e6 >= PAYAI_MIN_MULTIPLE * fee
+    except (TypeError, ValueError):
+        return False
+
+
+def payai_status() -> Dict[str, Any]:
+    off = time.time() < _PAYAI_OFF["until"]
+    return {"off_until": int(_PAYAI_OFF["until"]) if off else 0, "reason": _PAYAI_OFF["reason"] if off else "",
+            "fees_usd": _payai_fees(), "min_multiple": PAYAI_MIN_MULTIPLE}
+
+
 def extra_accepts_v2(feed: Dict) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for c in EXTRA_CHAINS:
+        if c in EXTRA_EVM and not payai_chain_ok(EXTRA_EVM[c][0], feed["price"]):
+            continue
+        if c == "solana" and not payai_chain_ok(SOLANA_NET, feed["price"]):
+            continue
         if c in EXTRA_EVM:
             net, asset, name = EXTRA_EVM[c]
             out.append({"scheme": "exact", "network": net, "amount": feed["price"], "asset": asset, "payTo": PAY_TO,
@@ -11431,8 +11488,14 @@ def settle_payment(payload: Dict, version: int, feed: Dict) -> Tuple[bool, str, 
         except Exception:
             decoded = {"raw": ext[:300]}
         _DISCOVERY_STATUS[feed["path"]] = {"ts": int(time.time()), "bazaar": decoded.get("bazaar", decoded)}
-    if not res.get("success", True):
-        return False, res.get("errorReason", "Settlement failed"), None
+    via_payai = _facilitator_for(payload, version, feed) == PAYAI_FACILITATOR
+    reason = str(res.get("errorReason") or res.get("error") or "")
+    if via_payai and "free_tier_exhausted" in reason:
+        _PAYAI_OFF.update({"until": time.time() + PAYAI_OFF_SEC, "reason": reason[:120]})
+        print("payai: free credits used up, extra chains off for {} s (top-up = fund move)".format(PAYAI_OFF_SEC), flush=True)
+    # PayAI must say success explicitly (a 4xx JSON body without 'success' is not a settlement)
+    if (res.get("success") is not True) if via_payai else (not res.get("success", True)):
+        return False, reason or "Settlement failed", None
     return True, "settled", res
 
 
@@ -13914,6 +13977,7 @@ class Handler(BaseHTTPRequestHandler):
                 "price_usdc_atomic": PRICE_USDC_ATOMIC,
                 "feeds": len(FEEDS),
                 "cached_keys": len(_CACHE),
+                "payai": payai_status(),
                 "energy_engine": energy_engine_status(),
                 "lend_rpcs": {k: v for k, v in _LEND_PROBE.items() if not k.startswith("_")},
                 "alchemy": {"enabled": bool(ALCHEMY_API_KEY), "daily_cu_budget": ALCHEMY_DAILY_CU, **{k: v for k, v in _ALCH_USE.items()}},
