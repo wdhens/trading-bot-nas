@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Daily desk report: one set of facts for X, the newsletter, HF samples and the landing page.
+
+Reads the public /v1/stats (stdlib only) and writes a markdown report with:
+  * the ORGANIC split of outside paid calls (wallets with >= VERIFIER_MIN calls are treated as verifiers, i.e. other
+    services checking us; this is a heuristic, shown as such),
+  * calls per channel from src_hits (humans/bots) once the pay server serves it (3.100.1+),
+  * free page visits, and a short draft line per channel using ONLY organic numbers.
+Usage: desk_report.py [--base URL] [--out FILE] [--stats FILE]   (--stats reads a saved stats JSON, for tests)
+"""
+import argparse
+import json
+import sys
+import urllib.request
+
+BASE = "https://strawberryking.synology.me"
+VERIFIER_MIN = 10
+
+
+def organic_split(ext: dict, verifier_min: int = VERIFIER_MIN) -> dict:
+    wallets = ext.get("wallets_short") or {}
+    ver = {w: n for w, n in wallets.items() if n >= verifier_min}
+    org = {w: n for w, n in wallets.items() if n < verifier_min}
+    return {"total_calls": sum(wallets.values()), "verifier_calls": sum(ver.values()), "verifier_wallets": len(ver),
+            "organic_calls": sum(org.values()), "organic_wallets": len(org),
+            "organic_repeat_wallets": sum(1 for n in org.values() if n >= 2)}
+
+
+def build(stats: dict, today: str) -> str:
+    sp = organic_split(stats.get("external") or {})
+    out = ["# Desk report " + today, "",
+           "Pay server %s. Source: public /v1/stats. Verifier = wallet with >= %d calls (heuristic, not proof)." % (stats.get("version"), VERIFIER_MIN), "",
+           "## Real use (organic)",
+           "- Outside paid calls: %d, of which %d from %d verifier wallets." % (sp["total_calls"], sp["verifier_calls"], sp["verifier_wallets"]),
+           "- Organic: %d calls from %d wallets (%d came back at least once)." % (sp["organic_calls"], sp["organic_wallets"], sp["organic_repeat_wallets"]), ""]
+    src = stats.get("src_hits") or {}
+    out.append("## Channels (?src= visits, humans / bots)")
+    if src:
+        for tag, rows in sorted(src.items(), key=lambda kv: -sum(v[0] for v in kv[1].values())):
+            h = sum(v[0] for v in rows.values()); b = sum(v[1] for v in rows.values())
+            out.append("- %s: %d / %d  (%s)" % (tag, h, b, ", ".join("%s %d" % (r, v[0]) for r, v in sorted(rows.items(), key=lambda kv: -kv[1][0])[:3])))
+    else:
+        out.append("- none yet (src_hits appears after the NAS runs 3.100.1 and tagged links get visits)")
+    out += ["", "## Free pages (human visits since server start)"]
+    fp = stats.get("free_page_hits") or {}
+    out += ["- %s: %d" % kv for kv in sorted(fp.items())] or ["- none yet"]
+    out += ["", "## Draft lines (organic numbers only; edit before posting)",
+            "- X: \"Desk log %s: %d real calls from %d wallets; %d more calls were other services verifying us. Questions welcome.\"" % (
+                today, sp["organic_calls"], sp["organic_wallets"], sp["verifier_calls"]),
+            "- Newsletter block: same three numbers plus the best channel above.", ""]
+    return "\n".join(out)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default=BASE)
+    ap.add_argument("--out")
+    ap.add_argument("--stats")
+    ap.add_argument("--today", default=None)
+    a = ap.parse_args()
+    if a.stats:
+        stats = json.load(open(a.stats))
+    else:
+        with urllib.request.urlopen(a.base.rstrip("/") + "/v1/stats", timeout=30) as r:
+            stats = json.load(r)
+    import datetime
+    text = build(stats, a.today or datetime.date.today().isoformat())
+    if a.out:
+        open(a.out, "w").write(text)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
