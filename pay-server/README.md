@@ -103,6 +103,19 @@ trading switch, fee, maximum sale). Covered: Uniswap v2, v3, Aerodrome and Slips
 least $250. Tokens listed by Aave are not simulated. An RPC failure gives `not_tested` and a lower confidence, never a
 finding. Text returned by a token contract is never passed on. `TRADE_SIM=0` switches it off.
 
+## More chains and shared checks (3.112.0)
+
+* **Robinhood Chain** (4663): the trade simulation also runs there, on Uniswap v2 and v3 against WETH and USDG. Uniswap v4 and
+  Slipstream pools are not simulated (Slipstream has no published router there).
+* **Solana and Sui** (`chain=solana|sui`, or left out: the shape of the address tells the chain). No sale is simulated. We read who can
+  mint, freeze, take or pause the token, its transfer fee, and the largest pool we can read (Solana: Orca, Raydium CLMM/CPMM, PumpSwap
+  and the pump.fun curve, whose addresses we derive; Sui: Cetus and Bluefin). A small pool there reads as "not enough data", because
+  the main market may be a pool we cannot read.
+* **`/check?chain=auto`** finds the chain of a 0x address. `format=json` on `/check` and on `POST /check/wallet` gives the free result as
+  data; our Telegram bot uses it. The bot runs on the same machine and passes the chat as `X-Real-IP`, so limits count per chat.
+* **Share cards**: `/check/card/<result>.png`, so a shared link shows its result in Telegram, Discord and X.
+* `gas-pulse`: Sui switched its JSON-RPC off; the reference gas price now comes from Sui's GraphQL service.
+
 ## Stacked simulations (3.111.0)
 The trade simulation and the tests below run on Base, Ethereum and Arbitrum (Uniswap v2 and v3; on Base also Aerodrome).
 
