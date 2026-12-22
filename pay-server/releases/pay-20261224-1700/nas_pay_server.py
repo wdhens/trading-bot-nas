@@ -88,7 +88,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.116.0"
+VERSION = "3.120.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -13995,7 +13995,7 @@ EXTRA_EVM = {
     "arbitrum": ("eip155:42161", "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USD Coin"),
     "avalanche": ("eip155:43114", "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E", "USD Coin"),
 }
-# 3.116.0: BNB Chain (eip155:56) through PayAI, OFF unless EXTRA_CHAINS contains "bsc" (it does not by default: turn it on
+# 3.120.0: BNB Chain (eip155:56) through PayAI, OFF unless EXTRA_CHAINS contains "bsc" (it does not by default: turn it on
 # only after one real test payment worked). Tokens have 18 decimals, so the atomic amount is the 6-decimal price x 10^12.
 # U and USD1 sign a plain EIP-3009 authorisation; EIP-712 domain read on chain 2026-12-22 (name + version "1" for both:
 # USD1's version() answers 2, but its eip712Domain() and DOMAIN_SEPARATOR use "1"). USDC/USDT on BSC need Permit2: not offered.
