@@ -4839,7 +4839,7 @@ class TradeSim:
         out = self.run(blocks, at)
         sell = out[-1]["calls"]
         got = _sim_uint(sell[3]) - _sim_uint(sell[0])
-        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2],
+        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount,
                 "owner_ok": all(_sim_ok(c) for c in out[1]["calls"]) if owner_calls else None}
 
     def owner_test(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str, code_at: str) -> Dict[str, Any]:
@@ -4947,10 +4947,13 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
             later = [s.round_trip(p, amount, usdc_in, delayed=True)]
             if not later[0]["ok"]:
                 later.append(s.round_trip(p, amount, usdc_in, delayed=True))
-            if not any(x["ok"] for x in later):
+            # without the tokens there is nothing to sell: a purchase that failed this time says nothing about the sale
+            if all(x["bought"] and not x["ok"] for x in later):
                 out["sell_stops_later"], r = True, later[-1]
         except Exception:  # noqa: BLE001
             out["sell_stops_later"] = None               # not tested; the immediate sale did work
+    if not r["ok"] and not r["bought"]:
+        return {"tested": False, "size": out["size"], "method": out["method"], "why": "the simulated purchase worked once and then failed, so a sale could not be tried"}
     out["sell_ok"] = r["ok"]
     try:
         out["code_fingerprint"] = code_fingerprint(str(s.rpc("eth_getCode", [code_at or token, "latest"]) or ""))

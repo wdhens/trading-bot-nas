@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ.setdefault("PAY_DATA_DIR", tempfile.mkdtemp())
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -115,6 +116,16 @@ class TradeSimTest(unittest.TestCase):
         self.assertEqual(m.sim_trading_dim(s)["level"], "critical")
         self.assertIn("an hour later it does not", s["sell_error"])
         self.assertNotIn("sell_stops_later", self.sim())
+
+    def test_a_failed_repeat_purchase_is_not_a_refused_sale(self):
+        real = m.TradeSim.round_trip                 # 0x2f48... on BNB Chain: the repeated purchase failed, ten real holders could sell
+        def trip(self_, p, amount, usdc_in, owner_calls=None, delayed=False):
+            r = real(self_, p, amount, usdc_in, owner_calls, delayed)
+            return dict(r, ok=False, bought=False) if delayed else r
+        with mock.patch.object(m.TradeSim, "round_trip", trip):
+            s = self.sim()
+        self.assertTrue(s["sell_ok"])
+        self.assertNotIn("sell_stops_later", s)
 
     def test_whole_balance_refused_is_not_cannot_be_sold(self):
         s = self.sim(sell=999)                       # NOB on Base: everything but the last bit can be sold
