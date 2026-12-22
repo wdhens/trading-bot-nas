@@ -94,3 +94,11 @@ safe fixes as a PR -> NAS auto-update. New feeds stay parked until the two-week 
 `/check/wallet` is a free Aave V3 checkup for people: POSTed address, nothing written to disk. `/check/pay.js` turns an existing
 x402 offer into a button: it reads the 402, asks the visitor's own wallet for one EIP-3009 signature (exact amount, one
 receiver, 5 minutes) and repeats the request. It refuses an offer above $0.10 or with another receiver or token.
+
+## Trade simulation for tokens on Base (3.109.0)
+`/v1/token-check`, `/v1/token-verdict`, `/check` and the MCP check simulate a 0.005 ETH purchase and the sale of everything
+bought, with `eth_simulateV1` on public RPCs. Nothing is signed or spent. They report whether the sale works, the measured
+buy and sell tax, and whether `owner()` can block or tax the sale with the powers found in the bytecode (pause, blacklist,
+trading switch, fee, maximum sale). Covered: Uniswap v2, v3, Aerodrome and Slipstream pools against WETH or USDC holding at
+least $250. Tokens listed by Aave are not simulated. An RPC failure gives `not_tested` and a lower confidence, never a
+finding. Text returned by a token contract is never passed on. `TRADE_SIM=0` switches it off.
