@@ -6394,7 +6394,7 @@ def native_price(sym: str) -> Optional[float]:
     at, px = _NATIVE_PX.get(sym, (0.0, 0.0))
     if time.time() - at < 300:
         return px
-    px = _usd_price(sym)
+    px = None if sym == "TON" else _usd_price(sym)       # Toncoin was renamed Gram in 2026: exchange tickers for TON can be old
     if not px:
         try:
             px = _chain_price(sym)
@@ -6546,12 +6546,14 @@ def alt_chain_of(token: str) -> str:
 
 # ─────────────────────────────────────────────────────────────
 # 3.119.0 SALE SIMULATION ON SUI. simulateTransaction on the public GraphQL service runs a transaction on live state without a
-# signature. Ours takes SUI or USDC from a public exchange wallet, buys the coin straight from the pool, sends one unit of it to that
-# wallet (a blocked or paused coin fails there), sells the rest in the same pool and reports what came back. Nothing is signed,
+# signature. Ours takes SUI from the zero address (nobody has its key), buys the coin straight from the pool, sends one unit of it to that
+# address (a blocked or paused coin fails there), sells the rest in the same pool and reports what came back. Nothing is signed,
 # sent or spent. Sui coins cannot carry code that runs on a transfer, so a refusal here comes from the coin's deny list or from the pool.
 # ─────────────────────────────────────────────────────────────
 SUI_COIN = "0x2::sui::SUI"
-SUI_SIM_WALLET = os.getenv("SUI_SIM_WALLET", "0x935029ca5219502a47ac9b69f556ccf6e2198b5e7815cf50f68846f723739cbd")     # Binance, public
+SUI_SIM_WALLET = "0x" + "00" * 32               # the zero address: nobody has its key
+# one coin of 1,000 SUI that was sent there. It can never move, so its version stays the same and the simulated wallet cannot run empty
+SUI_SIM_COIN = {"objectId": "0x99d7c216a47d4c27334b283e830ebafa944214ae8369f28713b3f7f705014f9d", "version": "58124827", "digest": "2FghBQQkmpvbn2bAxBcqTRKwXnHoCjY2V6WBE4mZgrfh"}
 SUI_SIM_IN = 10 ** 10                          # 10 SUI, also when the pool is against USDC
 SUI_USDC_POOL = "0x51e883ba7c0b566a26cbc8a94cd33eb0abd418a77cc1e60ad22fd9b1f29cd2ab"      # Cetus, USDC first
 SUI_CLOCK = "0x6"
@@ -6676,8 +6678,9 @@ def sui_trade_sim(coin: str, pool: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     worth = t.call("0x2::balance::value", [quote], [back])
     keep += [t.out(t.call("0x2::coin::from_balance", [ty], [x])) for ty, x in [(quote, back), (quote, rest), (coin, dust)] + spare]
     t.add({"transferObjects": {"objects": keep, "address": t.pure(bytes.fromhex(SUI_SIM_WALLET[2:]))}})
-    tx = {"sender": SUI_SIM_WALLET, "kind": {"kind": "PROGRAMMABLE_TRANSACTION", "programmableTransaction": {"inputs": t.inputs, "commands": t.commands}}}
-    sim = _sui_gql("query($t:JSON!){simulateTransaction(transaction:$t,checksEnabled:true,doGasSelection:true){effects{status executionError{message function{name module{name}}}} "
+    tx = {"sender": SUI_SIM_WALLET, "kind": {"kind": "PROGRAMMABLE_TRANSACTION", "programmableTransaction": {"inputs": t.inputs, "commands": t.commands}},
+          "gasPayment": {"objects": [SUI_SIM_COIN], "owner": SUI_SIM_WALLET, "price": str(sui_reference_gas()), "budget": str(5 * 10 ** 8)}}
+    sim = _sui_gql("query($t:JSON!){simulateTransaction(transaction:$t,checksEnabled:true,doGasSelection:false){effects{status executionError{message function{name module{name}}}} "
                    "outputs{returnValues{value{bcs}}}}}", {"t": tx})["simulateTransaction"]
     return sui_sim_result(out, spent, sim, bought, worth, sell_from)
 
@@ -7863,7 +7866,7 @@ def telegram_card() -> str:
 
 OWN_CHAIN_COINS = {"btc": "Bitcoin", "bitcoin": "Bitcoin", "eth": "Ethereum", "ethereum": "Ethereum", "sol": "Solana", "solana": "Solana", "bnb": "BNB",
                    "xrp": "XRP", "ripple": "XRP", "ada": "Cardano", "cardano": "Cardano", "doge": "Dogecoin", "dogecoin": "Dogecoin", "ltc": "Litecoin",
-                   "litecoin": "Litecoin", "ton": "Toncoin", "toncoin": "Toncoin", "trx": "TRON", "tron": "TRON", "sui": "Sui", "avax": "Avalanche",
+                   "litecoin": "Litecoin", "ton": "Gram (formerly Toncoin)", "toncoin": "Gram (formerly Toncoin)", "gram": "Gram (formerly Toncoin)", "trx": "TRON", "tron": "TRON", "sui": "Sui", "avax": "Avalanche",
                    "dot": "Polkadot", "xlm": "Stellar", "xmr": "Monero", "monero": "Monero", "bch": "Bitcoin Cash", "hbar": "Hedera", "atom": "Cosmos"}
 
 

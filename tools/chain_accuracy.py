@@ -61,20 +61,11 @@ MIN_POOL_USD = float(os.getenv("MIN_POOL_USD", "1000"))     # small pools hold m
 
 def server():
     os.environ.setdefault("PAY_DATA_DIR", tempfile.mkdtemp())
+    os.environ.setdefault("CHAIN_STATUS_URL", "")
     with open(os.path.join(ROOT, "latest.json")) as fh:
         rel = os.environ.get("PAY_RELEASE") or json.load(fh)["version"]
     sys.path.insert(0, os.path.join(ROOT, "releases", rel))
     import nas_pay_server
-    live = nas_pay_server._usd_price
-    ids = {"SOL": "solana", "SUI": "sui", "TRX": "tron", "TON": "the-open-network", "BNB": "binancecoin", "ETH": "ethereum"}
-    cache = json.loads(os.getenv("TEST_PRICES") or "{}")      # rough prices will do: they only decide which pools are too small
-
-    def price(sym):                                      # Binance refuses some cloud machines; DefiLlama's price is enough for a test
-        if sym not in cache:
-            cache[sym] = live(sym) or ((get("https://coins.llama.fi/prices/current/coingecko:" + ids[sym]).get("coins") or {}).get(
-                "coingecko:" + ids[sym]) or {}).get("price") if sym in ids else live(sym)
-        return cache[sym]
-    nas_pay_server._usd_price = price
     return nas_pay_server
 
 
@@ -127,7 +118,7 @@ def sample_other(m, chain, n, seed):
     rnd, out = random.Random(seed), {}
     if chain == "tron":
         W, F = m.tron_hex(m.TRON_WTRX), m.tron_hex(m.TRON_FACTORY)
-        trx, total = m._usd_price("TRX"), int(m._eth_call("tron", F, "0x574f2ba3"), 16)
+        trx, total = m.native_price("TRX"), int(m._eth_call("tron", F, "0x574f2ba3"), 16)
         for i in rnd.sample(range(total), min(total, 12 * n)):
             if len(out) >= n:
                 break
@@ -155,11 +146,11 @@ def sample_other(m, chain, n, seed):
         for _ in range(400):
             d = m._sui_gql('query($c:String){objects(first:50,after:$c,filter:{type:"%s::pool::Pool"}){pageInfo{hasNextPage endCursor} nodes{asMoveObject{contents{type{repr} json}}}}}'
                            % m.SUI_POOLS[0][1], {"c": after})["objects"]
-            for x in d["nodes"]:
+            for x in d["nodes"] or []:                        # a page the node gave up on comes back empty
                 c = x["asMoveObject"]["contents"]
                 two = [m.sui_coin_type(t.strip()) for t in c["type"]["repr"].split("<", 1)[1][:-1].split(",")]
                 if m.SUI_COIN in two and len(two) == 2:
-                    usd = int(c["json"]["coin_a" if two[0] == m.SUI_COIN else "coin_b"]) / 1e9 * m._usd_price("SUI")
+                    usd = int(c["json"]["coin_a" if two[0] == m.SUI_COIN else "coin_b"]) / 1e9 * (m.native_price("SUI") or 0)
                     if usd >= MIN_POOL_USD:
                         found.append((two[1] if two[0] == m.SUI_COIN else two[0], round(usd)))
             after = d["pageInfo"]["endCursor"]
@@ -202,7 +193,8 @@ def reference(chain, token):
 
 
 def ours(m, chain, token):
-    for _ in range(2):
+    for wait in (0, 6, 20):                              # free nodes refuse a fast run; that is about our pace, not about the token
+        time.sleep(wait)
         try:
             if chain == "tron":
                 r = m.tron_trade_sim(m.tron_hex(token))
@@ -210,7 +202,8 @@ def ours(m, chain, token):
                 r = m.build_alt_verdict(chain, token)["trade_simulation"] or {}
             else:
                 r = m.build_trade_sim(token, None, "", chain)
-            break
+            if r and "did not answer" not in str(r.get("why")):
+                break
         except Exception as e:  # noqa: BLE001
             r = {"tested": False, "why": "error: " + str(e)[:100]}
     if not r.get("tested"):
@@ -256,7 +249,7 @@ def main():
     m = server()
     toks = (sample_other if a.chain in OTHER else sample)(m, a.chain, a.n, a.seed)
     print("sample", len(toks), flush=True)
-    with ThreadPoolExecutor(1 if a.chain == "ton" else 2 if a.chain in OTHER else 4) as ex:
+    with ThreadPoolExecutor(1 if a.chain in ("ton", "solana") else 2 if a.chain in OTHER else 4) as ex:
         mine = list(ex.map(lambda t: ours(m, a.chain, t), toks))
         known = [{"token": t, "ours": o[0], "detail": o[1]} for t, o in zip(KNOWN.get(a.chain, []), ex.map(lambda t: ours(m, a.chain, t), KNOWN.get(a.chain, [])))]
     with ThreadPoolExecutor(3) as ex:

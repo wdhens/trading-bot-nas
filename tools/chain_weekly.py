@@ -17,7 +17,7 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHAINS = {"base": 150, "ethereum": 150, "arbitrum": 120, "bnb": 200, "polygon": 120, "optimism": 100, "solana": 120, "tron": 100, "ton": 80, "sui": 80}
+CHAINS = {"base": 150, "ethereum": 150, "arbitrum": 120, "bnb": 200, "polygon": 120, "optimism": 100, "solana": 160, "tron": 100, "ton": 100, "sui": 120}
 START_OPEN = ("base", "ethereum", "arbitrum", "bnb", "solana", "tron", "ton", "sui")          # as in CHECK_TESTED_CHAINS; only used while there is no file yet
 PAYABLE = {"Base", "Polygon", "Arbitrum", "Avalanche", "Solana"}      # chains we take USDC on
 WORTH_USD_DAY = 25e6
