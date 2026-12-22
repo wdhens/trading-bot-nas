@@ -11,6 +11,7 @@ from typing import Any, Callable, Literal, Optional
 from .client import DataDeskClient, DataDeskError
 
 Ecosystem = Literal["npm", "pypi", "go", "maven", "nuget", "rubygems", "crates.io", "packagist"]
+MarketSignal = Literal["regime", "signal", "crowding", "funding"]
 
 
 def _compact(value: Any) -> str:
@@ -35,19 +36,38 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
 
     def answer(path: str, params: Optional[dict] = None) -> dict:
         body = desk.get(path, params)
-        return {"data": body.get("data"), "cache_age_sec": (body.get("cache") or {}).get("age_sec")}
+        return {
+            "data": body.get("data"),
+            "answered_at": body.get("timestamp"),
+            "cache_age_sec": (body.get("cache") or {}).get("age_sec"),
+        }
 
     @_tool
     def crypto_market_regime(coin: Optional[str] = None):
         """Check whether crypto market conditions favour taking risk before opening or resizing a position.
 
         Returns a label (risk_on, risk_off, neutral, liquidity_stress, crowded_long or crowded_short) with a
-        confidence, the reason and the evidence. Rule-based, not investment advice. Costs about $0.02.
+        confidence, the reason and the evidence. Rule-based, not investment advice. Costs about $0.02. In a
+        running agent, call the free market_signal_changed first and pay again only when it says true.
 
         Args:
             coin: Ticker for one coin, such as ETH. Leave empty for the whole market.
         """
         return answer("/v1/regime", {"coin": coin})
+
+    @_tool
+    def market_signal_changed(signal: MarketSignal, since: int):
+        """Check for free whether a market signal changed since your last paid answer, before paying for it again.
+
+        Returns changed: true, false, or null when unknown. Null does not mean unchanged. It does not return the
+        new state. It covers the regime of the whole market, the breadth of 12 large coins (signal), and BTC for
+        crowding and funding, so it says nothing about an answer for another coin.
+
+        Args:
+            signal: The signal to check. Each one is the feed /v1/<signal>.
+            since: The answered_at value of your last paid answer, in unix seconds.
+        """
+        return desk.changed(f"/v1/{signal}", since)
 
     @_tool
     def crypto_event_risk():
@@ -163,6 +183,7 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
 
     return [
         crypto_market_regime,
+        market_signal_changed,
         crypto_event_risk,
         token_risk,
         liquidity_pool_check,

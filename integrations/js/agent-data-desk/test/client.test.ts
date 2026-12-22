@@ -124,6 +124,26 @@ test("tools return errors as data", async () => {
   assert.equal(JSON.stringify(await run("list_data_feeds", {})).includes("/v1/pass"), false);
 });
 
+test("the change check is always free", async () => {
+  for (const options of [{}, { privateKey: KEY }, { token: "adt_test" }]) {
+    const { client, calls } = setup(
+      options,
+      Response.json({ changed: null }),
+      Response.json({ error: "Not found" }, { status: 404 }),
+      quote(),
+    );
+    const check = toolDefinitions.find((d) => d.name === "market_signal_changed");
+    const run = () => check?.run(client, { signal: "regime", since: 1797900000 });
+    assert.deepEqual(await run(), { changed: null });
+    assert.match(JSON.stringify(await run()), /unknown/);
+    assert.match(JSON.stringify(await run()), /error/);
+    assert.equal(calls[0]?.url.searchParams.get("feed"), "/v1/regime");
+    for (const call of calls) {
+      assert.ok(!signed(call) && !call.headers.has("X-Trial") && !call.headers.has("Authorization"));
+    }
+  }
+});
+
 test("runs inside the AI SDK", async () => {
   const { client, calls } = setup({}, Response.json(OK));
   const usage = { inputTokens: { total: 1 }, outputTokens: { total: 1 } };
