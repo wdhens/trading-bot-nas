@@ -42,5 +42,20 @@ class T(unittest.TestCase):
         self.assertEqual(m.stripe_thanks_page("bad")[0], 400)
         self.assertIn("adt_abc", m._sub_key_page("adt_abc"))
 
+class TermsTest(unittest.TestCase):
+    def test_terms_no_creem_and_has_subscription(self):
+        m = load()
+        for slug in ("terms", "privacy", "support"):
+            page = m.legal_page(slug)
+            self.assertNotIn("Creem", page)
+        t = m.legal_page("terms")
+        self.assertIn("Developer plan", t)
+        self.assertIn("cancel at any time", t)
+
+    def test_discovery_when_live(self):
+        m = load()
+        self.assertIn("/subscribe", m.llms_txt())
+
+
 if __name__ == "__main__":
     unittest.main()
