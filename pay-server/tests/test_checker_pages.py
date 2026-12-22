@@ -77,6 +77,16 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.get("/check/tokens/BAD CHAIN")[0], 404)
         self.assertIn("/check/tokens/base", self.get("/check")[1])
 
+    def test_can_mint_note_comes_after_sale_result(self):
+        r = row("0x" + "3" * 40, "MINTY")
+        r["reason"] = "contract: admin powers: can_mint"
+        page = m.checker_result_page(r)
+        self.assertIn("More of this token can be created", page)
+        self.assertLess(page.index("Trade test") if "Trade test" in page else 0, page.index("More of this token can be created"))
+        self.assertIn("not a sign that the token cannot be sold", page)
+        r["reason"] = "contract: admin powers: active_owner"
+        self.assertNotIn("More of this token can be created", m.checker_result_page(r))
+
     def test_noindex_results_stay_out_of_hub(self):
         r = row("0x" + "2" * 40, "GONE", dec="NO_CONTRACT")
         m._CHECKER_STATE["results"][r["key"]] = r
@@ -113,7 +123,7 @@ if __name__ == "__main__":
 class Coverage(unittest.TestCase):
     def test_baked_rows_parse_and_symbol_table_points_at_known_rows(self):
         rows = {**m.census_results(), **m.census_results(m.COVERAGE_FINDINGS)}
-        self.assertGreaterEqual(len(rows), 118)
+        self.assertGreaterEqual(len(rows), 123)
         for (chain, sym), addr in m.CHECKER_SYMBOLS.items():
             self.assertRegex(addr, r"^0x[0-9a-f]{40}$")
             r = rows.get(m.checker_key("token", chain, addr))

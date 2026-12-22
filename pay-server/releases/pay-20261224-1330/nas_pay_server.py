@@ -6066,9 +6066,14 @@ CENSUS_FINDINGS = r"""
 """
 # 3.116.0: well-known Base names, checked with this version on 2026-12-22 so that a page exists before the first visitor. From 336
 # Base tokens (Optimism superchain token list plus a few well-known names): readable result, at least about $40k of pool depth or a
-# large Aave reserve, on-chain symbol as expected. Left out on purpose: tokens whose only reason for Caution is can_mint (AERO, VIRTUAL,
-# UNI, USDT, DOLA ...), until that rule is reviewed, and obscure names. Same row format as CENSUS_FINDINGS. A visitor's check replaces the row.
+# large Aave reserve, on-chain symbol as expected. Tokens whose only Caution reason is can_mint (AERO, VIRTUAL, UNI, USDT, DOLA) are in, with the mint note on the
+# page; obscure names are out. Same row format as CENSUS_FINDINGS. A visitor's check replaces the row.
 COVERAGE_FINDINGS = r"""
+["0x940181a94a35a4569e4529a3cdfb74e38fd98631", "AERO", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797967911]
+["0xc3de830ea07524a0761646a6a4e4be0e114a3c83", "UNI", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967916]
+["0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "USDT", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.02, null, null], 1797967915]
+["0x4621b7a9c75199271f773ebd9a499dbd165c3191", "DOLA", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797967920]
+["0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "VIRTUAL", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v2", true, true, 0.0, 0.0, 0.6, null, null], 1797967924]
 ["0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", "cbBTC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967905]
 ["0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22", "cbETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_mint", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967906]
 ["0x4200000000000000000000000000000000000006", "WETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run", ["low", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967905]
@@ -6985,7 +6990,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
     else:
         title = checker_question_title(s, chain, name, short)
-    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>{tt}'
+    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div>{tt}<p>{expl}</p><p>{r}</p>{mint}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
             '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
@@ -6993,7 +6998,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
             '{tested}<p><small>Share this result: <a href="{u}">{u}</a> · <a href="/check/tokens/{c}">All checked tokens on {cl}</a></small></p>').format(
         tested=checker_tested_html(s), cl=e(chain_label(chain)),
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]),
-        tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
+        mint=checker_mint_note(s), tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
         chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05",
         box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05"))
@@ -7033,6 +7038,11 @@ def checker_recent(n: int = 10) -> List[Dict[str, Any]]:
 # from the contract, so they are cleaned before use. Nothing here changes a grade or adds an RPC read.
 # ─────────────────────────────────────────────────────────────
 CHECKER_SYMBOLS: Dict[Tuple[str, str], str] = {
+    ("base", "UNI"): "0xc3de830ea07524a0761646a6a4e4be0e114a3c83",
+    ("base", "USDT"): "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+    ("base", "DOLA"): "0x4621b7a9c75199271f773ebd9a499dbd165c3191",
+    ("base", "AERO"): "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+    ("base", "VIRTUAL"): "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
     ("base", "AIXBT"): "0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825",
     ("base", "BRETT"): "0x532f27101965dd16442e59d40670faf5ebb142e4",
     ("base", "CBBTC"): "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
@@ -7073,6 +7083,22 @@ def checker_question_title(s: Dict[str, Any], chain: str, name: str, short: str)
     if sym and (s.get("trade") or {}).get("tested"):
         return "Can you sell {}? {} token check, {}".format(who, chain_label(chain), day)
     return "{} token risk check on {}, {}".format(who, chain_label(chain), day)
+
+
+def checker_mint_note(s: Dict[str, Any]) -> str:
+    """Plain words for the can_mint finding, so that Caution is not read as 'you cannot sell it'. Only when the reason names it."""
+    if "can_mint" not in str(s.get("reason") or ""):
+        return ""
+    who = ""
+    r = str(s.get("reason") or "")
+    if "owner is a single wallet" in r:
+        who = " The owner is a single wallet."
+    elif "owner is a contract" in r:
+        who = " The owner is a contract; we could not tell whether it is a multisig or a timelock."
+    sale = (s.get("trade") or {}).get("tested")
+    return ('<p><small>More of this token can be created by an address with minting rights. For many established tokens that is by design, '
+            'for example reward emissions or issuer-controlled supply.{}{} It is a point to know about, not a sign that the token cannot be sold.</small></p>').format(
+        who, " The sale test above is what we measured about selling." if sale else "")
 
 
 def checker_tested_html(s: Dict[str, Any]) -> str:
