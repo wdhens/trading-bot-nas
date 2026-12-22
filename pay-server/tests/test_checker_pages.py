@@ -83,6 +83,7 @@ class Pages(unittest.TestCase):
         self.assertNotIn("0x" + "2" * 40, self.get("/check/tokens/base")[1])
 
     def test_symbol_redirect_only_from_checked_table(self):
+        m.CHECKER_SYMBOLS.clear()
         self.assertEqual(self.get("/check/token/base/AERO")[0], 400)
         m.CHECKER_SYMBOLS[("base", "AERO")] = B
         code, _, h = self.get("/check/token/base/aero")
@@ -107,3 +108,17 @@ class Pages(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Coverage(unittest.TestCase):
+    def test_baked_rows_parse_and_symbol_table_points_at_known_rows(self):
+        rows = {**m.census_results(), **m.census_results(m.COVERAGE_FINDINGS)}
+        self.assertGreaterEqual(len(rows), 135)
+        for (chain, sym), addr in m.CHECKER_SYMBOLS.items():
+            self.assertRegex(addr, r"^0x[0-9a-f]{40}$")
+            r = rows.get(m.checker_key("token", chain, addr))
+            self.assertIsNotNone(r, sym)
+            self.assertEqual(r["symbol"].upper(), sym)
+        for r in rows.values():
+            self.assertEqual(r["query"]["token"], r["query"]["token"].lower())
+            self.assertIn(r["decision"], ("AVOID", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"))

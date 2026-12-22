@@ -6059,13 +6059,52 @@ CENSUS_FINDINGS = r"""
 ["0xf90a3c8d69c3e537cfa1450ca2d67a995ea773ad","SHIBC","AVOID",0.9,"trading: in simulation the token can be bought but not sold on Uniswap v2 (0.005 ETH): the token refused the transfer",["elevated","critical","elevated"],[true,"Uniswap v2",true,false,0.0,null,null,null,null],1797965635]
 ["0xfc91c7441b9e0ab347fdecbfde3732ee448a62fd","BZIL","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 27% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,27.0],1797965451]
 """
+# 3.116.0: names people look up (Base tokens from the Optimism superchain token list with at least about $40k of pool depth or a large Aave
+# reserve, plus AERO, BRETT, DEGEN, VIRTUAL, WELL, AIXBT, cbBTC, EURC), checked with this version on 2026-12-22 so that a page exists
+# before the first visitor. Same row format as CENSUS_FINDINGS. Left out: INSUFFICIENT_DATA, thin pools and findings under review
+# (tBTC, USDbC, AAVE, DAI). A visitor's check replaces the row.
+COVERAGE_FINDINGS = r"""
+["0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", "cbBTC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967478]
+["0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22", "cbETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_mint", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967155]
+["0x4200000000000000000000000000000000000006", "WETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run", ["low", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967446]
+["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "USDC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "low", "low"], [false, null, null, null, null, null, null, null, null], 1797967430]
+["0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452", "wstETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: upgradeable_proxy", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797967455]
+["0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42", "EURC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "low", "low"], [false, null, null, null, null, null, null, null, null], 1797967481]
+["0x940181a94a35a4569e4529a3cdfb74e38fd98631", "AERO", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797967483]
+["0x532f27101965dd16442e59d40670faf5ebb142e4", "BRETT", "CAUTION", 0.9, "contract: trading switches present (trading_switch)", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967476]
+["0xbaa5cc21fd487b8fcc2f632f3f4e8d37262a0842", "MORPHO", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner, can_mint, upgradeable_by_function; owner is a contract (multisig or timelock not identified); trading: the token sells today, but if the owner sells its tokens first, your sale brings in 0% of what it does now; buy tax 0%, sell tax 0%, buying ", ["elevated", "elevated", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, 0.0], 1797967297]
+["0xc3de830ea07524a0761646a6a4e4be0e114a3c83", "UNI", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967427]
+["0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "USDT", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.02, null, null], 1797967435]
+["0x50da645f148798f68ef2d7db7c1cb22a6819bb2c", "SPX", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner; owner is a contract (multisig or timelock not identified)", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 1.99, null, null], 1797967394]
+["0x4ed4e862860bed51a9570b96d89af5e1b0efefed", "DEGEN", "CAUTION", 0.9, "contract: admin powers: active_owner, can_pause; owner is a contract (multisig or timelock not identified); trading: the token sells today, but the simulation shows its owner can stop or tax your sale (pause all transfers); buy tax 0%, sell tax 0%, buying and selling back costs 0.6%", ["elevated", "elevated", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, true, 35.2], 1797967479]
+["0x4621b7a9c75199271f773ebd9a499dbd165c3191", "DOLA", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797967185]
+["0xb20a4bd059f5914a2f8b9c18881c637f79efb7df", "ADS", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797967108]
+["0xe0cd4cacddcbf4f36e845407ce53e87717b6601d", "ICNT", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.1, null, null], 1797967238]
+["0x7ba6f01772924a82d9626c126347a28299e98c98", "msETH", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.1, null, null], 1797967301]
+["0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "VIRTUAL", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v2", true, true, 0.0, 0.0, 0.6, null, null], 1797967479]
+["0x000096630066820566162c94874a776532705231", "IDRISS", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967239]
+["0x3792dbdd07e87413247df995e692806aa13d3299", "OMI", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797967324]
+["0x27e3bc3a66e24cad043ac3d93a12a8070e3897ba", "OVR", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967324]
+["0x1c7a460413dd4e964f96d8dfc56e7223ce88cd85", "SEAM", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, upgradeable_by_function", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797967373]
+["0x18dd5b087bca9920562aff7a0199b96b9230438b", "PRO", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome Slipstream", true, true, 0.0, 0.0, 0.6, null, null], 1797967345]
+["0xafb89a09d82fbde58f18ac6437b3fc81724e4df6", "DOG", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797967183]
+["0x20b048fa035d5763685d695e66adf62c5d9f5055", "CHAR", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner, can_pause, upgradeable_by_function; owner is a contract (multisig or timelock not identified); trading: the token sells today, but the simulation shows its owner can stop or tax your sale (pause all transfers); buy tax 0%, sell tax 0%, buying ", ["elevated", "elevated", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, true, null], 1797967158]
+["0xcfa3ef56d303ae4faaba0592388f19d7c3399fb4", "eUSD", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.02, null, null], 1797967194]
+["0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825", "AIXBT", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner; owner is a single wallet", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797967486]
+["0x2da56acb9ea78330f947bd57c54119debda7af71", "Mog", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967293]
+["0x3cf255a7a03d74b6f9d58456cbedbc0705626354", "NEUY", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797967309]
+["0xa88594d404727625a9437c3f886c7643872296ae", "WELL", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner, can_mint, can_pause; owner is a contract (multisig or timelock not identified)", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 1.99, null, null], 1797967482]
+["0xb008bdcf9cdff9da684a190941dc3dca8c2cdd44", "FLUX", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run", ["low", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.1, null, null], 1797967205]
+["0x4fb9b20dafe45d91ae287f2e07b2e79709308178", "TEN", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797967406]
+["0x4f604735c1cf31399c6e711d5962b2b3e0225ad3", "USDGLO", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, can_mint, can_pause, upgradeable_by_function", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.1, null, null], 1797967434]
+"""
 CENSUS_TRADE_KEYS = ("tested", "venue", "buy_ok", "sell_ok", "buy_tax_pct", "sell_tax_pct", "round_trip_loss_pct",
                      "owner_can_trap_buyers", "sale_left_after_owner_exit_pct")
 
 
-def census_results() -> Dict[str, Dict[str, Any]]:
+def census_results(text: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     out = {}
-    for line in CENSUS_FINDINGS.strip().splitlines():
+    for line in (CENSUS_FINDINGS if text is None else text).strip().splitlines():
         tok, sym, dec, conf, reason, lv, trade, ts = json.loads(line)
         out[checker_key("token", "base", tok)] = {
             "key": checker_key("token", "base", tok), "subject": "token", "symbol": sym, "decision": dec, "confidence": conf, "reason": reason,
@@ -6082,7 +6121,7 @@ def _checker_load() -> None:
         _CHECKER_STATE["results"] = _load_json(CHECKER_PATH).get("results") or {}
     except Exception:  # noqa: BLE001
         _CHECKER_STATE["results"] = {}
-    for k, v in census_results().items():
+    for k, v in {**census_results(), **census_results(COVERAGE_FINDINGS)}.items():
         _CHECKER_STATE["results"].setdefault(k, v)
 
 
@@ -7009,7 +7048,22 @@ def checker_recent(n: int = 10) -> List[Dict[str, Any]]:
 # (302, never "unique in our data": copies of known symbols exist) and visit counts per page and source class. Symbols come
 # from the contract, so they are cleaned before use. Nothing here changes a grade or adds an RPC read.
 # ─────────────────────────────────────────────────────────────
-CHECKER_SYMBOLS: Dict[Tuple[str, str], str] = {}     # (chain, SYMBOL) -> address, only entries a person checked against the project's own site
+CHECKER_SYMBOLS: Dict[Tuple[str, str], str] = {
+    ("base", "AERO"): "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+    ("base", "AIXBT"): "0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825",
+    ("base", "BRETT"): "0x532f27101965dd16442e59d40670faf5ebb142e4",
+    ("base", "CBBTC"): "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
+    ("base", "CBETH"): "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22",
+    ("base", "DEGEN"): "0x4ed4e862860bed51a9570b96d89af5e1b0efefed",
+    ("base", "DOLA"): "0x4621b7a9c75199271f773ebd9a499dbd165c3191",
+    ("base", "EURC"): "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42",
+    ("base", "MORPHO"): "0xbaa5cc21fd487b8fcc2f632f3f4e8d37262a0842",
+    ("base", "SPX"): "0x50da645f148798f68ef2d7db7c1cb22a6819bb2c",
+    ("base", "USDC"): "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    ("base", "VIRTUAL"): "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
+    ("base", "WELL"): "0xa88594d404727625a9437c3f886c7643872296ae",
+    ("base", "WETH"): "0x4200000000000000000000000000000000000006",
+}     # (chain, SYMBOL) -> address, only entries a person checked against the project's own site
 CHECKER_HUB_MAX = 500
 CHECK_VISITS_PATH = os.path.join(DATA_DIR, "checker", "visits.json")
 CHECK_VISITS_KEEP = 120
