@@ -16,6 +16,18 @@ Both cores hold the same tools and the same payment rules, so change them togeth
 Each package names its framework in the User-Agent header (`add-langchain`, `add-crewai`, `add-python`, `add-ai-sdk`,
 `add-elizaos`). The pay server's daily client counts show which one brings traffic.
 
+## Install before the first release
+
+The packages are not on PyPI or npm yet. Until then, install the Python ones from this repository:
+
+```
+REPO=git+https://github.com/wdhens/trading-bot-nas
+pip install "agent-data-desk[pay] @ $REPO#subdirectory=integrations/python/agent-data-desk" \
+  "langchain-agent-data-desk @ $REPO#subdirectory=integrations/python/langchain-agent-data-desk"
+```
+
+For CrewAI, replace `langchain` with `crewai` in the last line.
+
 ## Develop
 
 ```
