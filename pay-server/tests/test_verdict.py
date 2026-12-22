@@ -21,7 +21,7 @@ def dims(flags, listing=None, reserve=None, peg=None, liq=None, owner=None, risk
 
 class TokenDims(unittest.TestCase):
     def test_no_code_avoid(self):
-        self.assertEqual(dims(["no_contract_code"])["decision"], "AVOID")
+        self.assertEqual(dims(["no_contract_code"])["decision"], "INSUFFICIENT_DATA")  # wallet or wrong chain, not a rug
 
     def test_recognized_reserve_admin_powers_listed_but_not_cautioned(self):
         d = dims(ADMIN, ("USDC", A), OKRES, {"answer": {"label": "ok", "confidence": .75}, "deviation_bps": 1.0}, owner="contract")
@@ -49,7 +49,7 @@ class TokenDims(unittest.TestCase):
         self.assertEqual(dims([], liq=deep)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
 
     def test_liquidity_thresholds_and_unknown(self):
-        self.assertEqual(dims([], liq={"depth_usd": 1000})["decision"], "AVOID")
+        self.assertEqual(dims([], liq={"depth_usd": 1000})["decision"], "CAUTION")  # other venues unchecked: never AVOID
         self.assertEqual(dims([], liq={"depth_usd": 10000})["decision"], "CAUTION")
         d = dims([], liq=None)
         self.assertEqual(d["decision"], "INSUFFICIENT_DATA")
