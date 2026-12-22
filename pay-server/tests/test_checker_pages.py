@@ -1,4 +1,4 @@
-"""3.116.0: token pages that can be found: question title, tested list, hub, symbol redirects, JSON-LD, visit counts."""
+"""3.117.0: token pages that can be found: question title, tested list, hub, symbol redirects, JSON-LD, visit counts."""
 import os
 import sys
 import time
@@ -92,6 +92,14 @@ class Pages(unittest.TestCase):
         self.assertNotIn("went through", page)
         r["reason"] = "contract: admin powers: active_owner"
         self.assertNotIn("More of this token can be created", m.checker_result_page(r))
+
+    def test_partial_sale_is_not_called_a_full_one(self):
+        r = row(B, "AERO", trade=dict(TT, largest_sale_that_worked_pct=50))
+        r["reason"] = "contract: admin powers: can_mint"
+        page = m.checker_result_page(r)
+        self.assertIn("only a sale of 50% of the purchase went through", page)
+        self.assertNotIn("both went through", page)
+        self.assertNotIn("the simulated sale above went through", page)
 
     def test_untested_chain_keeps_note_and_has_no_pay_button(self):
         page = m.checker_result_page(row(A, "X", trade=None, chain="polygon"))
