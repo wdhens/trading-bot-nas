@@ -21,7 +21,7 @@ class T(unittest.TestCase):
     def test_lifecycle_messages_once(self):
         s = tg.load(); t = 1_000_000
         s["users"] = {"1": {"chat": 1, "until": t + 3600, "trial": True, "joined": t - 2 * 86400},
-                      "2": {"chat": 2, "until": t - 10, "paid_n": 1, "joined": t - 40 * 86400},
+                      "2": {"chat": 2, "until": t - 7 * 3600, "paid_n": 1, "joined": t - 40 * 86400},
                       "3": {"chat": 3, "until": t + 20 * 86400, "paid_n": 1, "joined": t - 8 * 86400}}
         s["queue"] = [{"t": t - 100, "text": "depeg X\nmore", "sent": True}]
         tg.lifecycle(s, t); tg.lifecycle(s, t + 60)

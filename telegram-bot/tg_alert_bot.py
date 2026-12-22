@@ -14,6 +14,7 @@ Started and kept alive by pay_tick.py when TELEGRAM_BOT_TOKEN is set. One long-r
 Env: TELEGRAM_BOT_TOKEN (required), TG_FREE_CHANNEL, TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
 TG_FREE_DELAY_MIN (60), TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
 """
+import hashlib
 import json
 import os
 import queue
@@ -39,6 +40,7 @@ PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Sta
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
+RENEW_GRACE = 6 * 3600  # a renewal can be booked a little after the old period ends: wait before saying it was not renewed
 DISCLAIMER = "Data alerts, not financial advice. Source data can be wrong or late."
 BRAND = "Agent Data Desk"
 DESK = os.environ.get("TG_DESK_URL") or "http://127.0.0.1:%s" % os.environ.get("PORT", "8402")
@@ -238,6 +240,8 @@ def free_channel_flush(s, t=None):
 
 _BOTNAME = []
 _ME = {}
+with open(os.path.abspath(__file__), "rb") as _f:
+    _BUILD = hashlib.sha256(_f.read()).hexdigest()[:12]     # which version runs, compare with TG_SHA256 in pay_tick.py
 
 
 def write_status(s, error=""):
@@ -250,6 +254,7 @@ def write_status(s, error=""):
     st = s["stats"]
     d = {"t": now(), "username": _ME.get("username"), "inline": bool(_ME.get("supports_inline_queries")), "groups": len(s["groups"]),
          "checks": st.get("checks", 0), "inline_checks": st.get("inline", 0), "chats": len(s["users"]),
+         "build": _BUILD, "paid": PAID,
          "error": "conflict" if "onflict" in error else "error" if error else ""}
     with open(STATUS_F + ".tmp", "w") as f:
         json.dump(d, f)
@@ -279,6 +284,15 @@ def maybe_digest(s, g, t=None):
             send(u["chat"], txt)
 
 
+def renewal_link():
+    """The payment link, or None when Telegram does not give one now, so that the next round tries again."""
+    try:
+        return invoice_link()
+    except RuntimeError as e:
+        print("renewal link: %s" % e)
+        return None
+
+
 def lifecycle(s, t=None):
     """Messages to people who asked for access themselves (/trial or paid): trial ending, access ended, weekly recap.
     Each goes out once per period, so nobody gets nagged. Never to groups or people who never started a private chat."""
@@ -289,13 +303,17 @@ def lifecycle(s, t=None):
             continue
         left = u["until"] - t
         if 0 < left <= 86400 and not u.get("paid_n") and u.get("ending_for") != u["until"]:
+            link = link or renewal_link()
+            if link is None:
+                continue
             u["ending_for"] = u["until"]
-            link = link or invoice_link()
             if link:
                 send(u["chat"], "Your free %s access ends within a day. To keep the alerts and wallet warnings: %d Stars per 30 days, renews monthly, cancel any time.\n%s" % (BRAND, PRICE, link))
-        elif left <= 0 and u.get("ended_for") != u["until"]:
+        elif left <= (-RENEW_GRACE if u.get("paid_n") else 0) and u.get("ended_for") != u["until"]:
+            link = link or renewal_link()
+            if link is None:
+                continue
             u["ended_for"] = u["until"]
-            link = link or invoice_link()
             send(u["chat"], ("Your subscription was not renewed, so alerts stopped." if u.get("paid_n") else "Your free access has ended, so alerts stopped.") +
                  (" Restart any time: %d Stars per 30 days.\n%s" % (PRICE, link) if link else " Paid alerts open soon."))
             s["stats"]["lapsed"] = s["stats"].get("lapsed", 0) + 1
