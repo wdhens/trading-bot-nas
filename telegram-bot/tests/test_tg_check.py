@@ -100,6 +100,17 @@ class T(unittest.TestCase):
         tg.watch_schedule(self.s, 30000); tg.watch_schedule(self.s, 40000)
         self.assertEqual(len(self.sent), 3); self.assertIn("paused", self.sent[-1][1])
 
+    def test_status_file_has_no_ids(self):
+        import json
+        tg._ME.clear(); tg.api = lambda m, **p: {"username": "DeskBot", "supports_inline_queries": True}
+        self.s["users"]["987654"] = {"chat": 987654, "until": 0, "watch": [{"a": EVM, "t": 0}]}
+        self.s["groups"]["-123456"] = 1
+        tg.write_status(self.s, "getUpdates: Conflict: terminated by other getUpdates request")
+        raw = open(tg.STATUS_F).read(); d = json.loads(raw)
+        self.assertEqual((d["username"], d["inline"], d["groups"], d["error"]), ("DeskBot", True, 1, "conflict"))
+        for x in ("987654", "123456", EVM):
+            self.assertNotIn(x, raw)
+
     def test_schedule_one_at_a_time(self):
         self.reply = (200, {"label": "healthy"})
         self.s["users"] = {str(i): {"chat": i, "until": 10 ** 9, "watch": [{"a": EVM, "t": i}]} for i in (2, 1)}
