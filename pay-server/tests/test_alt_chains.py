@@ -160,6 +160,28 @@ class Page(unittest.TestCase):
         self.assertEqual((code, d["decision"], d["chain"], d["token"], d["trade"]), (200, "CAUTION", "solana", BONK, None))
         self.assertIn("/check/card/caution.png", m.checker_result_page(summ))
 
+    def test_scan_findings(self):
+        rows = m.census_results()
+        self.assertGreater(len(rows), 50)
+        for k, r in rows.items():
+            self.assertEqual(k, "token:base:" + r["query"]["token"])
+            self.assertIn(r["decision"], ("AVOID", "CAUTION", "THIN_POOL"))
+            self.assertIn(r["dims"]["trading"], ("elevated", "critical"))
+            self.assertTrue(m.sim_sentence(r["trade"]))
+        with mock.patch.dict(m._CHECKER_STATE, {"loaded": False, "results": {}}), \
+                mock.patch.object(m, "CHECKER_PATH", os.path.join(tempfile.mkdtemp(), "r.json")):
+            one = next(iter(rows.values()))
+            code, raw, _, _ = m.checker_route("/check/token/base/" + one["query"]["token"], {}, "9.9.9.9", True)
+            self.assertEqual(code, 200)                                    # a crawler gets the dated page without spending a check
+            self.assertIn(m.time.strftime("%Y-%m-%d", m.time.gmtime(one["ts"])), raw.decode())
+            self.assertIn(one["query"]["token"], m.checker_sitemap())
+            self.assertEqual(m.checker_recent(), [])                       # our own scan is not shown as visitors' checks
+
+    def test_burn_addresses(self):
+        for a in ("0x" + "0" * 40, "0x" + "1".rjust(40, "0"), "0x" + "dead".rjust(40, "0"), "0xdead" + "0" * 36):
+            self.assertTrue(m.is_burn_address(a), a)
+        self.assertFalse(m.is_burn_address("0x940181a94a35a4569e4529a3cdfb74e38fd98631"))
+
     def test_telegram_status(self):
         with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(tempfile.mkdtemp(), "status.json")):
             self.assertEqual((m.telegram_status()["running"], m.telegram_card()), (False, ""))
