@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.wdhens/eu-power-prices",
+  "title": "European Power Prices",
+  "description": "Hourly electricity prices and the cheapest time to charge, 15 European zones. Free, no key.",
+  "version": "1.0.0",
+  "websiteUrl": "https://strawberryking.synology.me/connectors/energy",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://strawberryking.synology.me/mcp/energy"
+    }
+  ]
+}

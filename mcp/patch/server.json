@@ -1,0 +1,14 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.wdhens/patch-priority",
+  "title": "Patch Priority",
+  "description": "Which vulnerability to fix first: CISA exploited list, EPSS and GitHub advisories. Free, no key.",
+  "version": "1.0.0",
+  "websiteUrl": "https://strawberryking.synology.me/connectors/patch",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://strawberryking.synology.me/mcp/patch"
+    }
+  ]
+}
