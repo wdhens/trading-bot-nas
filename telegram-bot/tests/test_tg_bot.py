@@ -38,6 +38,18 @@ class T(unittest.TestCase):
         self.assertIn("not open yet", self.sent[-1][1])
         self.assertNotIn("t.me", self.sent[-1][1])
 
+    def test_referral_bonus_once(self):
+        s = tg.load(); tg.BOTNAME = lambda: "adbot"
+        tg.handle_message(s, self.msg("/start", uid=7), 1000)
+        tg.handle_message(s, self.msg("/start ref_7", uid=8), 1000)
+        tg.handle_message(s, self.msg("/trial", uid=8), 1000)
+        self.assertEqual(s["users"]["8"]["until"], 1000 + 6 * 86400)
+        self.assertEqual(s["users"]["7"]["until"], 1000 + 3 * 86400)
+        tg.handle_message(s, self.msg("/trial", uid=8), 2000)   # trial can't be claimed twice
+        self.assertEqual(s["users"]["7"]["refs"], 1)
+        tg.handle_message(s, self.msg("/start ref_8", uid=7), 3000)  # existing user can't be invited
+        self.assertNotIn("ref", s["users"]["7"])
+
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
                               {"symbol": "SML", "pegType": "peggedUSD", "price": 0.5, "circulating": {"peggedUSD": 1e6}},

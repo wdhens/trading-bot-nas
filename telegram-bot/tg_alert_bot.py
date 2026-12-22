@@ -37,6 +37,8 @@ ADMIN = os.environ.get("TG_ADMIN_ID", "")
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
 FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
+REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sides when an invited person starts a trial
+REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
@@ -374,7 +376,9 @@ def check_text(d):
 
 def check_buttons(d):
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}],
-                                [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}]]}
+                                [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
+                                [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
+                                    urllib.parse.quote("https://t.me/%s" % BOTNAME(), safe=""), urllib.parse.quote("Free token and pool check in Telegram", safe=""))}]]}
 
 
 def allow_answer(chat, token, asked, t):
@@ -560,6 +564,7 @@ def handle_message(s, m, t=None):
     uid = str((m.get("from") or {}).get("id", chat))
     if (m.get("from") or {}).get("is_bot") or handle_check(s, m, t) or m["chat"].get("type") != "private":
         return
+    known = uid in s["users"]
     u = s["users"].setdefault(uid, {"chat": chat, "until": 0, "trial": False, "joined": t})
     sp = m.get("successful_payment")
     if sp:
@@ -585,7 +590,11 @@ def handle_message(s, m, t=None):
         return
     words = (m.get("text") or "").strip().split()
     cmd = words[0].split("@")[0].lower() if words else ""
-    if cmd in ("/start", "/help"):
+    if cmd == "/start" and len(words) > 1 and words[1].startswith("ref_") and not known and words[1][4:] != uid and words[1][4:] in s["users"]:
+        u["ref"] = words[1][4:]   # counts only once the invited person starts the trial
+    if cmd == "/invite":
+        send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
+    elif cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":
         if u["trial"]:
@@ -593,8 +602,15 @@ def handle_message(s, m, t=None):
         else:
             u["trial"] = True
             u["muted"] = False
-            u["until"] = max(u.get("until", 0), t + TRIAL_DAYS * 86400)
-            send(chat, "Trial on for %d days. You will get alerts here as they fire. /subscribe to keep them." % TRIAL_DAYS)
+            bonus = REF_DAYS if u.get("ref") in s["users"] else 0
+            u["until"] = max(u.get("until", 0), t + (TRIAL_DAYS + bonus) * 86400)
+            send(chat, "Trial on for %d days. You will get alerts here as they fire. /subscribe to keep them. /invite gives you a link that adds %d days for you and a friend." % (TRIAL_DAYS + bonus, REF_DAYS))
+            r = s["users"].get(u.get("ref")) if bonus else None
+            if r and r.get("refs", 0) < REF_MAX:
+                r["refs"] = r.get("refs", 0) + 1
+                r["until"] = max(r.get("until", 0), t) + REF_DAYS * 86400
+                s["stats"]["referrals"] = s["stats"].get("referrals", 0) + 1
+                send(r["chat"], "A friend started a trial through your link: +%d days on your access." % REF_DAYS)
     elif cmd == "/subscribe":
         try:
             link = invoice_link()
@@ -691,7 +707,7 @@ def main():
         api("setMyCommands", commands=[{"command": c, "description": d} for c, d in (
             ("check", "Check a token: /check and its address"), ("watch", "Loan warnings for a wallet"), ("trial", "Alerts free for %d days" % TRIAL_DAYS),
             ("subscribe", "Alerts, %d Stars per 30 days" % PRICE), ("status", "Your access"), ("unwatch", "Stop and delete watched wallets"),
-            ("stop", "Mute alerts"), ("help", "What this bot does"))])
+            ("invite", "Invite a friend, both get free days"), ("stop", "Mute alerts"), ("help", "What this bot does"))])
     except Exception as e:  # noqa: BLE001
         print("setMyCommands: %s" % str(e)[:120])
     last_poll = 0
