@@ -3,6 +3,7 @@ import importlib.util, os, tempfile, unittest
 
 os.environ["TG_BOT_DIR"] = tempfile.mkdtemp()
 os.environ["TELEGRAM_BOT_TOKEN"] = "x"
+os.environ["TG_PAID"] = "1"
 spec = importlib.util.spec_from_file_location("tgc", os.path.join(os.path.dirname(__file__), "..", "tg_alert_bot.py"))
 tg = importlib.util.module_from_spec(spec); spec.loader.exec_module(tg)
 

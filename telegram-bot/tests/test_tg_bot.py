@@ -2,6 +2,7 @@ import importlib.util, os, sys, tempfile, unittest
 
 os.environ["TG_BOT_DIR"] = tempfile.mkdtemp()
 os.environ["TELEGRAM_BOT_TOKEN"] = "x"
+os.environ["TG_PAID"] = "1"
 spec = importlib.util.spec_from_file_location("tg", os.path.join(os.path.dirname(__file__), "..", "tg_alert_bot.py"))
 tg = importlib.util.module_from_spec(spec); spec.loader.exec_module(tg)
 
@@ -27,6 +28,15 @@ class T(unittest.TestCase):
         got = {c: x for c, x in self.sent}
         self.assertEqual(len(self.sent), 3)
         self.assertIn("ends within a day", got[1]); self.assertIn("not renewed", got[2]); self.assertIn("1 alerts", got[3])
+
+    def test_no_payment_link_unless_paid_on(self):
+        tg.PAID = False
+        try:
+            tg.handle_message(tg.load(), self.msg("/subscribe"), 1000)
+        finally:
+            tg.PAID = True
+        self.assertIn("not open yet", self.sent[-1][1])
+        self.assertNotIn("t.me", self.sent[-1][1])
 
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
