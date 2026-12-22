@@ -4636,6 +4636,10 @@ def _sim_uint(call: Dict[str, Any]) -> int:
     return w[0] if w else 0
 
 
+def _sim_raw(call: Dict[str, Any]) -> str:
+    return str((call.get("error") or {}).get("data") or call.get("returnData") or "")[:10]
+
+
 def _sim_error(call: Dict[str, Any]) -> str:
     """Why a simulated trade failed, in our own words. The token's raw text is never passed on: its author controls it,
     and AI agents read our answers."""
@@ -4892,6 +4896,8 @@ V4_INIT_TOPIC = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6
 V4_SCAN = {"base": (49000, 7), "ethereum": (9900, 4), "arbitrum": (49000, 6)}          # blocks per read, reads
 V4_PROBE_USD = (10.0, 90.0)
 V4_SWAP_TOPIC = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f"
+V4_FEE_MAX = 100000                             # 10%: a pool that keeps more for itself says nothing about the token
+V4_NOT_SETTLED = "0x5212cba1"                   # the token delivered a little less than was sent (rounding or a fee on transfer)
 V4_RECEIPTS = 4                                # recent transfers whose transaction is read to find the pool in use
 V4_PLAIN = tuple((q, fee, tick, V4_ZERO) for q in ("eth", "usdc") for fee, tick in ((100, 1), (500, 10), (3000, 60), (10000, 200)))
 _V4_RATE: Dict[str, Tuple[float, int]] = {}
@@ -4935,6 +4941,7 @@ class V4Sim(TradeSim):
         super().__init__(token, chain)
         self.v4 = V4_CHAINS[chain]
         self.empty = 0                           # pools that were opened but give nothing any more
+        self.odd: set = set()                    # hooks (a pool's own rules) that we only know from a recent trade
 
     def quote_address(self, q: str) -> str:
         return V4_ZERO if q == "eth" else (self.v4.get(q) or self.at[q]).lower()
@@ -4972,8 +4979,9 @@ class V4Sim(TradeSim):
             pair = ["0x" + hex(v)[2:].rjust(40, "0") for v in w[:2]]
             if len(w) >= 5 and self.token in pair:
                 other = pair[1 - pair.index(self.token)]
-                if other in names and w[3] < 2 ** 23:
+                if other in names and w[3] < 2 ** 23 and (w[2] <= V4_FEE_MAX or w[2] == V4_DYNAMIC):
                     keys.append((names[other], other, w[2], w[3], "0x" + hex(w[4])[2:].rjust(40, "0")))
+        self.odd = {k[4] for k in keys} - {V4_ZERO} - {k[4] for k in self.v4["keys"]}
         return keys
 
     def recent_keys(self) -> List[Tuple[str, str, int, int, str]]:
@@ -4992,7 +5000,7 @@ class V4Sim(TradeSim):
                 for log in logs:
                     other = [a for a in ("0x" + t[-40:].lower() for t in log["topics"][2:4]) if a != self.token]
                     w = _words(str(log.get("data") or "0x")[2:])
-                    if other and other[0] in names and len(w) >= 3 and w[1] < 2 ** 23:
+                    if other and other[0] in names and len(w) >= 3 and w[1] < 2 ** 23 and (w[0] <= V4_FEE_MAX or w[0] == V4_DYNAMIC):
                         keys.append((names[other[0]], other[0], w[0], w[1], "0x" + hex(w[2])[2:].rjust(40, "0")))
             if keys:
                 break
@@ -5169,11 +5177,13 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
     r = s.round_trip(p, amount, usdc_in)
     if not r["ok"]:
         # 3.115.4: some tokens refuse the sale of a whole balance or of more than a set amount. That is not "cannot be sold".
-        for share in SIM_SMALLER_SALES:
+        # On v4 a token that rounds its transfers fails for some amounts and works for others: also not a trap.
+        rounds = in_v4 and _sim_raw(r["sell"]) == V4_NOT_SETTLED
+        for share in SIM_SMALLER_SALES + ((0.98, 0.97, 0.95, 0.9) if rounds else ()):
             part = s.round_trip(p, int(amount * share), usdc_in)
             if part["ok"]:
                 amount, r = int(amount * share), dict(part, got=int(part["got"] / share))
-                if share < 0.99:
+                if share < 0.99 and not rounds:
                     out["largest_sale_that_worked_pct"] = round(100 * share)
                 break
     if not r["ok"]:
@@ -5193,7 +5203,14 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
                 other = {}
             if other.get("sell_ok"):
                 return dict(other, refused_in_other_pool=p["pool"])
-        return out
+        # Two refusals that can come from our route instead of the token are "not tested", never "cannot be sold".
+        if in_v4 and _sim_raw(r["sell"]) == V4_NOT_SETTLED:
+            why = "the token delivers less than is sent, which our test route on Uniswap v4 cannot handle"
+        elif in_v4 and "0x" + p["key"][-40:] in s.odd:
+            why = "the pool in use has rules of its own (a hook) that our test sale did not get through"
+        else:
+            return out
+        return {k: out[k] for k in ("size", "method", "venue", "pool", "quote", "pool_quote_usd")} | {"tested": False, "why": why}
     arrived = _sim_moved(r["sell"], s.token, to=p["pool"])
     out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / amount)), 2) if arrived else None
     out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / spent), 2)

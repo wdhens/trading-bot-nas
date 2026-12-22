@@ -77,5 +77,96 @@ class Evidence(unittest.TestCase):
         self.assertNotIn("<b>X", page)
 
 
+class NoMarket(unittest.TestCase):
+    """"No market" is a hard thing to say, so it needs an empty pool and a token that stopped moving."""
+
+    def run_with(self, logs):
+        class Fake(m.TradeSim):
+            def pools(self):
+                return [{"venue": "Uniswap v2", "quote": "weth", "pool": A, "param": 0, "quote_usd": 0.4}]
+
+            def rpc(self, method, params):
+                if method == "eth_blockNumber":
+                    return hex(50000)
+                if logs is None:
+                    raise RuntimeError("no answer")
+                return [{"transactionHash": "0x{:064x}".format(i)} for i in range(logs) for _ in range(2)]
+        old, chains = m.TradeSim, m.V4_CHAINS
+        m.TradeSim, m.V4_CHAINS = Fake, {}
+        try:
+            return m.build_trade_sim(A, chain="base")
+        finally:
+            m.TradeSim, m.V4_CHAINS = old, chains
+
+    def test_empty_and_still_is_no_market(self):
+        r = self.run_with(2)
+        self.assertTrue(r["pools_empty"])
+        self.assertEqual(r["moves_last_hour"], 2)
+
+    def test_empty_but_moving_is_not_tested(self):
+        r = self.run_with(9)
+        self.assertNotIn("pools_empty", r)
+        self.assertIn("moved 9 times", r["why"])
+
+    def test_unread_moves_never_give_no_market(self):
+        self.assertNotIn("pools_empty", self.run_with(None))
+
+
+class RouteNotToken(unittest.TestCase):
+    """A sale that fails because of our own route is "not tested", a sale the token refuses stays "cannot be sold"."""
+
+    def run_with(self, error, works_at=(), hook="0x" + "00" * 20, odd=()):
+        class Fake(m.V4Sim):
+            def pools(self):
+                self.odd = set(odd)
+                return [{"venue": "Uniswap v4", "quote": "eth", "pool": A, "param": 0, "quote_usd": 9000.0, "key": "0" * 280 + hook[2:]}]
+
+            def quote_in(self, p, usd):
+                return 1000
+
+            def buy_block(self, p, usdc_in):
+                return {}
+
+            def run(self, blocks, at="latest"):
+                return [{"calls": [{"status": "0x1"}, {"status": "0x1", "returnData": "0x{:064x}".format(10 ** 6)}]}]
+
+            def round_trip(self, p, amount, usdc_in, owner_calls=None, delayed=False):
+                ok = amount in works_at
+                return {"ok": ok, "got": 990 * amount // 10 ** 6 if ok else 0, "owner_ok": None,
+                        "sell": {"status": "0x1"} if ok else {"error": {"data": error}}}
+
+            def rpc(self, method, params):
+                return "0x00"
+
+        class NoOther(m.TradeSim):
+            def pools(self):
+                return []
+        old = m.TradeSim, m.V4Sim
+        m.TradeSim, m.V4Sim = NoOther, Fake
+        try:
+            return m.build_trade_sim(A, chain="base")
+        finally:
+            m.TradeSim, m.V4Sim = old
+
+    def test_rounding_token_that_sells_at_another_amount(self):
+        r = self.run_with(m.V4_NOT_SETTLED, works_at=(int(10 ** 6 * 0.5),))
+        self.assertTrue(r["sell_ok"])
+        self.assertNotIn("largest_sale_that_worked_pct", r)
+
+    def test_token_that_delivers_less_is_not_tested(self):
+        r = self.run_with(m.V4_NOT_SETTLED)
+        self.assertFalse(r["tested"], r)
+        self.assertNotIn("sell_ok", r)
+
+    def test_unknown_hook_is_not_tested(self):
+        hook = "0x" + "ab" * 20
+        self.assertFalse(self.run_with("0x12345678", hook=hook, odd=(hook,))["tested"])
+
+    def test_a_refusal_by_the_token_stays(self):
+        r = self.run_with("0x12345678")
+        self.assertTrue(r["tested"])
+        self.assertFalse(r["sell_ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

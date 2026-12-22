@@ -136,12 +136,14 @@ def labels(tok, seen, gp, hp):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chain", required=True)
-    ap.add_argument("--split", default="held", choices=("held", "design"))
+    ap.add_argument("--split", default="held", choices=("held", "design", "all"), help="all = both halves, only for tokens never used before (with --exclude)")
     ap.add_argument("--blocks", type=int, default=4000)
     ap.add_argument("--days", type=float, default=2.5)
     ap.add_argument("--max", type=int, default=600, help="tokens to check")
     ap.add_argument("--minutes", type=float, default=0, help="stop after this long and report what is there (0 = no limit)")
     ap.add_argument("--extra", help="JSON list of more token addresses, for example suspected traps")
+    ap.add_argument("--exclude", help="JSON list of tokens that were used before and are left out")
+    ap.add_argument("--harvest-only", action="store_true", help="collect the traded tokens and stop")
     ap.add_argument("--release", default="")
     ap.add_argument("--work", default="/tmp/verdict-accuracy")
     ap.add_argument("--report-only", action="store_true")
@@ -156,13 +158,16 @@ def main():
     url, path = m.SIM_RPCS[a.chain][0], os.path.join(a.work, "tokens_{}.json".format(a.chain))
     if not os.path.exists(path):
         harvest(url, a.blocks, a.days, 1, path)
+    if a.harvest_only:
+        return 0
+    used = {t.lower() for t in json.load(open(a.exclude))} if a.exclude else set()
     got = json.load(open(path))
     seen = got["tokens"]
     extra = {t.lower() for t in json.load(open(a.extra))} if a.extra else set()
     for t in extra:
         seen.setdefault(t, {"buys": 0, "sells": 0, "sellers": [], "venues": []})
     skip = {str(v).lower() for v in m.SIM_CHAINS[a.chain].values()}
-    pool = [t for t in sorted(seen) if half(t) == a.split and t not in skip]
+    pool = [t for t in sorted(seen) if a.split in ("all", half(t)) and t not in skip and t not in used]
     random.Random(2).shuffle(pool)
     # tokens many people sold, and tokens bought but hardly sold, first: those are the ones that can be labelled
     pool.sort(key=lambda t: 0 if len(seen[t]["sellers"]) >= 5 or t in extra else 1 if seen[t]["buys"] and len(seen[t]["sellers"]) < 2 else 2)
