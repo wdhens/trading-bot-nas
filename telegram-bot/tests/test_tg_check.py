@@ -112,6 +112,19 @@ class T(unittest.TestCase):
         for x in ("987654", "123456", EVM):
             self.assertNotIn(x, raw)
 
+    def test_lifecycle_survives_a_failing_link_and_a_late_renewal(self):
+        day = 86400
+        u = self.s["users"]["9"] = {"chat": 9, "until": 10 * day, "joined": 9 * day}
+        def broken(m, **p): raise RuntimeError("createInvoiceLink: down")
+        ok, tg.api = tg.api, broken
+        tg.lifecycle(self.s, 10 * day - 100); self.assertEqual(self.sent, [])       # no link: nothing sent, nothing lost
+        tg.api = lambda m, **p: "https://t.me/$x"
+        tg.lifecycle(self.s, 10 * day - 90); tg.lifecycle(self.s, 10 * day - 80)
+        self.assertEqual(len(self.sent), 1); self.assertIn("https://t.me/$x", self.sent[0][1])
+        u["paid_n"] = 1
+        tg.lifecycle(self.s, 10 * day + 60); self.assertEqual(len(self.sent), 1)    # the renewal may still be on its way
+        tg.lifecycle(self.s, 10 * day + tg.RENEW_GRACE); self.assertEqual(len(self.sent), 2)
+
     def test_schedule_one_at_a_time(self):
         self.reply = (200, {"label": "healthy"})
         self.s["users"] = {str(i): {"chat": i, "until": 10 ** 9, "watch": [{"a": EVM, "t": i}]} for i in (2, 1)}
