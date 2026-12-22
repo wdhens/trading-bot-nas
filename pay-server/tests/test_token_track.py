@@ -22,7 +22,7 @@ class TokenTrack(unittest.TestCase):
         self.orig = m.build_verdict_token
         self.cur = verdict()
         m.build_verdict_token = lambda chain, token: self.cur
-        m.TRACK_PATH = os.path.join(m.DATA_DIR, "track-%s.json" % id(self))
+        m.TRACK_PATH = os.path.join(m.DATA_DIR, "track-%s.json" % self._testMethodName)
         m._QCACHE.clear()
 
     def tearDown(self):
@@ -72,6 +72,48 @@ class TokenTrack(unittest.TestCase):
         m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))
         self.assertEqual(m.track_status(a)[1]["tracked_by"], 2)
         self.assertEqual(m.track_status(a)[1]["snapshot_count"], 1)  # second buyer does not double the record
+
+    def test_unreadable_day_is_no_change_and_retried_hourly(self):
+        import time
+        now = int(time.time())
+        self.cur = verdict(flags=["can_pause"])
+        tid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
+        self.cur = verdict("INSUFFICIENT_DATA", contract="unknown")
+        self.assertEqual(m.track_run_once(now=now + 90000), 0)
+        st = m.track_status(tid)[1]
+        self.assertEqual((st["snapshot_count"], st["changes"]), (1, []))
+        self.assertIsNotNone(st["last_read_failed"])
+        self.assertEqual(m.track_run_once(now=now + 90000 + 600), 0)
+        self.cur = verdict(flags=["can_pause"])
+        self.assertEqual(m.track_run_once(now=now + 90000 + 3700), 1)
+        self.assertEqual(m.track_status(tid)[1]["changes"], [])
+
+    def test_expired_buyer_does_not_see_later_shared_snapshots(self):
+        import json, time
+        now = int(time.time())
+        tid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
+        m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))
+        db = json.load(open(m.TRACK_PATH))
+        db["subs"][m._track_hash(tid)]["exp"] = now + 1000
+        json.dump(db, open(m.TRACK_PATH, "w"))
+        self.assertEqual(m.track_run_once(now=now + 90000), 1)
+        self.assertEqual(m.track_status(tid)[1]["snapshot_count"], 1)
+
+    def test_corrupt_store_refuses_sale_and_is_not_wiped(self):
+        with open(m.TRACK_PATH, "w") as fh:
+            fh.write("{broken")
+        with self.assertRaises(RuntimeError):
+            m.build_track_preview(P)
+        self.assertTrue([f for f in os.listdir(m.DATA_DIR) if f.startswith(os.path.basename(m.TRACK_PATH) + ".corrupt")])
+
+    def test_store_failure_after_payment_is_reported(self):
+        data = m.build_track_preview(P)
+        orig, m._save_json = m._save_json, lambda *a: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            out = m.track_after_paid_safe(P, {"payer": "0x1"}, data)
+        finally:
+            m._save_json = orig
+        self.assertIn("could not be stored", out["tracking"]["error"])
 
     def test_status_bad_ids(self):
         self.assertEqual(m.track_status("nope")[0], 400)
