@@ -197,6 +197,35 @@ class Checker(unittest.TestCase):
         self.assertIn("/check/token/base/" + A, xml)
         self.assertNotIn("%040x" % 5, xml)
 
+    def test_mcp_tool_shares_cache_and_budget_and_hides_paid_parts(self):
+        m.build_verdict_query, calls = fake()
+
+        def call(args):
+            r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "check_token_or_pool", "arguments": args}})["result"]
+            return r, r.get("structuredContent")
+        r, out = call({"token": A})
+        self.assertEqual((out["available"], out["decision"], out["levels"]["contract"]), (True, "CAUTION", "elevated"))
+        self.assertTrue(out["share_url"].endswith("/check/token/base/" + A))
+        self.assertIn("/v1/token-verdict?token=" + A, out["full_answer"]["url"])
+        self.assertNotIn("SECRET", str(r))
+        call({"token": A})
+        self.assertEqual((len(calls), m._CHECKER_STATE["used"]), (1, 1))      # second call came from the cache
+        _, out = call({"pool": "eth-usdc"})
+        self.assertEqual((out["subject"], out["full_answer"]["price_usd"]), ("pool", 0.05))
+        for bad in ({}, {"token": A, "pool": "ETH-USDC"}, {"token": "nope"}):
+            self.assertTrue(call(bad)[0]["isError"], bad)
+        m.CHECKER_IP_HOURLY = 0
+        _, out = call({"token": "0x" + "1" * 40})
+        self.assertFalse(out["available"])
+        m.CHECKER_ENABLED = False
+        self.assertFalse(call({"token": A})[1]["available"])
+
+    def test_token_feeds_lead_to_each_other(self):
+        for path, nxt in (("/v1/token-risk", "/v1/token-check"), ("/v1/token-check", "/v1/token-verdict"),
+                          ("/v1/impermanent-loss", "/v1/pool-verdict")):
+            self.assertEqual(m.related_feeds(path)[0]["path"], nxt)
+
     def test_bad_paths(self):
         for p in ("/check/token/base/zzz", "/check/token/nochain/" + A, "/check/pool/base/ETH", "/check/other/x"):
             self.assertEqual(self.get(p)[0], 400, p)
