@@ -102,3 +102,16 @@ buy and sell tax, and whether `owner()` can block or tax the sale with the power
 trading switch, fee, maximum sale). Covered: Uniswap v2, v3, Aerodrome and Slipstream pools against WETH or USDC holding at
 least $250. Tokens listed by Aave are not simulated. An RPC failure gives `not_tested` and a lower confidence, never a
 finding. Text returned by a token contract is never passed on. `TRADE_SIM=0` switches it off.
+
+## Stacked simulations (3.111.0)
+The trade simulation and the tests below run on Base, Ethereum and Arbitrum (Uniswap v2 and v3; on Base also Aerodrome).
+
+* **Owner exit** (token checks): lets `owner()` sell all its tokens, or take out its liquidity, before the buyer sells, and
+  reports what the buyer's sale still brings in. Half or less gives `elevated`. Only `owner()` is tried, not other insiders.
+* **Code families** (token checks): tokens are grouped by a fingerprint of their logic. A family of three or more other tested
+  tokens gives `elevated` when at least 30% could not be sold, were heavily taxed or could be blocked by the owner. The
+  record starts with the census of 2026-12-22 and grows in `history/code-families.json`.
+* **Crash test** (`/v1/wallet-health`, headline free on `/check/wallet`): replaces the code of the price feeds that Aave V3,
+  Compound v3 USDC and (on Base) Moonwell use, and asks each protocol whether the wallet can be liquidated when ETH, BTC, all crypto
+  or USDC falls. Morpho is computed from its own `position`, `market` and `price`. It covers the Morpho markets listed in
+  `MORPHO_BASE_MARKETS` and `MORPHO_ETHEREUM_MARKETS`; refresh those lists now and then. Morpho on Arbitrum is not read. Interest, slippage and oracle delay are not modelled.
