@@ -113,7 +113,7 @@ if __name__ == "__main__":
 class Coverage(unittest.TestCase):
     def test_baked_rows_parse_and_symbol_table_points_at_known_rows(self):
         rows = {**m.census_results(), **m.census_results(m.COVERAGE_FINDINGS)}
-        self.assertGreaterEqual(len(rows), 135)
+        self.assertGreaterEqual(len(rows), 118)
         for (chain, sym), addr in m.CHECKER_SYMBOLS.items():
             self.assertRegex(addr, r"^0x[0-9a-f]{40}$")
             r = rows.get(m.checker_key("token", chain, addr))

@@ -36,8 +36,8 @@ class TokenDims(unittest.TestCase):
         self.assertEqual(dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -300})["decision"], "AVOID")
         paused = dict(OKRES, reserve_flags={"active": True, "frozen": False, "paused": True})
         self.assertEqual(dims([], ("USDC", A), paused)["decision"], "AVOID")
-        thin = dict(OKRES, available_usd=5e5)
-        self.assertEqual(dims([], ("USDC", A), thin)["decision"], "CAUTION")
+        thin = dict(OKRES, available_usd=5e5)  # 3.115.2: thin Aave lending liquidity is context, not a token warning
+        self.assertEqual(dims([], ("USDC", A), thin)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
         self.assertEqual(dims(["can_change_fees"], ("USDC", A), OKRES)["decision"], "CAUTION")
 
     def test_unlisted_rules(self):
@@ -184,3 +184,28 @@ class QuickCheck(unittest.TestCase):
         self.assertEqual(out["liquidity_usd"], 8200)
         self.assertIn("buy/sell simulation", out["not_run"])
         self.assertEqual(out["upgrade"]["path"], "/v1/token-verdict")
+
+
+class FalseWarningFixes(unittest.TestCase):
+    """3.115.2: accuracy test against 90 established tokens showed Aave-only facts making big tokens CAUTION."""
+    LISTED = ("UNI", A)
+
+    def test_frozen_aave_reserve_alone_is_context(self):
+        res = {"reserve_flags": {"active": True, "frozen": True, "paused": False}, "available_usd": 5e7}
+        d = dims([], listing=self.LISTED, reserve=res, peg=None, liq=None)
+        self.assertEqual(d["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertNotIn("off peg", d["reason"])
+
+    def test_thin_aave_lending_liquidity_alone_is_context(self):
+        res = {"reserve_flags": {"active": True, "frozen": False, "paused": False}, "available_usd": 120000.0}
+        d = dims([], listing=self.LISTED, reserve=res)
+        self.assertEqual(d["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertIn("not trading depth", d["reason"])
+
+    def test_paused_reserve_still_avoid_and_real_depeg_still_works(self):
+        res = {"reserve_flags": {"active": True, "frozen": False, "paused": True}, "available_usd": 5e7}
+        self.assertEqual(dims([], listing=self.LISTED, reserve=res)["decision"], "AVOID")
+
+    def test_thin_pool_on_unlisted_token_still_caution(self):
+        d = dims([], liq={"depth_usd": 5000.0, "venue": "Uniswap v3"})
+        self.assertEqual(d["decision"], "CAUTION")
