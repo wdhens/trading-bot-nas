@@ -69,18 +69,18 @@ class T(unittest.TestCase):
     def test_report_delivered(self):
         self._report_env(self.GOOD)
         tg.deliver_report(dict(self.ORDER))
-        self.assertEqual(tg.REP_DONE.get(), ("c1", "delivered")); self.assertEqual(self.refunds, [])
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "delivered", "9")); self.assertEqual(self.refunds, [])
         self.assertIn("$12,345", self.sent[0][1]); self.assertIn("A test sale worked.", self.sent[0][1])
 
     def test_report_refunded_when_telegram_refuses(self):
         self._report_env(self.GOOD, send_error=True)
         tg.deliver_report(dict(self.ORDER))
-        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded")); self.assertEqual(self.refunds[0]["telegram_payment_charge_id"], "c1")
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded", "9")); self.assertEqual(self.refunds[0]["telegram_payment_charge_id"], "c1")
 
     def test_report_refunded_when_insufficient_data(self):
         self._report_env({"answer": {"decision": "INSUFFICIENT_DATA"}})
         tg.deliver_report(dict(self.ORDER))
-        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded")); self.assertEqual(len(self.refunds), 1)
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded", "9")); self.assertEqual(len(self.refunds), 1)
         d = {"decision": "INSUFFICIENT_DATA", "chain": "base", "token": "0x" + "a" * 40, "url": "u"}
         self.assertNotIn("Full report", str(tg.check_buttons(d)))
 
@@ -105,11 +105,24 @@ class T(unittest.TestCase):
             for o in s["orders"].values(): o.pop("started", None)
             tg.report_orders(s, 1004)
             self.assertEqual(len(got), 2)
-            tg._REP_BUSY.clear(); tg.REP_DONE.put(("c7", "delivered")); tg.report_orders(s, 1005)
+            tg._REP_BUSY.clear(); tg.REP_DONE.put(("c7", "delivered", "9")); tg.report_orders(s, 1005)
             self.assertEqual(s["orders"], {}); self.assertEqual(s["stats"]["reports"], 1)
         finally:
             tg.POOL = old
         self.assertEqual(s["users"]["9"].get("paid_n", 0), 0)
+
+    def test_customer_counts_leave_out_test_ids(self):
+        import json
+        tg.IGNORE.add("7")
+        s = tg.load()
+        s["users"] = {"7": {"chat": 7, "until": 0, "trial": True, "paid_n": 1}, "8": {"chat": 8, "until": 5e9, "trial": True, "paid_n": 1}, "9": {"chat": 9, "until": 0}}
+        tg.api = lambda m, **p: {}
+        tg.write_status(s)
+        d = json.load(open(tg.STATUS_F))
+        tg.IGNORE.discard("7")
+        self.assertEqual((d["customers"], d["trials"], d["subscribers"], d["subscribers_active"]), (2, 1, 1, 1))
+        tg.handle_message(s, self.msg("/myid", uid=8), 1)
+        self.assertIn("8", self.sent[-1][1])
 
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
