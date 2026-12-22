@@ -5620,8 +5620,32 @@ def verdict_price(params: Dict[str, str]) -> str:
 # ─────────────────────────────────────────────────────────────
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
-# it is untested, and the full report has no buy button. The Telegram bot has the same list (REPORT_CHAINS).
-CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum")
+# it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
+CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum", "bnb")
+# 3.119.0: the weekly accuracy run (tools/chain_accuracy.py) writes pay-server/chain-status.json in our own repository. A chain that fails
+# there loses its paid report within hours, and one that passes gets it, without a new release. Unreadable file = the list above.
+CHAIN_STATUS_URL = os.getenv("CHAIN_STATUS_URL", "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/pay-server/chain-status.json")
+_CHAIN_STATUS: Dict[str, Any] = {"at": 0.0, "chains": {}, "busy": False}
+
+
+def _load_chain_status() -> None:
+    try:
+        rows = _http_get_json(CHAIN_STATUS_URL, timeout=8)["chains"]
+        _CHAIN_STATUS["chains"] = {c: bool(v["paid_report"]) for c, v in rows.items() if re.fullmatch(r"[a-z]{2,20}", c) and isinstance(v.get("paid_report"), bool)}
+    except Exception as exc:  # noqa: BLE001 - keep what we had
+        print("chain status: {}".format(str(exc)[:120]), file=sys.stderr)
+    finally:
+        _CHAIN_STATUS["busy"] = False
+
+
+def chain_tested(chain: str) -> bool:
+    """Is our check on this chain good enough to sell? Never waits for the network: a refresh runs in the background."""
+    if CHAIN_STATUS_URL and time.time() - _CHAIN_STATUS["at"] > 6 * 3600 and not _CHAIN_STATUS["busy"]:
+        _CHAIN_STATUS.update(at=time.time(), busy=True)
+        threading.Thread(target=_load_chain_status, daemon=True).start()
+    return _CHAIN_STATUS["chains"].get(chain, chain in CHECK_TESTED_CHAINS)
+
+
 CHECK_UNTESTED_NOTE = "We have not yet compared our results on this chain with other tools, so treat this one as untested."
 SOLANA_RPCS = [u for u in dict.fromkeys([os.getenv("SOLANA_RPC_URL", ""), "https://solana-rpc.publicnode.com",
                                          "https://api.mainnet-beta.solana.com"]) if u]
@@ -7063,7 +7087,7 @@ def checker_json(s: Dict[str, Any]) -> Dict[str, Any]:
     q, lab = s.get("query") or {}, CHECKER_LABEL[s["decision"]]
     chain = q.get("chain") or "base"
     return {"decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
-            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain in CHECK_TESTED_CHAINS,
+            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain_tested(chain),
             "url": _checker_url(s["subject"], chain, q.get("token") or q.get("pool"))}
 
 
@@ -7766,6 +7790,31 @@ def telegram_card() -> str:
             'send <code>/check</code> and an address, or <a href="https://t.me/{0}?startgroup=check">add it to a group</a>.</div>').format(t["username"])
 
 
+OWN_CHAIN_COINS = {"btc": "Bitcoin", "bitcoin": "Bitcoin", "eth": "Ethereum", "ethereum": "Ethereum", "sol": "Solana", "solana": "Solana", "bnb": "BNB",
+                   "xrp": "XRP", "ripple": "XRP", "ada": "Cardano", "cardano": "Cardano", "doge": "Dogecoin", "dogecoin": "Dogecoin", "ltc": "Litecoin",
+                   "litecoin": "Litecoin", "ton": "Toncoin", "toncoin": "Toncoin", "trx": "TRON", "tron": "TRON", "sui": "Sui", "avax": "Avalanche",
+                   "dot": "Polkadot", "xlm": "Stellar", "xmr": "Monero", "monero": "Monero", "bch": "Bitcoin Cash", "hbar": "Hedera", "atom": "Cosmos"}
+
+
+def checker_name_help(text: str) -> Optional[str]:
+    """3.119.0: people new to this type a coin's name. None when the text is not a short name. The text itself is never shown back."""
+    name = re.sub(r"\s+", " ", text).strip().lstrip("$").lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9 ._+-]{1,29}", name) or re.match(r"0x[0-9a-f]{8}", name) or len(name.split()) > 4:
+        return None
+    if name in OWN_CHAIN_COINS:
+        return ("{0} is the coin of its own network, so it has no contract address and this check does not apply. If somebody offers you a token "
+                "called {0} with a contract address, it is a different token: paste that address.".format(OWN_CHAIN_COINS[name]))
+    with _CHECKER_LOCK:
+        _checker_load()
+        hits = sorted((v for v in _CHECKER_STATE["results"].values() if v.get("subject") == "token" and str(v.get("symbol") or "").lower() == name
+                       and checker_indexable(v)), key=lambda v: -v["ts"])[:5]
+    found = "; ".join("{} on {} ({})".format(v["query"]["token"], v["query"].get("chain") or "base", CHECKER_LABEL[v["decision"]][0].lower()) for v in hits)
+    return ("A name is not enough: anyone can give a token any name. We need its contract address, the long code that starts with 0x, T, EQ or other letters. "
+            "Copy it from the project's own website or from the page of the token in your wallet app. "
+            + ("Tokens with this name that were checked here before: {}. Yours can be another one, so compare the address. ".format(found) if found else "")
+            + "If the seller cannot give you a contract address, there is nothing on a public chain to check. Treat that as a warning sign.")
+
+
 def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # error pages are noindex
     e = html_escape
     chains = "".join('<option value="{0}"{1}>{0}</option>'.format(e(c), " selected" if c == "base" else "") for c in LEND_RPCS if c != "ethereum-prime")
@@ -7805,7 +7854,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
     if subj == "pool":
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
-    tested = subj != "token" or chain in CHECK_TESTED_CHAINS
+    tested = subj != "token" or chain_tested(chain)
     body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>{tt}{un}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
@@ -8055,12 +8104,14 @@ def checker_route(path: str, query: Dict[str, List[str]], ip: str, bot: bool = F
             js = "application/json; charset=utf-8"
             params, err = validate_verdict(checker_auto(query))
             if not params:
+                err = (checker_name_help((query.get("token") or [""])[0]) if "token" in query else None) or err
                 return 400, json.dumps({"error": err}).encode(), js, {"Cache-Control": "no-store"}
             code, summ, msg = checker_compute(params, ip, bot)
             return code, json.dumps(checker_json(summ) if summ else {"error": msg}).encode(), js, {"Cache-Control": "no-store"}
         if "token" in query or "pool" in query:
             params, err = validate_verdict(checker_auto(query))
             if not params:
+                err = (checker_name_help((query.get("token") or [""])[0]) if "token" in query else None) or err
                 return 400, checker_home_page(checker_recent(), err).encode("utf-8"), html_t, {"Cache-Control": "no-store"}
             if "pool" in params:
                 loc = "/check/pool/{}/{}".format(params.get("chain") or "base", params["pool"])
@@ -8083,7 +8134,7 @@ def mcp_tool_check_token_or_pool(args: Dict) -> Dict:
     args = args or {}
     given = {k: str(args[k]).strip() for k in ("token", "pool", "chain") if args.get(k)}
     if ("token" in given) == ("pool" in given):
-        raise McpInputError("give exactly one of token (0x address) or pool (e.g. ETH-USDC), plus an optional chain")
+        raise McpInputError("give exactly one of token (contract address) or pool (e.g. ETH-USDC), plus an optional chain")
     if "token" in given:
         given.setdefault("chain", "auto")
     params, perr = validate_verdict(checker_auto({k: [v] for k, v in given.items()}))
@@ -8105,8 +8156,8 @@ def mcp_tool_check_token_or_pool(args: Dict) -> Dict:
             "meaning": label[2], "reason": summ["reason"], "confidence": summ["confidence"], "levels": summ["dims"],
             "trade_test": summ.get("trade"),
             "checked_at_utc": _utc(summ["ts"]), "share_url": _checker_url(subject, chain, ident), "full_answer": full,
-            "note": "Automated on-chain screen. A buy and a sale are simulated for tokens on Base, Ethereum, Arbitrum and Robinhood Chain "
-                    "that Aave does not list; elsewhere trading reads not_tested. On Solana, Sui and Tron a small purchase and sale are simulated too, when the main pool is on an exchange we cover. Not a safety guarantee and not advice."}
+            "note": "Automated on-chain screen. A buy and a sale are simulated for tokens on Base, Ethereum, Arbitrum, BNB Chain, Robinhood Chain, Solana, Tron and Sui, "
+                    "and a sale by a real holder on TON, when the token has a pool on an exchange we cover; otherwise trading reads not_tested. Not a safety guarantee and not advice."}
 
 
 def mcp_tool_verdict_sample(args: Dict) -> Dict:
@@ -12388,7 +12439,7 @@ FEEDS: List[Dict[str, Any]] = [
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token quick check before a trade",
      "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
-     "description": "Quick pre-trade token check, $0.005: ?token=0x...&chain=base (also Solana, Sui). Short answer in one call: AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD and contract flags. On Base, Ethereum, Arbitrum and Robinhood Chain it simulates a buy and a sale: honeypot, real taxes, owner powers, owner dump or liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
+     "description": "Quick pre-trade token check, $0.005: ?token=ADDRESS&chain=base (also Solana, BNB Chain, TON, Tron, Sui). Pay with USDC on any chain we accept, whatever chain the token is on. Returns AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD, flags. Simulates a buy and a sale: honeypot, real taxes; on EVM chains also owner powers and liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
      "example": {"feed": "token_check", "answer": {"decision": "CAUTION", "confidence": 0.55,
                  "reason": "liquidity: thin pool depth $8,200 (Uniswap v2)"},
                  "levels": {"contract": "low", "trading": "low", "liquidity": "elevated"}, "liquidity_usd": 8200,
@@ -12822,7 +12873,7 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token risk verdict: avoid, caution or no red flags",
      "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
-     "description": "Should I buy or route funds into this token? ?token=0x...&chain=base (EVM chains, Solana, Sui). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. On Base, Ethereum, Arbitrum and Robinhood Chain: a simulated buy and sale (honeypot test, real taxes) with the owner powers used against the buyer. Not advice. $0.02.",
+     "description": "Should I buy or route funds into this token? ?token=ADDRESS&chain=base (EVM chains, Solana, TON, Tron, Sui; pay with USDC on any chain we accept). AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Simulates a buy and a sale (honeypot test, real taxes), on EVM chains also owner powers. Not advice. $0.02.",
      "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
                                                 "confidence": 0.8}, "dimensions": {"contract": {"level": "elevated"}}}},
     {"path": "/v1/pool-verdict", "key": "pool_verdict", "ttl": 900, "tier": "premium", "heavy": True,
@@ -18127,7 +18178,7 @@ class Handler(BaseHTTPRequestHandler):
             if not params or "pool" in params:
                 self._send_json(400, {"error": err or "token reports only"})
                 return
-            if (params.get("chain") or "base") not in CHECK_TESTED_CHAINS:
+            if not chain_tested(params.get("chain") or "base"):
                 self._send_json(400, {"error": "no paid report on this chain yet"})
                 return
             try:
