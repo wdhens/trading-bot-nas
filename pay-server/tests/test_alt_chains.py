@@ -98,6 +98,35 @@ class Sui(unittest.TestCase):
         t = self.token(regulatedState=None)
         self.assertEqual(len(t["unknown"]), 2)
 
+    def entry(self, n, pause=False, more=False):
+        def node(kind, on):
+            return {"name": {"type": {"repr": "0x2::deny_list::" + kind}}, "value": {"json": {"data": {"newer_value": on}}}}
+        rows = [node("AddressKey", True)] * n + [node("AddressKey", False)] + ([node("GlobalPauseKey", True)] if pause else [])
+        return {"dynamicObjectField": {"value": {"dynamicFields": {"pageInfo": {"hasNextPage": more}, "nodes": rows}}}}
+
+    def test_block_list(self):
+        self.assertEqual(m.sui_blocked(self.entry(3)), (3, False, False))
+        self.assertEqual(m.sui_blocked(self.entry(0, pause=True, more=True)), (0, True, True))
+        self.assertEqual(m.sui_blocked(None), (0, False, False))
+        # the list writes the zeros in front of an address, our own form drops them
+        self.assertEqual(m.base64.b64decode(m.sui_block_list_key("0xd7::puffy::PUFFY"))[9:], ("d7".rjust(64, "0") + "::puffy::PUFFY").encode())
+
+    def test_blocked_wallets_change_the_verdict(self):
+        risk = {"flags": ["can_freeze_wallets"], "blocks": [], "transfer_fee_pct": 0.0, "blocked_wallets": 2}
+        rich = {"depth_usd": 90000.0, "venue": "Cetus"}
+        level = lambda r, liq: m.alt_token_dims("sui", "0x1::x::X", r, liq, False, {"tested": True, "buy_ok": True, "sell_ok": True, "venue": "Cetus"})["dimensions"]["trading"]
+        self.assertEqual(level(risk, rich)["level"], "elevated")
+        self.assertIn("2 wallets", level(risk, rich)["why"])
+        self.assertEqual(level(risk, None)["level"], "critical")               # blocked buyers and an empty pool
+        self.assertEqual(level(dict(risk, blocked_wallets=10), rich)["level"], "critical")
+        self.assertEqual(level(dict(risk, blocked_wallets=0), rich)["level"], "low")
+
+    def test_exchange_warning_on_ton(self):
+        risk = {"flags": [], "blocks": [], "transfer_fee_pct": 0.0, "exchange_says_unsellable": True}
+        d = lambda sim: m.alt_token_dims("ton", "EQ" + "B" * 46, risk, None, False, sim)["dimensions"]["trading"]
+        self.assertEqual(d({"tested": False, "why": "no pool"})["level"], "critical")
+        self.assertEqual(d({"tested": True, "buy_ok": True, "sell_ok": True, "sale_only": True, "venue": "STON.fi", "round_trip_loss_pct": 1.0})["level"], "elevated")
+
     def test_gas_uses_graphql(self):
         with mock.patch.object(m, "_sui_gql", return_value={"epoch": {"referenceGasPrice": "100"}}):
             self.assertEqual(m.sui_reference_gas(), 100)
@@ -297,16 +326,17 @@ class OnlySellWhereTested(unittest.TestCase):
 
     def test_page_and_json(self):
         box = m.pay_box("/x", "0.02")[:30]
-        for chain in ("base", "ethereum", "arbitrum", "bnb"):
-            html, d = self.page(chain, "0x" + "ab" * 20)
+        for chain, tok in (("base", "0x" + "ab" * 20), ("ethereum", "0x" + "ab" * 20), ("arbitrum", "0x" + "ab" * 20), ("bnb", "0x" + "ab" * 20), ("sui", "0x2::sui::SUI")):
+            html, d = self.page(chain, tok)
             self.assertIn(box, html)
             self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertTrue(d["accuracy_tested"])
-        for chain, tok in (("solana", BONK), ("sui", "0x2::sui::SUI")):        # tested, but with an open remark
+            self.assertEqual(d.get("accuracy_note") or "", m.CHECK_PROVEN.get(chain, ""))
+        for chain, tok in (("solana", BONK), ("ton", "EQ" + "A" * 46)):        # few false alarms, but traps not proven: free only
             html, d = self.page(chain, tok)
-            self.assertIn(box, html)
-            self.assertIn(m.CHECK_FEW_TRAPS_NOTE, html)
-            self.assertEqual((d["accuracy_tested"], d["accuracy_note"]), (True, m.CHECK_FEW_TRAPS_NOTE))
+            self.assertNotIn(box, html)
+            self.assertIn(m.CHECK_NOT_PROVEN[chain], html)
+            self.assertFalse(d["accuracy_tested"])
         for chain, tok in (("polygon", "0x" + "ab" * 20), ("robinhood", "0x" + "ab" * 20)):
             html, d = self.page(chain, tok)
             self.assertNotIn(box, html)

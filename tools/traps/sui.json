@@ -1,0 +1,202 @@
+[
+ {
+  "token": "0x4b0fc17c6057ac166032d3f8999a4212aa0d9ba2864acd957a47051e8c801acc::trumpbull::TRUMPBULL",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-01-18; 5 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x55e63bff2ebf7aa8eb0bf06152b41c3268e9076b91b1c1d66c661bf0c5846dfa::deek::DEEK",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-01-12; 5 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x1e30a42d5ff7c303b5e0a50f29380a655519f045d0f390a34c887d20fe66389d::bempo::BEMPO",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-08-25; 3 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xe6fffd42f99464615ac9a43d7f82a8eb2992e2d36ea9b18473ca412ea721aac5::wukong::WUKONG",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-10-21; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa128675638318477f38dbac230cf30e9d4ef2a7b4c4d723331fdcca36d258ddb::Token::TOKEN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-09-28; 50 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xaa1ae7d50e6fa04fe8ae5edf1a1ec716fae6bd31bf96372edb51738266f8fe21::fission::FISSION",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-06-27; 5 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x80f4830925da365afdcbb87026dc89ea53a3e0416c6fb6dcc072ffbe1b2b42d0::susan::SUSAN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-18; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x562b638c918bd95c9960b7e523ee6a6daa23194b68c4dd0239cb336ef6273ed8::butterball::BUTTERBALL",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-12-01; 3 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xaf0cb98acd0d50244faaf24274a304c06359b2b1b5cb6ce9d1b609078d104440::sato::SATO",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-05-07; 7 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4ab473023e02291ac71033c523493ce7043a07e55c431276a492149e33655e2f::void::VOID",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-12-04; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x0ab459f8b1f30456c68664cbf876dd39e2413b01b20c6e61adfbbc4553ed0df8::cheyenne::CHEYENNE",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-17; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x979861f60a190fc0ecd4698efec772222f6f6056497f0a78234e21445ddb81ff::pudgys::PUDGYS",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-10-08; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x15e8cb2ab65f859244c0412f614ee18d187084b2172e36f7bda6471c1a476e4a::overthink::OVERTHINK",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-08-30; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xc3ce4e70e2b2018d5fa40fa2e1e764f353785fdd96097b128d39bf683277face::ubc::UBC",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-30; 3 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x97a2a3c0773e4bab984c205c9306b524ee5e5d64d4cae58b38e9daf569596e87::jypn::JYPN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-07-31; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xd9f6b03e46a17a3f8ecc2bccdf083f7fbb25d6db588f69d2d684dae4e2fae4f1::aiden::AIDEN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-03; 7 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xae1f4840de55b03299883050c6437daf3c9316c865b11ac4fc997d0a57276f0f::kekius::KEKIUS",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-12-31; 7 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xf57b368e98b3e6eb6bc9a4fbb14f20d7de12d36dce654cfb0f9cc7db612583a1::memecoin::MEMECOIN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-15; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x53abeee3398e7dc493097083e0befa3bf37e9b52cc0aae8f5bf2559661a30122::suisyan::SUISYAN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-22; 5 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x762647e127a8e5f8dd4186ac1800b72fd014fbce9d26b656e00dd9c4a3dfb021::acat::ACAT",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-10-20; 4 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa59a90b2fb2d81cea544d18e5653eedd9379ab1a8c7fe534d5d1d6f8302807e2::pigga::PIGGA",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-09-06; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x93ac99769aa42052bc202924e4262f110380f8212b76d47a83b9ed1e694eeb35::act::ACT",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-11; 13 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb6ef1341151e9d0cbbc21dabab98260b3f2cc1a8c033e7d0507656328ee0ee38::eai::EAI",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-12-14; 50 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xbdc79e3ba7e84e98f6bc82a26ac8102c568155fbda23d2a60ee10f561860ca5f::mustard::MUSTARD",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-25; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb1b841518e2b9cbfefa129232d4cac04d84e6df82ae53600ee99a0ac9eaaac8a::tcc::TCC",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-07-06; 5 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4ae0ea71756b3873f1c1b0d143750f055f433d955e010ca05d650d7b10480666::astra::ASTRA",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-05-22; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb3cd6c7e1daebaaeb7546761c8aad9d74366ed6d13904116021b39bfa7bf4000::trump2024::TRUMP2024",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-05; 50 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xda295ea880fd4889159e8b081f8c1ad04a98f737618a57471fb5917b18bf9b29::chief::CHIEF",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-15; 3 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xca0d426d32358f19a5ea9afcfe794e3ebeb411759a748dd420e1d6896e7f2ac9::cums::CUMS",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-16; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb7cf0b04a3cbd0eca68d9477a9029d14a7c0c47d380d22cca473c14f1175ad27::pawker::PAWKER",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-08-29; 6 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x0ca63ac5b57a11ee73a3cfed2e1d0fdca23c2744c6b40581254e8d0f6ff6b4a0::fkh::FKH",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-01-15; 7 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xfe74c5f07ae4ec495631ec91ae039889442d77e14cd842d2db7592a9944c8108::currency::COIN",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-11-24; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xefb27c065c9478b0bf40131174694e6437feca5f3131011d5045824ad61239d8::p::P",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-03; 2 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x2babfd7dcfd371f6ed7721eca0525b29cf1cbd1c78404dd8d32bfb8f710610b1::awkard_seal::AWKARD_SEAL",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-10-11; 43 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xeb9435b5a55088c9589db8700a7516f2d4d98f934c1def52ec691e032c1423b1::meepcat::MEEPCAT",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2026-06-17; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x15494821c84e6cb5ffd6940de352470c56b9de991edcec93d779499e2f8427b7::rif::RIF",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-18; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa0f48ded83ffa372cf62800d746e4e06da461c5f981ab38517080d292636648f::FED::FED",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-10-26; 4 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x78e6f137f4e0da512b6c0c706c900d3cdd711bd38487e79e5e17386423ad55d6::pnutcz::PNUTCZ",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-16; 3 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x3866c87dec527bfc4abc4a5a0e60c6fbd21ad926e356f1737a598074868872f9::memesai::MEMESAI",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2024-11-13; 7 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xf9da3f2f00f28488fc5397e608f01f73eedeec062e8cabcdad472a30fcd18cc9::bagwork::BAGWORK",
+  "source": "Sui chain: event PerTypeConfigCreated of the block list, 2025-09-12; 1 wallets blocked on 2026-12-22",
+  "found": "2026-12-22"
+ }
+]

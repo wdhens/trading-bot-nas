@@ -212,6 +212,8 @@ def ours(m, chain, token):
         return "cannot_buy", r.get("buy_error")
     if not r.get("sell_ok"):
         return "cannot_sell", r.get("sell_error")
+    if (r.get("largest_sale_that_worked_pct") or 100) <= m.SIM_TINY_SALE_PCT:
+        return "tiny_sales_only", r["largest_sale_that_worked_pct"]
     worst = max(r.get("sell_tax_pct") or 0, r.get("buy_tax_pct") or 0, r.get("round_trip_loss_pct") or 0)
     return ("high_tax" if worst >= 50 else "sells"), worst
 
