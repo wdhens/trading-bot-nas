@@ -6,6 +6,12 @@ on:
     branches: [main]
     paths: [mcp/server.json]
   workflow_dispatch:
+    inputs:
+      folder:
+        description: "Folder with the server.json to publish. mcp/energy and mcp/patch: only once the endpoint is live"
+        type: choice
+        options: [mcp, mcp/energy, mcp/patch]
+        default: mcp
 permissions:
   contents: read
   id-token: write
@@ -28,5 +34,5 @@ jobs:
       - name: Log in with GitHub OIDC
         run: ./mcp-publisher login github-oidc
       - name: Publish
-        working-directory: mcp
-        run: ../mcp-publisher publish
+        working-directory: ${{ inputs.folder || 'mcp' }}
+        run: $GITHUB_WORKSPACE/mcp-publisher publish

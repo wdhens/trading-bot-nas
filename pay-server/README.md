@@ -7,6 +7,9 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
 * Live address: `https://strawberryking.synology.me`
 * Catalogue with prices and examples: `/v1/feeds` (also `/openapi.json`, `/llms.txt`, `/.well-known/x402`)
 * Free: `/health`, `/v1/stats` (sales totals), `/v1/source-health` (which upstream data sources are reachable), `POST /mcp`
+* Free connectors for Claude, ChatGPT and other MCP apps: `POST /mcp/energy` (European power prices and a charging planner)
+  and `POST /mcp/patch` (which vulnerability to fix first). Documentation: `/connectors/energy`, `/connectors/patch`.
+  Keep crypto, prices and paid links out of these two; the app directories do not allow them.
 
 ## Feeds (prices are in `/v1/feeds`; USDC, Base mainnet)
 Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer carries its source, licence and cache age.
