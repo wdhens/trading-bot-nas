@@ -26,7 +26,7 @@ def fake(decision="CAUTION"):
                 "answer": {"subject": subj, "symbol": sym, "decision": decision, "confidence": 0.8, "reason": "contract: <b>owner</b> active"},
                 "dimensions": {"contract": {"level": "elevated", "why": "SECRET-WHY"}, "trading": {"level": "not_tested", "why": "x"},
                                "liquidity": {"level": "low", "why": "x"}, "economic": {"level": "n/a", "why": "x"}},
-                "factors": ["SECRET-FACTOR"], "not_checked": ["SECRET-NC"], "sources": ["SECRET-SRC"]}
+                "factors": {"flags": [], "x": "SECRET-FACTOR"}, "not_checked": ["SECRET-NC"], "sources": ["SECRET-SRC"]}
     return build, calls
 
 
@@ -101,12 +101,67 @@ class Checker(unittest.TestCase):
         self.get("/check/pool/base/ETH-USDC")
         self.assertEqual(m._CHECKER_STATE["used"], 2)
 
-    def test_insufficient_data_not_cached_not_indexed(self):
+    def test_insufficient_data_noindex_and_retried_after_ten_minutes(self):
         m.build_verdict_query, calls = fake("INSUFFICIENT_DATA")
-        code, raw, _, _ = self.get("/check/token/base/" + A)
-        self.assertEqual(code, 200)
+        code, raw, _, h = self.get("/check/token/base/" + A)
+        self.assertEqual((code, h["Cache-Control"]), (200, "no-store"))
         self.assertIn('content="noindex,follow"', raw.decode())
-        self.assertEqual(m._CHECKER_STATE["results"], {})
+        self.get("/check/token/base/" + A)
+        self.assertEqual(len(calls), 1)               # a reload does not spend budget
+        for r in m._CHECKER_STATE["results"].values():
+            r["ts"] -= 601
+        self.get("/check/token/base/" + A)
+        self.assertEqual(len(calls), 2)
+
+    def test_on_by_default(self):
+        self.assertTrue(self.old[0])
+
+    def _avoid(self, flags, contract, liquidity):
+        def build(params):
+            return {"query": dict(params), "answer": {"subject": "token", "symbol": "?", "decision": "AVOID", "confidence": .9, "reason": "r"},
+                    "dimensions": {"contract": {"level": contract}, "trading": {"level": "not_tested"}, "liquidity": {"level": liquidity}},
+                    "factors": {"flags": flags}}
+        m.build_verdict_query = build
+        m._CHECKER_STATE["results"] = {}
+        return self.get("/check/token/base/" + A)[1].decode()
+
+    def test_wallet_address_or_thin_pool_is_not_published_as_avoid(self):
+        for flags, c, l, label in ((["no_contract_code"], "critical", "unknown", "No token contract here"),
+                                   ([], "low", "critical", "Little liquidity found")):
+            page = self._avoid(flags, c, l)
+            self.assertIn(label, page)
+            self.assertNotIn(">Avoid<", page)
+            self.assertIn('content="noindex,follow"', page)
+            self.assertNotIn(A, self.get("/check/sitemap.xml")[1].decode())
+        page = self._avoid(["can_mint"], "critical", "critical")
+        self.assertIn(">Avoid<", page)
+        self.assertIn('content="index,follow"', page)
+
+    def test_crawlers_only_get_stored_results(self):
+        m.build_verdict_query, calls = fake()
+        u = "/check/token/base/" + A
+        self.assertEqual(m.checker_route(u, {}, "5.5.5.5", True)[0], 404)
+        self.get(u)
+        for r in m._CHECKER_STATE["results"].values():
+            r["ts"] -= 10 * 86400
+        self.assertEqual(m.checker_route(u, {}, "5.5.5.5", True)[0], 200)
+        self.assertEqual((len(calls), m._CHECKER_STATE["used"]), (1, 1))
+
+    def test_stops_before_the_paid_feeds_quota_is_gone(self):
+        m.build_verdict_query, calls = fake()
+        key, use = m.ALCHEMY_API_KEY, dict(m._ALCH_USE)
+        try:
+            m.ALCHEMY_API_KEY = "k"
+            m._ALCH_USE.update({"day": time.strftime("%Y-%m-%d", time.gmtime()), "cu": int(m.ALCHEMY_DAILY_CU * .61)})
+            self.assertEqual(self.get("/check/token/base/" + A)[0], 429)
+            self.assertEqual(calls, [])
+        finally:
+            m.ALCHEMY_API_KEY = key
+            m._ALCH_USE.update(use)
+
+    def test_title_shows_address_because_symbols_can_be_faked(self):
+        m.build_verdict_query, _ = fake()
+        self.assertIn("<title>TKN (0x8335...2913) on base: Caution", self.get("/check/token/base/" + A)[1].decode())
 
     def test_engine_failure_is_502_not_cached(self):
         def boom(params):
