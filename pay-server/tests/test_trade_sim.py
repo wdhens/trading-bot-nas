@@ -17,7 +17,8 @@ U = m._sim_u
 class FakeChain:
     """One Uniswap v2 pool. sell: ok | blocked | cooldown. tax in percent on the sale. trap: the owner's pause works."""
 
-    def __init__(self, sell="ok", tax=0, buy_ok=True, code="", quote=10 ** 19, trap=True):
+    def __init__(self, sell="ok", tax=0, buy_ok=True, code="", quote=10 ** 19, trap=True, lp=None):
+        self.lp = lp or {}
         self.sell, self.tax, self.buy_ok, self.code, self.quote, self.trap = sell, tax, buy_ok, code, quote, trap
         self.simulations = 0
         self.wallets = set()
@@ -33,24 +34,33 @@ class FakeChain:
         blocks = params[0]["blockStateCalls"]
         delayed = "blockOverrides" in blocks[-1]
         paused, out, sold = False, [], False
+        pulled = False
         for b in blocks:
             calls = []
             for c in b["calls"]:
                 sel, to, r = c["data"][2:10], c["to"], {"status": "0x1", "returnData": "0x" + U(0), "logs": []}
-                if sel == "e6a43905" and m.SIM_BASE["weth"][2:] in c["data"]:
+                if sel == "e6a43905" and m.SIM_CHAINS["base"]["weth"][2:] in c["data"]:
                     r["returnData"] = "0x" + U(int(POOL, 16))
+                elif sel == "18160ddd":
+                    r["returnData"] = "0x" + U(10000)
+                elif sel == "89afcb44":
+                    pulled = True
+                elif sel == "70a08231" and to == POOL:
+                    r["returnData"] = "0x" + U(self.lp.get("0x" + c["data"][-40:], 0))
                 elif sel == "70a08231":
                     who = c["data"][-40:]
-                    r["returnData"] = "0x" + U(self.quote if who == POOL[2:] else 1000 if to == T else (900 * (100 - self.tax) if sold else 0))
+                    r["returnData"] = "0x" + U(self.quote if who == POOL[2:] else 1000 if to == T else (900 * (100 - self.tax) // (50 if pulled else 1) if sold else 0))
                 elif sel == "8456cb59":
                     self.wallets.discard(None)
                     assert c["from"] == OWNER
                     paused = self.trap
+                elif sel == "5c11d795" and c["from"] == OWNER:
+                    pass
                 elif sel == "5c11d795":
                     self.wallets.add(c["from"])
                     assert int(c["gasPrice"], 16) > 0
                     path_in = c["data"][10 + 6 * 64:][24:64]
-                    if path_in == m.SIM_BASE["weth"][2:]:
+                    if path_in == m.SIM_CHAINS["base"]["weth"][2:]:
                         if self.buy_ok:
                             r["logs"] = [self.transfer(POOL, c["from"], 1000)]
                         else:
@@ -141,6 +151,63 @@ class TradeSimTest(unittest.TestCase):
                 m.build_trade_sim(T)
         finally:
             m._rpc = old
+
+
+    def test_owner_pulling_liquidity(self):
+        s = self.sim(owner=OWNER, code="6001", lp={OWNER: 10000})
+        x = s["insider_exit"]
+        self.assertEqual((x["owner_liquidity_share_pct"], x["your_sale_after_owner_pulls_liquidity_pct"]), (100.0, 2.0))
+        s["round_trip_loss_pct"] = 1.0
+        d = m.sim_trading_dim(s)
+        self.assertEqual(d["level"], "elevated")
+        self.assertIn("takes out its liquidity", d["why"])
+
+    def test_burned_liquidity_is_reported(self):
+        x = self.sim(owner=OWNER, code="6001", lp={"0x" + "dead".rjust(40, "0"): 9000})["insider_exit"]
+        self.assertEqual((x["liquidity_burned_pct"], x["owner_liquidity_share_pct"]), (90.0, 0.0))
+        self.assertNotIn("your_sale_after_owner_pulls_liquidity_pct", x)
+
+
+class CodeFamilyTest(unittest.TestCase):
+    BODY = "6080604052" + "5b" * 200
+
+    def setUp(self):
+        self.old = m._FAMILY, m.FAMILY_PATH, m.CODE_FAMILY_SEED
+        m._FAMILY = {"loaded": True, "seen": {}}
+        m.FAMILY_PATH = os.path.join(tempfile.mkdtemp(), "h", "f.json")
+        m.CODE_FAMILY_SEED = {}
+
+    def tearDown(self):
+        m._FAMILY, m.FAMILY_PATH, m.CODE_FAMILY_SEED = self.old
+
+    def test_copies_share_a_fingerprint(self):
+        a, b = (m.code_fingerprint("0x" + self.BODY + "73" + x * 20 + "50") for x in ("aa", "bb"))
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, m.code_fingerprint("0x" + self.BODY + "6001" + "50" * 21))
+        self.assertIsNone(m.code_fingerprint("0x6001"))
+
+    def test_metadata_is_ignored(self):
+        a, b = (m.code_fingerprint("0x" + self.BODY + "a264" + x * 49 + "0033") for x in ("11", "22"))
+        self.assertEqual(a, b)
+
+    def test_record_and_view(self):
+        toks = ["0x" + "%040x" % (i << 130) for i in range(1, 5)]
+        for t, o in zip(toks, ("cannot_sell", "high_tax", "sells", "sells")):
+            m.family_record("f", t, o)
+        v = m.family_view("f", toks[3])
+        self.assertEqual((v["other_tokens_tested"], v["cannot_sell_or_high_tax"], v["enough_to_judge"]), (3, 2, True))
+        m._FAMILY = {"loaded": False, "seen": {}}
+        self.assertEqual(m.family_view("f", toks[3])["other_tokens_tested"], 3)      # read back from disk
+        sim = {"venue": "x", "buy_ok": True, "sell_ok": True, "round_trip_loss_pct": 1.0, "family": v}
+        self.assertEqual(m.sim_trading_dim(sim)["level"], "elevated")
+
+    def test_two_copies_are_not_enough(self):
+        m.family_record("f", "0x" + "1" * 40, "cannot_sell")
+        sim = {"venue": "x", "buy_ok": True, "sell_ok": True, "round_trip_loss_pct": 1.0, "family": m.family_view("f", T)}
+        self.assertEqual(m.sim_trading_dim(sim)["level"], "low")
+
+    def test_failed_purchase_teaches_nothing(self):
+        self.assertIsNone(m.sim_outcome({"tested": True, "buy_ok": False}))
 
 
 class VerdictWithSimTest(unittest.TestCase):
