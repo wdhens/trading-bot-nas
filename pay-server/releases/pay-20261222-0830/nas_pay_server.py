@@ -84,7 +84,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.98.1"
+VERSION = "3.99.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -4341,7 +4341,7 @@ VERDICT_SOURCES = [
      "terms": "chain state; Binance public market data already used by other feeds", "commercial": "as used by /v1/pool-check",
      "checked": "2026-12-21"}]
 VERDICT_NOT_CHECKED = ["buy/sell simulation and real tax (trading is not_tested)", "holder and deployer concentration",
-                       "pair age and launch history", "liquidity on Aerodrome, Uniswap v2 and other venues (only Uniswap v3 vs USDC or WETH is read)", "liquidity lock", "liquidity trend over time",
+                       "pair age and launch history", "liquidity lock", "liquidity trend over time",
                        "audits and source verification", "off-chain issuer controls",
                        "what privileged functions actually do (presence of a selector is not proof)",
                        "smart-contract risk of the DEX or lending protocol itself"]
@@ -4381,7 +4381,7 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
         contract = _dim("unknown", "contract could not be read")
     elif "no_contract_code" in flags:
         read += 1
-        contract = _dim("unknown", "no token contract at this address on {} (wrong chain, or a wallet address?)".format(chain))
+        contract = _dim("critical", "no contract code at this address on {}".format(chain))
     else:
         read += 1
         hp = [f for f in VERDICT_HONEYPOT if f in flags]
@@ -4429,8 +4429,8 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
     else:
         read += 1
         d = liq["depth_usd"]
-        liquidity = (_dim("elevated", "little liquidity found: ${:,.0f} in the best Uniswap v3 pool vs USDC or WETH (Aerodrome, v2 and other venues are not checked)".format(d)) if d < VERDICT_LIQ_CRITICAL_USD
-                     else _dim("elevated", "thin pool depth ${:,.0f} (Uniswap v3 only)".format(d)) if d < VERDICT_LIQ_THIN_USD
+        liquidity = (_dim("critical", "pool depth ${:,.0f} (below ${:,.0f})".format(d, VERDICT_LIQ_CRITICAL_USD)) if d < VERDICT_LIQ_CRITICAL_USD
+                     else _dim("elevated", "thin pool depth ${:,.0f}".format(d)) if d < VERDICT_LIQ_THIN_USD
                      else _dim("low", "pool depth ${:,.0f}".format(d)))
     if "active_owner" in flags:
         expected += 1
@@ -9302,6 +9302,240 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
 ]
 ALIAS_FEEDS.extend(VERDICT_ALIASES)
 
+# ─────────────────────────────────────────────────────────────
+# 3.98.0 /v1/token-track: pay once (default $1) and we re-run the token verdict every day for 30 days.
+# Owner request 2026-12-21: a paid one-off request for a token is the best proof of demand; tokens several buyers
+# track later become a permanent feed. Limits: (1) tracking ENDS after TRACK_DAYS, no auto-renew, because every
+# tracked token spends free RPC quota daily; (2) we READ the token first (verdict not INSUFFICIENT_DATA, contract
+# exists) and only then ask for payment, an unreadable token is refused with 422 and never charged; (3) only the
+# kind of data we already collect: EVM tokens on the chains of /v1/token-verdict. Anything else: POST /requests.
+# Soft cap TRACK_MAX_TOKENS distinct tracked tokens (checked before payment, so a full queue never charges).
+# Buyers of the same token share one daily record; the subscriber count is the demand signal for a shared feed.
+# ─────────────────────────────────────────────────────────────
+TRACK_PATH = os.path.join(DATA_DIR, "token-track.json")
+TRACK_DAYS = int(os.getenv("TRACK_DAYS", "30"))
+TRACK_MAX_TOKENS = int(os.getenv("TRACK_MAX_TOKENS", "50"))
+TRACK_INTERVAL_SEC = int(os.getenv("TRACK_INTERVAL_SEC", "86400"))
+TRACK_RUNS_PER_TICK = 8
+TRACK_MAX_SNAPS = 120
+TRACK_RETRY_SEC = 3600  # a day that could not be read is retried hourly, never recorded as a change
+_TRACK_LOCK = threading.Lock()
+
+
+class TrackRefused(Exception):
+    def __init__(self, msg: str, status: int = 422):
+        super().__init__(msg)
+        self.http_status = status
+
+
+def _track_hash(tid: str) -> str:
+    return hashlib.sha256(tid.encode()).hexdigest()
+
+
+def _track_active_keys(db: Dict[str, Any], now: int) -> set:
+    return {s["key"] for s in (db.get("subs") or {}).values() if s.get("exp", 0) > now}
+
+
+def track_snap(data: Dict[str, Any], now: int) -> Dict[str, Any]:
+    a = data.get("answer") or {}
+    return {"ts": now, "decision": a.get("decision"), "confidence": a.get("confidence"),
+            "dims": {k: (v or {}).get("level") for k, v in (data.get("dimensions") or {}).items()},
+            "liquidity_usd": (data.get("liquidity") or {}).get("depth_usd"),
+            "factors": (data.get("factors") or {}).get("flags") or []}
+
+
+def track_readable(data: Dict[str, Any]) -> Optional[str]:
+    """None when the token could be read well enough to track, otherwise why not."""
+    a = data.get("answer") or {}
+    flags = (data.get("factors") or {}).get("flags") or []
+    if "no_contract_code" in flags:
+        return "no contract at this address on this chain"
+    if a.get("decision") == "INSUFFICIENT_DATA":
+        return "not enough could be read for this token to track it (INSUFFICIENT_DATA)"
+    return None
+
+
+def track_diff(old: Dict[str, Any], new: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    ch = {k: [old["dims"].get(k), v] for k, v in new["dims"].items() if old["dims"].get(k) != v}
+    added = sorted(set(new["factors"]) - set(old["factors"]))
+    removed = sorted(set(old["factors"]) - set(new["factors"]))
+    if old.get("decision") == new.get("decision") and not ch and not added and not removed:
+        return None
+    return {"ts": new["ts"], "decision": [old.get("decision"), new.get("decision")], "dimensions": ch,
+            "flags_added": added, "flags_removed": removed}
+
+
+def build_track_preview(params: Dict[str, str]) -> Dict[str, Any]:
+    """Built BEFORE payment: proves we can read the token and that there is room. Nothing is stored here."""
+    chain, token = params["chain"], params["token"]
+    data = build_verdict_token(chain, token)
+    why = track_readable(data)
+    if why:
+        raise TrackRefused("Cannot track {} on {}: {}. Not charged. Other data kinds: POST /requests "
+                           "{{\"want\": \"...\"}} (free).".format(token, chain, why))
+    now = int(time.time())
+    with _TRACK_LOCK:
+        db = _load_json_strict(TRACK_PATH)
+        _save_json(TRACK_PATH, db)  # proves the store is writable before anyone pays
+        active = _track_active_keys(db, now)
+    if chain + ":" + token not in active and len(active) >= TRACK_MAX_TOKENS:
+        raise TrackRefused("Tracking capacity is full right now ({} tokens). Not charged; try again in a few days."
+                           .format(TRACK_MAX_TOKENS), 503)
+    return {"feed": "token_track", "query": params, "first_read": data["answer"], "dimensions": data["dimensions"],
+            "tracking": {"days": TRACK_DAYS, "snapshots": "one verdict per day, plus an entry whenever the decision, "
+                                                          "a dimension or a risk flag changes",
+                         "preview_only": True},
+            "first_snapshot": track_snap(data, now),
+            "not_checked": data.get("not_checked"), "as_of": data.get("as_of")}
+
+
+def track_after_paid(params: Dict[str, str], settlement: Optional[Dict[str, Any]], data: Dict[str, Any]) -> Dict[str, Any]:
+    now = int(time.time())
+    chain, token = params["chain"], params["token"]
+    key = chain + ":" + token
+    tid = "trk_" + secrets.token_urlsafe(18)
+    snap = dict(data["first_snapshot"], ts=now)  # read before payment, so nothing can fail here on RPC
+    exp = now + TRACK_DAYS * 86400
+    wallet = str((settlement or {}).get("payer") or "")[:80]
+    with _TRACK_LOCK:
+        db = _load_json_strict(TRACK_PATH)
+        db.setdefault("tokens", {}).setdefault(key, {"chain": chain, "token": token, "snaps": [], "changes": [],
+                                                      "last_run": 0, "created": now})
+        rec = db["tokens"][key]
+        if not rec["snaps"] or now - rec["last_run"] > 3600:
+            if rec["snaps"]:
+                ch = track_diff(rec["snaps"][-1], snap)
+                if ch:
+                    rec["changes"].append(ch)
+            rec["snaps"].append(snap)
+            rec["last_run"] = now
+        db.setdefault("subs", {})[_track_hash(tid)] = {"key": key, "wallet": wallet, "start": now, "exp": exp}
+        _save_json(TRACK_PATH, db)
+    out = dict(data)
+    out["tracking"] = {"id": tid, "expires_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(exp)), "days": TRACK_DAYS,
+                       "status_url": "{}/v1/token-track/status?id={}".format(PUBLIC_BASE_URL, tid),
+                       "how": "GET the status_url any time, free, for the history and changes. Keep the id like a key: "
+                              "it is shown once and anyone holding it can read this tracking. Tracking ends at expiry, "
+                              "no auto-renew: buy again to continue."}
+    return out
+
+
+def track_after_paid_safe(params: Dict[str, str], settlement: Optional[Dict[str, Any]], data: Dict[str, Any]) -> Dict[str, Any]:
+    """Paid already: retry once, and if storing still fails tell the buyer plainly instead of returning no id."""
+    for _ in range(2):
+        try:
+            return track_after_paid(params, settlement, data)
+        except Exception as exc:  # noqa: BLE001
+            print("token-track not stored: {}".format(str(exc)[:200]))
+            time.sleep(0.2)
+    return dict(data, tracking={"active": False, "error": "Payment settled but tracking could not be stored. POST {}/requests "
+                                "with your settlement transaction hash and we will start it.".format(PUBLIC_BASE_URL)})
+
+
+def track_status(tid: str) -> Tuple[int, Dict[str, Any]]:
+    now = int(time.time())
+    if not re.fullmatch(r"trk_[A-Za-z0-9_-]{20,40}", tid or ""):
+        return 400, {"error": "id must be the trk_... id returned when you paid for /v1/token-track"}
+    with _TRACK_LOCK:
+        db = _load_json_strict(TRACK_PATH)
+    sub = (db.get("subs") or {}).get(_track_hash(tid))
+    if not sub or sub["key"] not in (db.get("tokens") or {}):
+        return 404, {"error": "unknown or purged id (history is kept 7 days after expiry)"}
+    rec = db["tokens"][sub["key"]]
+    # another buyer may keep the shared record running longer: show only this buyer's own 30 days
+    upto = [s for s in rec["snaps"] if s["ts"] <= sub["exp"]]
+    before = [s for s in upto if s["ts"] < sub["start"]][-1:]
+    snaps = [s for s in upto if s["ts"] >= sub["start"]]
+    if not snaps or snaps[0]["ts"] > sub["start"]:
+        snaps = before + snaps  # the shared reading that was current when this buyer paid
+    changes = [c for c in rec["changes"] if sub["start"] <= c["ts"] <= sub["exp"]]
+    err = rec.get("last_error") or {}
+    active = sub["exp"] > now
+    return 200, {"feed": "token_track_status", "token": rec["token"], "chain": rec["chain"],
+                 "active": active, "started_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(sub["start"])),
+                 "expires_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(sub["exp"])),
+                 "days_left": max(0, round((sub["exp"] - now) / 86400, 1)),
+                 "current": snaps[-1], "snapshot_count": len(snaps), "history": snaps[-TRACK_MAX_SNAPS:],
+                 "changes": changes[-30:], "changed_since_start": bool(changes),
+                 "last_read_failed": err if active and err.get("ts", 0) > snaps[-1]["ts"] else None,
+                 "tracked_by": sum(1 for s in db["subs"].values() if s["key"] == sub["key"] and s["exp"] > now),
+                 "next_snapshot_after_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(rec["last_run"] + TRACK_INTERVAL_SEC)) if active else None,
+                 "note": "Rules and thresholds are those of /v1/token-verdict; flags are facts read on-chain, not advice. "
+                         "After expiry nothing new is recorded." if not active else
+                         "Daily snapshot by the same rules as /v1/token-verdict. Flags are facts read on-chain, not advice."}
+
+
+def track_run_once(now: Optional[int] = None) -> int:
+    """Daily snapshot for every token with an active buyer. Called from the archive loop; at most a few per tick."""
+    now = int(now or time.time())
+    with _TRACK_LOCK:
+        db = _load_json_strict(TRACK_PATH)
+    if not db.get("tokens"):
+        return 0
+    due = [k for k in sorted(_track_active_keys(db, now)) if now - db["tokens"][k]["last_run"] >= TRACK_INTERVAL_SEC][:TRACK_RUNS_PER_TICK]
+    done = 0
+    for key in due:
+        rec = db["tokens"][key]
+        try:
+            data = build_verdict_token(rec["chain"], rec["token"])
+            if (data.get("answer") or {}).get("decision") == "INSUFFICIENT_DATA":
+                raise RuntimeError("token could not be read (INSUFFICIENT_DATA)")
+            snap, err = track_snap(data, now), None
+        except Exception as exc:  # noqa: BLE001
+            snap, err = None, str(exc)[:120]
+        with _TRACK_LOCK:
+            cur = _load_json_strict(TRACK_PATH)
+            r = (cur.get("tokens") or {}).get(key)
+            if not r:
+                continue
+            r["last_run"] = now
+            if snap:
+                if r["snaps"]:
+                    ch = track_diff(r["snaps"][-1], snap)
+                    if ch:
+                        r["changes"] = (r["changes"] + [ch])[-60:]
+                r["snaps"] = (r["snaps"] + [snap])[-TRACK_MAX_SNAPS:]
+                done += 1
+            else:
+                r["last_error"] = {"ts": now, "error": err}
+                r["last_run"] = now - TRACK_INTERVAL_SEC + TRACK_RETRY_SEC
+            _save_json(TRACK_PATH, cur)
+    with _TRACK_LOCK:  # purge subscriptions 7 days after expiry, and tokens nobody holds any more
+        cur = _load_json_strict(TRACK_PATH)
+        subs = {h: s for h, s in (cur.get("subs") or {}).items() if s.get("exp", 0) > now - 7 * 86400}
+        keep = {s["key"] for s in subs.values()}
+        toks = {k: v for k, v in (cur.get("tokens") or {}).items() if k in keep}
+        if len(subs) != len(cur.get("subs") or {}) or len(toks) != len(cur.get("tokens") or {}):
+            _save_json(TRACK_PATH, {"subs": subs, "tokens": toks})
+    return done
+
+
+def _track_validator(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+    p, err = validate_token_risk(query)
+    if err:
+        return None, err + " (/v1/token-track follows one EVM token for {} days; other data kinds: POST /requests)".format(TRACK_DAYS)
+    return p, ""
+
+
+TRACK_ALIASES: List[Dict[str, Any]] = [
+    {"path": "/v1/token-track", "key": "token_track", "ttl": 300, "tier": "premium", "heavy": True,
+     "builder": lambda: build_track_preview({"chain": "base", "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"}),
+     "validate": _track_validator, "qbuilder": build_track_preview, "after_paid": track_after_paid_safe,
+     "no_credit": True, "no_trial": True, "invalid_status": 400,
+     "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "title": "Track a token for 30 days: daily risk verdict and change log",
+     "tags": ["token monitoring", "track token", "token risk alerts", "rug watch", "contract change monitor"],
+     "description": "Pay once and we follow one EVM token for 30 days: ?token=0x...&chain=base. First verdict now, then a daily "
+                    "snapshot of the four risk dimensions (contract powers, trading, liquidity, peg) and a change log whenever the "
+                    "decision, a dimension or a risk flag changes. You get an id; read the history free at "
+                    "/v1/token-track/status?id=... No auto-renew. The token is read first: unreadable tokens are refused "
+                    "before payment. Direct on-chain reads, not advice. $1.",
+     "example": {"feed": "token_track", "first_read": {"decision": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.8},
+                 "tracking": {"id": "trk_xxxxxxxxxxxxxxxxxxxxxxxx", "expires_utc": "2027-01-20T16:00Z", "days": 30,
+                              "status_url": "https://strawberryking.synology.me/v1/token-track/status?id=trk_..."}}},
+]
+ALIAS_FEEDS.extend(TRACK_ALIASES)
+
 ALIAS_PRICES = {"/v1/lending-rates": 10000, "/v1/stablecoin-peg": 10000, "/v1/park-usd": 20000,
                 "/v1/impermanent-loss": 20000, "/v1/pool-check": 20000, "/v1/aave": 10000,
                 "/v1/stablecoin-supply": 10000, "/v1/liquidation-distance": 10000,
@@ -9319,7 +9553,7 @@ _TIER_PRICE = {"basic": PRICE_USDC_ATOMIC, "premium": PREMIUM_PRICE_USDC_ATOMIC,
 # Evaluate on 2026-12-17 with /v1/stats conversion_by_path. Revert = remove the entry below.
 # 3.26.0: /v1/yields $0.01 -> $0.005 (Bazaar median for yields $0.005). Evaluate 2027-01-04 on revenue per 1,000 quotes.
 PRICE_OVERRIDE: Dict[str, int] = {"/v1/discoverability-checklist": int(os.getenv("CHECKLIST_PRICE_ATOMIC", "2000000")),
-                                  "/v1/yields": 5000, "/v1/verdict": 20000, "/v1/token-verdict": 20000, "/v1/pool-verdict": 50000, "/v1/credit": int(os.getenv("CREDIT_PRICE_ATOMIC", "500000")),
+                                  "/v1/yields": 5000, "/v1/verdict": 20000, "/v1/token-verdict": 20000, "/v1/pool-verdict": 50000, "/v1/token-track": int(os.getenv("TRACK_PRICE_ATOMIC", "1000000")), "/v1/credit": int(os.getenv("CREDIT_PRICE_ATOMIC", "500000")),
                                   "/v1/pass": int(os.getenv("PASS_PRICE_ATOMIC", "5000000")), **ALIAS_PRICES}
 # Cost floor (person's rule 2026-12-04): every paid answer must cover its own cost with margin.
 # Cost per call = facilitator fee (CDP $0.001/tx after 1,000 tx a month) + any model/cloud cost the feed declares
@@ -9995,7 +10229,7 @@ GATEWAYS = {
                            "/v1/dependency-risk", "/v1/nl-energy-cost", "/v1/nl-today", "/v1/eu-warnings",
                            "/v1/ns-trains", "/v1/payments", "/v1/security-changes"}},
 }
-GATEWAY_EXCLUDE_KEYS = ("credit", "pass")
+GATEWAY_EXCLUDE_KEYS = ("credit", "pass", "token_track")
 
 
 def gateway_match(headers: Any, feed: Dict) -> str:
@@ -10281,6 +10515,7 @@ ROUTE_NAMES = {
     "/v1/token-risk": "Token Risk Flags EVM",
     "/v1/verdict": "Token and Pool Risk Verdict",
     "/v1/token-verdict": "Token Risk Verdict",
+    "/v1/token-track": "Token Tracking 30 Days",
     "/v1/pool-verdict": "LP Pool Risk Verdict",
     "/v1/funding-history": "Funding Rate History",
     "/v1/lighter-pool": "Lighter LLP Pool APY",
@@ -11471,8 +11706,8 @@ _CREDIT_LOCK = threading.RLock()  # re-entrant: webhook handlers grant credit wh
 # 3.91.0: 30-day wallet pass (owner asked 2026-12-20). Same bearer token store as credit, row has pass=1.
 PASS_DAYS = int(os.getenv("PASS_DAYS", "30"))
 PASS_DAILY_CAP = int(os.getenv("PASS_DAILY_CAP", "1000"))
-PASS_EXCLUDE = {"/v1/ask", "/v1/discoverability-checklist"}  # real per-call cost or one-off products
-NO_TOKEN_KEYS = ("credit", "pass")
+PASS_EXCLUDE = {"/v1/ask", "/v1/discoverability-checklist", "/v1/token-track"}  # real per-call cost or one-off products
+NO_TOKEN_KEYS = ("credit", "pass", "token_track")
 
 
 def _load_json(path: str) -> Dict[str, Any]:
@@ -12948,6 +13183,11 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/v1/token-track/status":  # 3.98.0: free, id from the paid answer is the key
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            code, body = track_status((qs.get("id") or [""])[0])
+            self._send_json(code, body)
+            return
         if path == "/alerts/presets":  # 3.42.0: free, no token: what each trigger would have done in 7 days
             self._send_json(200, alert_presets_doc())
             return
@@ -13920,6 +14160,10 @@ def _archive_loop() -> None:
             pass
         try:
             alert_watch_once()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            track_run_once()
         except Exception:  # noqa: BLE001
             pass
         try:
