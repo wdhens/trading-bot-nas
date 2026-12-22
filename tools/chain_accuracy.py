@@ -35,7 +35,7 @@ KNOWN = {
             "0xd41fdb03ba84762dd66a0af1a6c8540ff1ba5dfb", "0x4b0f1812e5df2a09796481ff14017e6005508003", "0x2170ed0880ac9a755fd29b2688956bd959f933f8",
             "0xcf6bb5389c92bdda8a3747ddb454cb7a64626c63"],
 }
-MIN_POOL_USD = 1000.0
+MIN_POOL_USD = float(os.getenv("MIN_POOL_USD", "1000"))     # small pools hold more traps: use 300 to test those
 
 
 def server():

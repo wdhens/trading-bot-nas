@@ -104,7 +104,7 @@ def ton_swap_payload(q: Dict[str, Any], user: str, min_out: int = 1) -> TonCell:
     """What STON.fi's router expects with the tokens it receives."""
     if q["router"]["major_version"] == 1:
         return TonCell().u(0x25938561, 32).addr(q["ask_jetton_wallet"]).coins(min_out).addr(user).u(0, 1)
-    more = TonCell().coins(min_out).addr(user).coins(0).u(0, 1).u(10, 16).u(0, 2)
+    more = TonCell().coins(min_out).addr(user).coins(0).u(0, 1).coins(0).u(0, 1).u(10, 16).u(0, 2)
     return TonCell().u(0x6664DE2A, 32).addr(q["ask_jetton_wallet"]).addr(user).addr(user).u(int(time.time()) + 900, 64).ref(more)
 
 
@@ -121,3 +121,79 @@ def ton_quote(offer: str, ask: str, units: int) -> Optional[Dict[str, Any]]:
 def ton_emulate(boc: str) -> Dict[str, Any]:
     return _ton_get(TON_API + "/emulate/v1/emulateTrace", {"boc": boc, "ignore_chksig": True, "include_code_data": False, "with_actions": True,
                                                             "include_address_book": False, "include_metadata": False})
+
+
+def ton_flow(res: Dict[str, Any], wallet: str) -> Tuple[Dict[str, int], List[Dict[str, Any]]]:
+    """What reached the wallet, by message kind (native value of each), and the steps that failed. Pure."""
+    got, failed = {}, []
+    for t in (res.get("transactions") or {}).values():
+        d, msg = t.get("description") or {}, t.get("in_msg") or {}
+        ph = d.get("compute_ph") or {}
+        if d.get("aborted") or ph.get("exit_code") not in (0, 1, None):
+            failed.append({"account": str(t.get("account")).lower(), "exit": ph.get("exit_code"), "op": msg.get("opcode")})
+        if str(t.get("account")).lower() == wallet and msg.get("value"):
+            got[str(msg.get("opcode"))] = got.get(str(msg.get("opcode")), 0) + int(msg["value"])
+    return got, failed
+
+
+def ton_token(token: str) -> Dict[str, Any]:
+    """Who controls the token. {} with is_token False when there is no token at this address."""
+    d = _ton_get("{}/v3/jetton/masters?address={}&limit=1".format(TON_API, token))
+    if not d.get("jetton_masters"):
+        return {"is_token": False}
+    j = d["jetton_masters"][0]
+    c = j.get("jetton_content") or {}
+    info = next((x for x in ((d.get("metadata") or {}).get(j["address"]) or {}).get("token_info") or [] if x.get("symbol")), {})
+    dec = c.get("decimals") or (info.get("extra") or {}).get("decimals") or 9
+    dec = int(dec) if str(dec).isdigit() and int(dec) <= 30 else 9
+    admin = j.get("admin_address")
+    admin = admin.lower() if admin and int(admin.split(":")[1], 16) > 0xFFFF else None
+    powers = (["can_mint"] if j.get("mintable") and admin else []) + (["admin_can_change_the_token"] if admin else [])
+    return {"is_token": True, "symbol": _clean_symbol(c.get("symbol") or info.get("symbol")), "decimals": dec, "supply": int(j["total_supply"]) / 10 ** dec,
+            "powers": powers, "blocks": [], "tax_pct": 0.0, "standard": "TON jetton", "admin": admin, "wallet_code": j.get("jetton_wallet_code_hash")}
+
+
+def ton_sellers(token: str, units: int, n: int = 3) -> List[Dict[str, Any]]:
+    """Holders with an ordinary wallet, enough tokens and a little TON; the admin's own wallet does not count."""
+    hold = _ton_get("{}/v3/jetton/wallets?jetton_address={}&limit=40&sort=desc&exclude_zero_balance=true".format(TON_API, token)).get("jetton_wallets") or []
+    hold = [h for h in hold if int(h["balance"]) >= units]
+    if not hold:
+        return []
+    st = {w["address"]: w for w in _ton_get(TON_API + "/v3/walletStates?" + "&".join("address=" + h["owner"] for h in hold)).get("wallets") or []}
+    out = [dict(st[h["owner"]], tokens_at=h["address"], tokens=int(h["balance"])) for h in hold if h["owner"] in st and
+           st[h["owner"]].get("wallet_type") in TON_WALLETS and st[h["owner"]].get("wallet_id") is not None and int(st[h["owner"]].get("balance") or 0) > 6 * 10 ** 8]
+    return out[-n:]                                      # smaller holders first choice: the largest are often the makers
+
+
+def ton_trade_sim(token: str, admin: Optional[str]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"tested": False, "size": "{} TON".format(TON_SIM_TON), "method": "emulation of a sale by a real holder; nothing was signed or sent"}
+    back = ton_quote(TON_NATIVE, token, TON_SIM_TON * 10 ** 9)
+    if not back:
+        out["why"] = "no pool on STON.fi (DeDust and others are not covered)"
+        return out
+    units = int(back["ask_units"])
+    q = ton_quote(token, TON_NATIVE, units) if units else None
+    if not q:
+        out["why"] = "STON.fi gives no price for a sale"
+        return out
+    out.update({"venue": "STON.fi", "pool": q["pool_address"], "quote": "TON"})
+    sellers = [s for s in ton_sellers(token, units) if s["address"].lower() != admin]
+    if not sellers:
+        out["why"] = "no holder with an ordinary wallet to try a sale with"
+        return out
+    refused = []
+    for s in sellers:
+        pay = TonCell().u(0xF8A7EA5, 32).u(1, 64).coins(units).addr(q["router_address"]).addr(s["address"]).u(0, 1).coins(24 * 10 ** 7).u(1, 1).ref(
+            ton_swap_payload(q, s["address"]))
+        got, failed = ton_flow(ton_emulate(ton_message(s, s["tokens_at"], 3 * 10 ** 8, pay)), s["address"].lower())
+        paid = sum(v for v in got.values()) - 3 * 10 ** 8          # everything that came back, less what the message carried
+        if paid > 0.02 * TON_SIM_TON * 10 ** 9:
+            out.update({"tested": True, "buy_ok": True, "sell_ok": True, "sell_tax_pct": None, "buy_tax_pct": None,
+                        "round_trip_loss_pct": round(max(0.0, 100 * (1 - paid / (TON_SIM_TON * 10 ** 9))), 2)})
+            return out
+        refused.append(any(f["account"] == s["tokens_at"].lower() for f in failed))
+    if len(refused) >= 2 and all(refused):
+        out.update({"tested": True, "buy_ok": True, "sell_ok": False, "sell_error": "{} holders tried, the token refused each sale".format(len(refused))})
+    else:
+        out["why"] = "the sale could not be simulated"
+    return out

@@ -16,6 +16,7 @@ Agents are only charged when data is actually delivered.
 """
 
 import base64
+import binascii
 import calendar
 import functools
 import hashlib
@@ -88,7 +89,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.118.0"
+VERSION = "3.119.0"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -2397,7 +2398,7 @@ for _c in _ALCHEMY_HOST:
         LEND_RPCS[_c] = [_au] + LEND_RPCS[_c]
         if _c == "ethereum":
             EVM_RPCS.insert(0, _au)
-# 3.118.0: chains we read tokens on, without a lending market. Kept apart, because the lending feeds loop over LEND_RPCS.
+# 3.119.0: chains we read tokens on, without a lending market. Kept apart, because the lending feeds loop over LEND_RPCS.
 TOKEN_RPCS = {"tron": [u for u in dict.fromkeys([os.getenv("TRON_EVM_RPC_URL", ""), "https://tron-evm-rpc.publicnode.com",
                                                  "https://api.trongrid.io/jsonrpc"]) if u]}
 
@@ -4321,12 +4322,12 @@ def validate_token_risk(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str,
     alt = (q.get("chain") or alt_chain_of(tok) or "").lower()
     if alt in ALT_CHAINS:
         err = alt_token_error(alt, tok)
-        return (None, err) if err else ({"token": sui_coin_type(tok) if alt == "sui" else tok, "chain": alt}, "")
+        return (None, err) if err else ({"token": sui_coin_type(tok) if alt == "sui" else ton_friendly(tok) if alt == "ton" else tok, "chain": alt}, "")
     if alt == "tron":
         err = tron_token_error(tok)
         return (None, err) if err else ({"token": tok, "chain": alt}, "")
     if not re.fullmatch(r"0x[0-9a-fA-F]{40}", tok):
-        return None, "token must be a contract address (0x + 40 hex characters), a Tron or Solana token address or a Sui coin type"
+        return None, "token must be a contract address (0x + 40 hex characters), a Tron, Solana or TON token address or a Sui coin type"
     ch = (q.get("chain") or "base").lower()
     if ch not in LEND_RPCS or ch == "ethereum-prime":
         return None, "chain must be one of: " + ", ".join([c for c in LEND_RPCS if c != "ethereum-prime"] + list(TOKEN_RPCS) + list(ALT_CHAINS))
@@ -4605,7 +4606,7 @@ SIM_CHAINS: Dict[str, Dict[str, Any]] = {
         "usd_symbol": "USDG", "fund": ["Uniswap v3", 100], "price_chain": "ethereum",
         "v2_factory": "0x8bceaa40b9acdfaedf85adf4ff01f5ad6517937f", "v2_router": "0x89e5db8b5aa49aa85ac63f691524311aeb649eba",
         "v3_factory": "0x1f7d7550b1b028f7571e69a784071f0205fd2efa", "v3_router": "0xcaf681a66d020601342297493863e78c959e5cb2"},
-    # 3.118.0; routers read back on 2026-12-22 (factory(), factoryV2(), WETH9()). USDT there has 18 decimals. Tokens still on
+    # 3.119.0; routers read back on 2026-12-22 (factory(), factoryV2(), WETH9()). USDT there has 18 decimals. Tokens still on
     # a launchpad's own curve (four.meme) have no pool yet and are reported as not simulated.
     "bnb": {
         "weth": "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", "usdc": "0x55d398326f99059ff775485246999027b3197955",
@@ -4886,7 +4887,10 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
                       "no pool against {} or {} on the exchanges we simulate (Uniswap v4 is not covered)".format(s.label("weth"), s.label("usdc")))
         return out
     p, amount, usdc_in, buy = usable[0], 0, 0, {}
-    for i, p in enumerate(usable[:2]):           # a refused purchase is tried in the second pool before it counts
+    # a refused purchase is tried in the second pool, and then 20 times smaller: some tokens cap a purchase or a wallet
+    for i, p in enumerate(usable[:2] + usable[:1]):
+        if i == len(usable[:2]):
+            s.size, usdc_in = s.size // 20, usdc_in // 20
         if p["quote"] == "usdc" and not usdc_in:
             usdc_in = s.fund_usd()
             if not usdc_in:
@@ -4894,6 +4898,9 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
         calls = s.run([s.buy_block(p, usdc_in)])[0]["calls"]
         amount, buy = _sim_uint(calls[-1]), calls[-2]
         if _sim_ok(buy) and amount:
+            if i == len(usable[:2]):
+                out["purchase_refused_above"] = "{:g} {}".format(s.size / 1e18, s.native)
+                out["size"] = out["purchase_refused_above"]
             break
     out.update({"tested": True, "venue": p["venue"], "pool": p["pool"], "quote": s.label(p["quote"]),
                 "pool_quote_usd": p["quote_usd"], "buy_ok": bool(_sim_ok(buy) and amount), "sell_ok": None})
@@ -5277,6 +5284,12 @@ def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     where = "on {} ({})".format(sim.get("venue"), sim.get("size") or "0.005 ETH")
     if not sim.get("buy_ok"):
         return _dim("elevated", "a simulated purchase failed {}: {}".format(where, sim.get("buy_error")))
+    if sim.get("sale_only"):                             # TON: real holders try a sale; there is no purchase
+        if not sim.get("sell_ok"):
+            return _dim("critical", "in simulation real holders cannot sell the token {}: {}".format(where, sim.get("sell_error")))
+        loss = sim.get("round_trip_loss_pct") or 0.0
+        return _dim("critical" if loss >= SIM_TAX_CRITICAL else "elevated" if loss >= SIM_TAX_ELEVATED else "low",
+                    "a real holder can sell in simulation {}: the sale brings back {:.1f}% less than buying the same amount costs, network fees included".format(where, loss))
     if not sim.get("sell_ok"):
         return _dim("critical", "in simulation the token can be bought but not sold {}: {}".format(where, sim.get("sell_error")))
     bt, st, loss = sim.get("buy_tax_pct"), sim.get("sell_tax_pct"), sim.get("round_trip_loss_pct") or 0.0
@@ -5286,6 +5299,8 @@ def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     if sim.get("largest_sale_that_worked_pct"):
         return _dim("critical" if worst >= SIM_TAX_CRITICAL else "elevated", "the whole purchase cannot be sold at once {}: a sale of {}% of it went through; {}".format(
             where, sim["largest_sale_that_worked_pct"], cost))
+    if sim.get("purchase_refused_above") and worst < SIM_TAX_CRITICAL:
+        return _dim("elevated", "the token caps purchases {}: a 20 times larger purchase was refused, this one went through and could be sold; {}".format(where, cost))
     if worst >= SIM_TAX_CRITICAL:
         return _dim("critical", "simulated trade {}: {}".format(where, cost))
     trap = sim.get("owner_test") or {}
@@ -5314,9 +5329,13 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not sim.get("tested"):
         return {"tested": False, "why": sim.get("why")}
     out = {k: sim.get(k) for k in ("tested", "venue", "size", "buy_ok", "sell_ok", "buy_tax_pct", "sell_tax_pct", "round_trip_loss_pct")}
+    if sim.get("sale_only"):
+        out["sale_only"] = True
     out["owner_can_trap_buyers"] = (sim.get("owner_test") or {}).get("can_trap_buyers")
     out["sale_left_after_owner_exit_pct"] = sim_worst_exit(sim)[0]
     out["largest_sale_that_worked_pct"] = sim.get("largest_sale_that_worked_pct")
+    if sim.get("purchase_refused_above"):
+        out["purchase_refused_above"] = sim["purchase_refused_above"]
     fam = sim.get("family") or {}
     out["same_code"] = {k: fam.get(k) for k in ("other_tokens_tested", "cannot_sell_or_high_tax", "owner_can_trap")} if fam else None
     return out
@@ -5328,6 +5347,9 @@ def sim_sentence(tt: Optional[Dict[str, Any]]) -> str:
         return ""
     if not tt.get("buy_ok"):
         return "Trade test: a simulated purchase of {} failed.".format(tt.get("size") or "0.005 ETH")
+    if tt.get("sale_only"):
+        return "Trade test: in our simulation real holders could not sell this token." if not tt.get("sell_ok") else \
+            "Trade test: in our simulation a real holder sells this token; the sale brings back {:.1f}% less than buying the same amount costs.".format(tt.get("round_trip_loss_pct") or 0.0)
     if not tt.get("sell_ok"):
         return "Trade test: in our simulation this token could be bought but not sold."
     if tt.get("largest_sale_that_worked_pct"):
@@ -5594,9 +5616,9 @@ def verdict_price(params: Dict[str, str]) -> str:
 #   Sui:    who holds the minting right (TreasuryCap), whether supply is fixed, the deny list and its global pause.
 # Liquidity = the largest pool against SOL/USDC or SUI/USDC. Solana pool addresses are derived (program-derived addresses),
 # because free nodes refuse searches: Orca, Raydium CLMM and CPMM, PumpSwap. Raydium AMM v4 and Meteora cannot be derived
-# and are not read. Sui: Cetus and Bluefin. Since 3.118.0 a sale is simulated on both.
+# and are not read. Sui: Cetus and Bluefin. Since 3.119.0 a sale is simulated on both.
 # ─────────────────────────────────────────────────────────────
-ALT_CHAINS = ("solana", "sui")
+ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot has the same list (REPORT_CHAINS).
 CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum")
@@ -5739,7 +5761,7 @@ def pumpfun_curve(mint: str) -> Optional[Dict[str, Any]]:
 
 
 # ─────────────────────────────────────────────────────────────
-# 3.118.0 SALE SIMULATION ON SOLANA. simulateTransaction runs a purchase and then the sale of everything that was bought, in
+# 3.119.0 SALE SIMULATION ON SOLANA. simulateTransaction runs a purchase and then the sale of everything that was bought, in
 # one transaction on live state. Free nodes allow it without a signature (sigVerify=false), so the trade is run from the
 # public address of a large exchange that holds SOL and USDC: nothing is signed, sent or spent. We build the swap
 # ourselves; account lists come from the programs' own on-chain interface files and from real trades, read on 2026-12-22.
@@ -5971,7 +5993,7 @@ def solana_trade_sim(mint: str, pool: Optional[Dict[str, Any]], program: str, ow
 
 
 # ─────────────────────────────────────────────────────────────
-# 3.118.0 TRON. Tokens there are Solidity contracts, and public nodes answer eth_getCode and eth_call, so the contract checks for
+# 3.119.0 TRON. Tokens there are Solidity contracts, and public nodes answer eth_getCode and eth_call, so the contract checks for
 # EVM chains work once the address is converted. There is no eth_simulateV1. Instead we send a small contract to a read-only
 # call (tools/probe/TradeProbe.sol): inside that call it buys the token on SunSwap v2, sells it all, reports the amounts, and
 # is thrown away. Nothing is deployed, signed or spent; the call is made in the name of a public exchange wallet with TRX.
@@ -6076,6 +6098,220 @@ def tron_trade_sim(token: str) -> Dict[str, Any]:
         return out
     out["sell_tax_pct"] = round(max(0.0, 100 * (1 - r["arrived"] / (r["got"] * share))), 2) if r["got"] else None
     out["round_trip_loss_pct"] = round(100 * (1 - r["back"] / share / r["paid"]), 2)
+    return out
+
+
+# ─────────────────────────────────────────────────────────────
+# 3.119.0 TON. Every holder of a TON token has their own small contract, and its code decides whether tokens may leave. So the
+# test asks the only question that counts: can somebody who holds this token sell it today? We take real holders with an ordinary
+# wallet, write the message a sale on STON.fi would need, and let a public node work out what would happen (emulation, signature
+# not checked). Nothing is signed or sent. The purchase is tried the same way from a wallet that holds enough TON.
+# ─────────────────────────────────────────────────────────────
+TON_API = os.getenv("TON_API_URL", "https://toncenter.com/api")
+TON_STONFI = "https://api.ston.fi/v1"
+TON_NATIVE = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
+TON_SIM_TON = 3
+TON_WALLETS = {"wallet v3 r1": 3, "wallet v3 r2": 3, "wallet v4 r1": 4, "wallet v4 r2": 4, "wallet v5 r1": 5}
+_TON_GATE = {"lock": threading.Lock(), "last": 0.0}      # the free service allows one question per second
+
+
+class TonCell:
+    """Bits and references, enough to write a message (the network's own data format)."""
+
+    def __init__(self) -> None:
+        self.bits, self.refs = "", []                    # type: str, List[TonCell]
+
+    def u(self, n: int, size: int) -> "TonCell":
+        self.bits += format(int(n), "0{}b".format(size)) if size else ""
+        return self
+
+    def coins(self, n: int) -> "TonCell":
+        k = (int(n).bit_length() + 7) // 8
+        return self.u(k, 4).u(n, 8 * k)
+
+    def addr(self, a: str) -> "TonCell":
+        wc, h = ton_raw(a).split(":")
+        return self.u(0b100, 3).u(int(wc) & 0xFF, 8).u(int(h, 16), 256)
+
+    def ref(self, c: "TonCell") -> "TonCell":
+        self.refs.append(c)
+        return self
+
+    def boc(self) -> str:
+        order: List[TonCell] = []
+
+        def walk(c: "TonCell") -> None:                  # parents before children; every cell here is used once
+            order.append(c)
+            for r in c.refs:
+                walk(r)
+        walk(self)
+        at, body = {id(c): i for i, c in enumerate(order)}, b""
+        for c in order:
+            n, bits = len(c.bits), c.bits
+            if n % 8:
+                bits += "1" + "0" * (7 - n % 8)
+            body += bytes([len(c.refs), n // 8 + (n + 7) // 8]) + (int(bits, 2).to_bytes(len(bits) // 8, "big") if bits else b"") + \
+                bytes(at[id(r)] for r in c.refs)
+        head = bytes.fromhex("b5ee9c72") + bytes([1, 2, len(order), 1, 0]) + len(body).to_bytes(2, "big") + b"\0"
+        return base64.b64encode(head + body).decode()
+
+
+def ton_raw(addr: str) -> str:
+    """Friendly (EQ.., UQ..) or raw address to raw 0:hex. ValueError when it is neither."""
+    if re.fullmatch(r"(0|-1):[0-9a-fA-F]{64}", addr):
+        return addr.split(":")[0] + ":" + addr.split(":")[1].lower()
+    if not re.fullmatch(r"[A-Za-z0-9_\-+/]{48}", addr):
+        raise ValueError("not a TON address")
+    b = base64.b64decode(addr.replace("-", "+").replace("_", "/"))
+    if binascii.crc_hqx(b[:34], 0) != int.from_bytes(b[34:], "big") or b[0] & 0x7F not in (0x11, 0x51):
+        raise ValueError("not a TON address")
+    return "{}:{}".format(-1 if b[1] == 0xFF else b[1], b[2:34].hex())
+
+
+def ton_friendly(addr: str) -> str:
+    wc, h = ton_raw(addr).split(":")
+    b = bytes([0x11, int(wc) & 0xFF]) + bytes.fromhex(h)
+    return base64.urlsafe_b64encode(b + binascii.crc_hqx(b, 0).to_bytes(2, "big")).decode()
+
+
+def _ton_get(url: str, body: Any = None) -> Dict[str, Any]:
+    for wait in (0.0, 1.5, 3.0):
+        with _TON_GATE["lock"]:
+            time.sleep(max(0.0, wait, _TON_GATE["last"] + 1.05 - time.time() if url.startswith(TON_API) else 0.0))
+            if url.startswith(TON_API):
+                _TON_GATE["last"] = time.time()
+        req = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.loads(r.read(4_000_000))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429:
+                raise RuntimeError("ton service: HTTP {}".format(exc.code))
+    raise RuntimeError("ton service is busy")
+
+
+def ton_message(wallet: Dict[str, Any], to: str, value: int, payload: TonCell) -> str:
+    """The message a wallet owner would send to make their wallet pay `value` to `to` with this payload. Unsigned."""
+    inner = TonCell().u(0b011000, 6).addr(to).coins(value).u(0, 1 + 4 + 4 + 64 + 32).u(0, 1).u(1, 1).ref(payload)
+    kind, now = TON_WALLETS[wallet["wallet_type"]], int(time.time()) + 300
+    if kind == 5:
+        acts = TonCell().u(0x0EC3C86D, 32).u(3, 8).ref(TonCell()).ref(inner)
+        body = TonCell().u(0x7369676E, 32).u(wallet["wallet_id"] & 0xFFFFFFFF, 32).u(now, 32).u(wallet["seqno"], 32).u(1, 1).ref(acts).u(0, 1).u(0, 512)
+    else:
+        body = TonCell().u(0, 512).u(wallet["wallet_id"], 32).u(now, 32).u(wallet["seqno"], 32)
+        body = (body.u(0, 8) if kind == 4 else body).u(3, 8).ref(inner)
+    return TonCell().u(0b1000, 4).addr(wallet["address"]).coins(0).u(0, 1).u(1, 1).ref(body).boc()
+
+
+def ton_swap_payload(q: Dict[str, Any], user: str, min_out: int = 1) -> TonCell:
+    """What STON.fi's router expects with the tokens it receives."""
+    if q["router"]["major_version"] == 1:
+        return TonCell().u(0x25938561, 32).addr(q["ask_jetton_wallet"]).coins(min_out).addr(user).u(0, 1)
+    more = TonCell().coins(min_out).addr(user).coins(0).u(0, 1).coins(0).u(0, 1).u(10, 16).u(0, 2)
+    return TonCell().u(0x6664DE2A, 32).addr(q["ask_jetton_wallet"]).addr(user).addr(user).u(int(time.time()) + 900, 64).ref(more)
+
+
+def ton_quote(offer: str, ask: str, units: int) -> Optional[Dict[str, Any]]:
+    try:
+        q = _ton_get("{}/swap/simulate?offer_address={}&ask_address={}&units={}&slippage_tolerance=0.5".format(TON_STONFI, offer, ask, units), {})
+    except RuntimeError as exc:
+        if "HTTP 4" in str(exc):                         # no route
+            return None
+        raise
+    return q if (q.get("router") or {}).get("major_version") in (1, 2) else None
+
+
+def ton_emulate(boc: str) -> Dict[str, Any]:
+    return _ton_get(TON_API + "/emulate/v1/emulateTrace", {"boc": boc, "ignore_chksig": True, "include_code_data": False, "with_actions": True,
+                                                            "include_address_book": False, "include_metadata": False})
+
+
+def ton_flow(res: Dict[str, Any], wallet: str) -> Tuple[Dict[str, int], List[Dict[str, Any]]]:
+    """What reached the wallet, by message kind (native value of each), and the steps that failed. Pure."""
+    got, failed = {}, []
+    for t in (res.get("transactions") or {}).values():
+        d, msg = t.get("description") or {}, t.get("in_msg") or {}
+        ph = d.get("compute_ph") or {}
+        if d.get("aborted") or ph.get("exit_code") not in (0, 1, None):
+            failed.append({"account": str(t.get("account")).lower(), "exit": ph.get("exit_code"), "op": msg.get("opcode")})
+        if str(t.get("account")).lower() == wallet and msg.get("value"):
+            got[str(msg.get("opcode"))] = got.get(str(msg.get("opcode")), 0) + int(msg["value"])
+    return got, failed
+
+
+def ton_token(token: str) -> Dict[str, Any]:
+    """Who controls the token. {} with is_token False when there is no token at this address."""
+    d = _ton_get("{}/v3/jetton/masters?address={}&limit=1".format(TON_API, token))
+    if not d.get("jetton_masters"):
+        return {"is_token": False}
+    j = d["jetton_masters"][0]
+    c = j.get("jetton_content") or {}
+    info = next((x for x in ((d.get("metadata") or {}).get(j["address"]) or {}).get("token_info") or [] if x.get("symbol")), {})
+    dec = c.get("decimals") or (info.get("extra") or {}).get("decimals") or 9
+    dec = int(dec) if str(dec).isdigit() and int(dec) <= 30 else 9
+    admin = j.get("admin_address")
+    admin = admin.lower() if admin and int(admin.split(":")[1], 16) > 0xFFFF else None
+    powers = (["can_mint"] if j.get("mintable") and admin else []) + (["admin_can_change_the_token"] if admin else [])
+    return {"is_token": True, "symbol": _clean_symbol(c.get("symbol") or info.get("symbol")), "decimals": dec, "supply": int(j["total_supply"]) / 10 ** dec,
+            "powers": powers, "blocks": [], "tax_pct": 0.0, "standard": "TON jetton", "admin": admin, "wallet_code": j.get("jetton_wallet_code_hash")}
+
+
+def ton_sellers(token: str, units: int, n: int = 3) -> List[Dict[str, Any]]:
+    """Holders with an ordinary wallet, enough tokens and a little TON; the admin's own wallet does not count."""
+    hold = _ton_get("{}/v3/jetton/wallets?jetton_address={}&limit=40&sort=desc&exclude_zero_balance=true".format(TON_API, token)).get("jetton_wallets") or []
+    hold = [h for h in hold if int(h["balance"]) >= units]
+    if not hold:
+        return []
+    st = {w["address"]: w for w in _ton_get(TON_API + "/v3/walletStates?" + "&".join("address=" + h["owner"] for h in hold)).get("wallets") or []}
+    out = [dict(st[h["owner"]], tokens_at=h["address"], tokens=int(h["balance"])) for h in hold if h["owner"] in st and
+           st[h["owner"]].get("wallet_type") in TON_WALLETS and st[h["owner"]].get("wallet_id") is not None and int(st[h["owner"]].get("balance") or 0) > 6 * 10 ** 8]
+    return out[-n:]                                      # smaller holders first choice: the largest are often the makers
+
+
+def ton_liquidity(token: str) -> Optional[Dict[str, Any]]:
+    """The STON.fi pool a small sale would go through: its TON side in USD, doubled."""
+    q = ton_quote(TON_NATIVE, token, TON_SIM_TON * 10 ** 9)
+    if not q:
+        return None
+    p = _ton_get("{}/pools/{}".format(TON_STONFI, q["pool_address"])).get("pool") or {}
+    side = next((p["reserve{}".format(i)] for i in (0, 1) if ton_raw(p.get("token{}_address".format(i)) or TON_NATIVE) != ton_raw(token)), None)
+    usd = _usd_price("TON")
+    if side is None or not usd:
+        raise RuntimeError("no TON pool size or price")
+    return {"venue": "STON.fi", "pool": q["pool_address"], "quote": "TON", "depth_usd": round(2 * int(side) / 1e9 * usd, 2)}
+
+
+def ton_trade_sim(token: str, admin: Optional[str]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"tested": False, "size": "{} TON".format(TON_SIM_TON), "method": "emulation of a sale by a real holder; nothing was signed or sent"}
+    back = ton_quote(TON_NATIVE, token, TON_SIM_TON * 10 ** 9)
+    if not back:
+        out["why"] = "no pool on STON.fi (DeDust and others are not covered)"
+        return out
+    units = int(back["ask_units"])
+    q = ton_quote(token, TON_NATIVE, units) if units else None
+    if not q:
+        out["why"] = "STON.fi gives no price for a sale"
+        return out
+    out.update({"venue": "STON.fi", "pool": q["pool_address"], "quote": "TON"})
+    sellers = [s for s in ton_sellers(token, units) if s["address"].lower() != admin]
+    if not sellers:
+        out["why"] = "no holder with an ordinary wallet to try a sale with"
+        return out
+    refused = []
+    for s in sellers:
+        pay = TonCell().u(0xF8A7EA5, 32).u(1, 64).coins(units).addr(q["router_address"]).addr(s["address"]).u(0, 1).coins(24 * 10 ** 7).u(1, 1).ref(
+            ton_swap_payload(q, s["address"]))
+        got, failed = ton_flow(ton_emulate(ton_message(s, s["tokens_at"], 3 * 10 ** 8, pay)), s["address"].lower())
+        paid = sum(v for v in got.values()) - 3 * 10 ** 8          # everything that came back, less what the message carried
+        if paid > 0.02 * TON_SIM_TON * 10 ** 9:
+            out.update({"tested": True, "buy_ok": True, "sale_only": True, "sell_ok": True, "sell_tax_pct": None, "buy_tax_pct": None,
+                        "round_trip_loss_pct": round(max(0.0, 100 * (1 - paid / (TON_SIM_TON * 10 ** 9))), 2)})
+            return out
+        refused.append(any(f["account"] == s["tokens_at"].lower() for f in failed))
+    if len(refused) >= 2 and all(refused):
+        out.update({"tested": True, "buy_ok": True, "sale_only": True, "sell_ok": False, "sell_error": "{} holders tried, the token refused each sale".format(len(refused))})
+    else:
+        out["why"] = "the sale could not be simulated"
     return out
 
 
@@ -6210,13 +6446,15 @@ def alt_chain_of(token: str) -> str:
     """The shape of the address tells the chain: a Sui coin type has '::', a Solana mint is 32 bytes in base58."""
     if "::" in token:
         return "sui"
+    if not alt_token_error("ton", token):
+        return "ton"
     if token.startswith("T") and not tron_token_error(token):
         return "tron"
     return "" if token.startswith("0x") or alt_token_error("solana", token) else "solana"
 
 
 # ─────────────────────────────────────────────────────────────
-# 3.118.0 SALE SIMULATION ON SUI. simulateTransaction on the public GraphQL service runs a transaction on live state without a
+# 3.119.0 SALE SIMULATION ON SUI. simulateTransaction on the public GraphQL service runs a transaction on live state without a
 # signature. Ours takes SUI or USDC from a public exchange wallet, buys the coin straight from the pool, sends one unit of it to that
 # wallet (a blocked or paused coin fails there), sells the rest in the same pool and reports what came back. Nothing is signed,
 # sent or spent. Sui coins cannot carry code that runs on a transfer, so a refusal here comes from the coin's deny list or from the pool.
@@ -6371,26 +6609,35 @@ def alt_token_error(chain: str, token: str) -> str:
         except ValueError:
             ok = False
         return "" if ok else "token must be a Solana mint address (32 to 44 characters)"
+    if chain == "ton":
+        try:
+            ton_raw(token)
+            return ""
+        except ValueError:
+            return "token must be a TON address (EQ... or UQ..., 48 characters)"
     return "" if re.fullmatch(r"0x[0-9a-fA-F]{1,64}::[A-Za-z][A-Za-z0-9_]{0,60}::[A-Za-z][A-Za-z0-9_]{0,60}", token) else \
         "token must be a Sui coin type like 0x2::sui::SUI"
 
 
 def build_alt_risk(chain: str, token: str) -> Dict[str, Any]:
-    t = solana_token(token) if chain == "solana" else sui_token(token)
+    t = {"solana": solana_token, "sui": sui_token, "ton": ton_token}[chain](token)
     if not t["is_token"]:
         return {"feed": "token_risk", "chain": chain, "token": token, "contract": {"has_code": False}, "flags": ["no_contract_code"],
                 "answer": {"summary": "no token at this address on {}".format(chain), "flag_count": 1}, "not_checked": ALT_NOT_CHECKED[chain]}
     flags = t["powers"] + (["transfers_blocked"] if t["blocks"] else []) + (["transfer_fee"] if t["tax_pct"] else [])
     return {"feed": "token_risk", "chain": chain, "token": token, "contract": {"has_code": True, "standard": t["standard"]},
             "erc20": {"symbol": t["symbol"], "decimals": t["decimals"], "total_supply": t["supply"]}, "flags": flags,
-            "transfer_fee_pct": t["tax_pct"], "blocks": t["blocks"], "program": t.get("program"), "unknown": t.get("unknown") or [],
+            "transfer_fee_pct": t["tax_pct"], "blocks": t["blocks"], "program": t.get("program"), "admin": t.get("admin"), "unknown": t.get("unknown") or [],
             "answer": {"summary": "{} flag(s): {}".format(len(flags), ", ".join(flags) or "none found by these checks"), "flag_count": len(flags),
                        "reading": "Flags are rights that someone holds over this token; regulated coins such as USDC have them too. This is not a verdict."},
-            "not_checked": ALT_NOT_CHECKED[chain], "source": "token account read from a public {} node".format(chain.capitalize()),
+            "not_checked": ALT_NOT_CHECKED[chain], "source": "token account read from a public {} node".format(ALT_NAMES[chain]),
             "as_of": int(time.time())}
 
 
+ALT_NAMES = {"solana": "Solana", "sui": "Sui", "ton": "TON"}
 ALT_NOT_CHECKED = {
+    "ton": ["a sale by a real holder in simulation", "a purchase in simulation, and trades larger than 3 TON", "pools on DeDust and exchanges other than STON.fi",
+            "what the token's own contract code can still do later", "holder and deployer concentration", "liquidity lock", "off-chain issuer controls"],
     "solana": ["a simulated purchase and sale (transfer rules are read instead)", "trades larger than 0.2 SOL", SOL_POOLS_NOT_READ, "holder and deployer concentration",
                "liquidity lock", "audits and source verification", "off-chain issuer controls"],
     "sui": ["a simulated purchase and sale (issuer rights are read instead)", "trades larger than 2 SUI", "pools on exchanges other than Cetus and Bluefin",
@@ -6419,8 +6666,8 @@ def alt_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], liq: 
                            "{:g}% transfer fee on every trade".format(tax))
         else:
             trading = _dim("not_tested", "no transfer fee or transfer block in the token's rules; a sale was not simulated{}".format(
-                ": " + sim["why"] if (sim or {}).get("why") else " on " + chain.capitalize()))
-    where = "Orca, Raydium CLMM/CPMM, PumpSwap" if chain == "solana" else "Cetus, Bluefin"
+                ": " + sim["why"] if (sim or {}).get("why") else " on " + ALT_NAMES[chain]))
+    where = {"solana": "Orca, Raydium CLMM/CPMM, PumpSwap", "sui": "Cetus, Bluefin", "ton": "STON.fi"}[chain]
     if liq:
         d = liq["depth_usd"]
         if d >= VERDICT_LIQ_THIN_USD or known:
@@ -6443,11 +6690,13 @@ def alt_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], liq: 
 
 def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
     res, errs = _parallel({"risk": lambda: build_alt_risk(chain, token),
-                           "liq": lambda: solana_liquidity(token) if chain == "solana" else sui_liquidity(token)}, workers=2)
+                           "liq": lambda: {"solana": solana_liquidity, "sui": sui_liquidity, "ton": ton_liquidity}[chain](token)}, workers=2)
     risk, sim = res.get("risk"), None
     if TRADE_SIM and token not in (SOL_WRAPPED, SUI_COIN) and risk and "no_contract_code" not in risk["flags"] and "liq" not in errs:
         try:
-            if chain == "sui":
+            if chain == "ton":
+                sim = ton_trade_sim(token, risk.get("admin"))
+            elif chain == "sui":
                 sim = sui_trade_sim(token, res.get("liq"))
             else:
                 sim = solana_trade_sim(token, res.get("liq"), risk["program"], "runs_own_code_on_transfer" in risk["flags"])
@@ -6464,7 +6713,7 @@ def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
             "dimensions": d["dimensions"], "factors": d["factors"], "liquidity": res.get("liq"), "trade_simulation": sim,
             "inputs": ["rights over the token", "transfer rules"] + (["simulated purchase and sale"] if (sim or {}).get("tested") else []) + ["largest pool against the main quote coins"],
             "not_checked": (ALT_NOT_CHECKED[chain][1:] if (sim or {}).get("tested") else ALT_NOT_CHECKED[chain][:1] + ALT_NOT_CHECKED[chain][2:]) + list((risk or {}).get("unknown") or []),
-            "sources": [{"input": "token account and pools", "source": "public {} node".format(chain.capitalize()), "terms": "public chain state",
+            "sources": [{"input": "token account and pools", "source": "public {} node".format(ALT_NAMES[chain]) + (" (toncenter.com) and STON.fi" if chain == "ton" else ""), "terms": "public chain state",
                          "commercial": "verify per provider", "checked": "2026-12-22"},
                         {"input": "SOL and SUI price", "source": "Binance public market data", "terms": "as used by other feeds",
                          "commercial": "as used by /v1/pool-check", "checked": "2026-12-21"}],
@@ -7524,9 +7773,9 @@ def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # er
         u=e(_checker_url(r["subject"], r["query"].get("chain") or "base", r["query"].get("token") or r["query"].get("pool"))),
         n=e("{} on {}".format(r.get("symbol") or r["key"], r["query"].get("chain") or "base")), l=e(CHECKER_LABEL[r["decision"]][0])) for r in recent)
     body = ('<h1>Free token and pool risk check</h1><p>Paste a token contract address or a pool pair. You get a short risk grade, read '
-            'straight from the chain, on a page you can share. Works on Base, Ethereum, BNB Chain, Solana, Tron, Sui and more.</p>'
+            'straight from the chain, on a page you can share. Works on Base, Ethereum, BNB Chain, Solana, Tron, TON, Sui and more.</p>'
             + ('<p class="amber">{}</p>'.format(e(msg)) if msg else "")
-            + '<div class="card"><form method="get" action="/check"><b>Token</b><br><input type="text" name="token" placeholder="Contract address (0x..., T...), Solana mint or Sui coin type" '
+            + '<div class="card"><form method="get" action="/check"><b>Token</b><br><input type="text" name="token" placeholder="Contract address (0x..., T..., EQ...), Solana mint or Sui coin type" '
               'required><br><select name="chain"><option value="auto">find the chain for me</option>{tch}</select> <button type="submit">Check token</button></form>'
               '<hr style="border-color:#333"><form method="get" action="/check"><b>Pool</b><br><input type="text" name="pool" placeholder="ETH-USDC">'
               '<br><select name="chain">{ch}</select> <button type="submit">Check pool</button></form></div>'.format(
