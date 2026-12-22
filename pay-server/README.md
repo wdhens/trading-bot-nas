@@ -103,6 +103,13 @@ trading switch, fee, maximum sale). Covered: Uniswap v2, v3, Aerodrome and Slips
 least $250. Tokens listed by Aave are not simulated. An RPC failure gives `not_tested` and a lower confidence, never a
 finding. Text returned by a token contract is never passed on. `TRADE_SIM=0` switches it off.
 
+## Findings of our own scan (3.114.0)
+
+`/check/token/base/<address>` and the sitemap start with the tokens in which our scan of all Uniswap v2 pairs on Base found a problem
+(`CENSUS_FINDINGS`): they could not be sold, cost 25% or more, or their owner can hurt the buyer. All were checked again with this
+version and carry their date. A visitor's own check replaces the row. Ownership or liquidity at a burn address (`0x...dead` and the
+like) counts as given up; 3.111.0 to 3.113.1 wrongly saw it as an owner.
+
 ## More chains and shared checks (3.112.0)
 
 * **Robinhood Chain** (4663): the trade simulation also runs there, on Uniswap v2 and v3 against WETH and USDG. Uniswap v4 and
