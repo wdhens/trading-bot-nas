@@ -103,6 +103,19 @@ class DataDeskClient:
         self._raise_if_bad_query(response)
         raise self._error(response)
 
+    def changed(self, path: str, since: int) -> dict[str, Any]:
+        """Check for free whether a market signal changed since ``since`` (unix seconds). Never pays.
+
+        ``changed`` is True, False, or None when the server does not know. Covers /v1/regime, /v1/signal,
+        /v1/crowding and /v1/funding without parameters.
+        """
+        response = self._send("/v1/changed", {"feed": path, "since": str(int(since))}, {})
+        if response.status_code == 404:
+            raise DataDeskError("The free change check is not available yet. Whether the signal changed is unknown.")
+        if response.status_code != 200:
+            raise self._error(response)
+        return self._json(response)
+
     # -- HTTP ------------------------------------------------------------------------------------------------
 
     def _send(self, path: str, query: Mapping[str, str], headers: Mapping[str, str]) -> requests.Response:

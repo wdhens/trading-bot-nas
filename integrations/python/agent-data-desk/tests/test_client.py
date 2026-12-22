@@ -27,7 +27,7 @@ def quote(amount="20000", error="PAYMENT-SIGNATURE header is required", **change
     return response
 
 
-OK = {"data": {"label": "neutral"}, "cache": {"age_sec": 5}}
+OK = {"timestamp": 1797900000, "data": {"label": "neutral"}, "cache": {"age_sec": 5}}
 CATALOGUE = {"endpoints": [
     {"path": "/v1/regime", "title": "Regime", "price_usd": 0.02, "description": "Crypto regime"},
     {"path": "/v1/lending-rates", "title": "Lending", "price_usd": 0.01, "description": "Lending rates",
@@ -143,9 +143,22 @@ def test_only_feed_paths(server, path):
 def test_functions_return_json_and_never_raise(server):
     tools = {f.__name__: f for f in get_functions(DataDeskClient())}
     server.replies = [reply(200, OK), reply(502, {"error": "Upstream feed error"})]
-    assert json.loads(tools["crypto_market_regime"]("ETH")) == {"data": {"label": "neutral"}, "cache_age_sec": 5}
+    assert json.loads(tools["crypto_market_regime"]("ETH")) == {
+        "data": {"label": "neutral"}, "answered_at": 1797900000, "cache_age_sec": 5}
     assert "Upstream" in json.loads(tools["crypto_event_risk"]())["error"]
     assert "JSON object" in json.loads(tools["call_data_feed"]("/v1/regime", "[1]"))["error"]
+
+
+@pytest.mark.parametrize("credentials", [{}, {"private_key": KEY}, {"token": "adt_test"}])
+def test_change_check_is_always_free(server, credentials):
+    server.replies = [reply(200, {"changed": None}), reply(404, {"error": "Not found"}), quote()]
+    check = {f.__name__: f for f in get_functions(DataDeskClient(**credentials))}["market_signal_changed"]
+    assert json.loads(check("regime", 1797900000)) == {"changed": None}
+    assert "unknown" in json.loads(check("regime", 1797900000))["error"]
+    assert "error" in json.loads(check("regime", 1797900000))
+    assert server.calls[0]["params"] == {"feed": "/v1/regime", "since": "1797900000"}
+    for call in server.calls:
+        assert not signed(call) and not {"X-Trial", "Authorization"} & set(call["headers"])
 
 
 def test_generic_call_accepts_any_parameter_name(server):

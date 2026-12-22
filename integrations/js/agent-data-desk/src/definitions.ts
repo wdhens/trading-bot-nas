@@ -36,7 +36,7 @@ function define<Shape extends z.ZodRawShape>(
 
 async function answer(client: DataDeskClient, path: string, params: Record<string, unknown> = {}) {
   const body = await client.get(path, params);
-  return { data: body.data, cache_age_sec: body.cache?.age_sec };
+  return { data: body.data, answered_at: body.timestamp, cache_age_sec: body.cache?.age_sec };
 }
 
 export const toolDefinitions: ToolDefinition[] = [
@@ -44,9 +44,24 @@ export const toolDefinitions: ToolDefinition[] = [
     "crypto_market_regime",
     "Check whether crypto market conditions favour taking risk before opening or resizing a position. Returns a " +
       "label (risk_on, risk_off, neutral, liquidity_stress, crowded_long or crowded_short) with a confidence, the " +
-      "reason and the evidence. Rule-based, not investment advice. Costs about $0.02.",
+      "reason and the evidence. Rule-based, not investment advice. Costs about $0.02. In a running agent, call the free " +
+      "market_signal_changed first and pay again only when it says true.",
     { coin: z.string().optional().describe("Ticker for one coin, such as ETH. Leave out for the whole market.") },
     (client, { coin }) => answer(client, "/v1/regime", { coin }),
+  ),
+  define(
+    "market_signal_changed",
+    "Check for free whether a market signal changed since your last paid answer, before paying for it again. Returns " +
+      "changed: true, false, or null when unknown. Null does not mean unchanged. It does not return the new state. It " +
+      "covers the regime of the whole market, the breadth of 12 large coins (signal), and BTC for crowding and " +
+      "funding, so it says nothing about an answer for another coin.",
+    {
+      signal: z
+        .enum(["regime", "signal", "crowding", "funding"])
+        .describe("The signal to check. Each one is the feed /v1/<signal>."),
+      since: z.number().int().describe("The answered_at value of your last paid answer, in unix seconds."),
+    },
+    (client, { signal, since }) => client.changed(`/v1/${signal}`, since),
   ),
   define(
     "crypto_event_risk",

@@ -10,7 +10,7 @@ const action = (name: string) => {
 };
 
 test("actions describe their parameters", () => {
-  assert.equal(plugin.actions?.length, 9);
+  assert.equal(plugin.actions?.length, 10);
   const [pool, chain, range] = action("LIQUIDITY_POOL_CHECK").parameters ?? [];
   assert.deepEqual([pool?.name, pool?.required, pool?.schema.type], ["pool", true, "string"]);
   assert.deepEqual([chain?.required, chain?.schema.enum], [false, ["base", "arbitrum"]]);

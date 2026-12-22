@@ -21,6 +21,7 @@ The action names are the tool names below in capitals, such as `TOKEN_RISK`.
 | Tool | What it answers | Price |
 |---|---|---|
 | `crypto_market_regime` | Do market conditions favour taking risk now? | $0.02 |
+| `market_signal_changed` | Did a market signal change since my last paid answer? | free |
 | `crypto_event_risk` | Which Fed decisions, option expiries or exploits matter? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 | `liquidity_pool_check` | Do this pool's fees cover the impermanent loss? | $0.02 |

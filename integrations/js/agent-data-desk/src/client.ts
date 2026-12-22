@@ -37,6 +37,8 @@ export interface Feed {
 
 export interface FeedAnswer {
   data: unknown;
+  /** When the server answered, in unix seconds. */
+  timestamp?: number;
   cache?: { age_sec?: number; stale?: boolean };
   [key: string]: unknown;
 }
@@ -115,6 +117,19 @@ export class DataDeskClient {
     if (reply.status === 200) return reply.body as FeedAnswer;
     throwIfBadQuery(reply);
     throw this.error(reply);
+  }
+
+  /**
+   * Check for free whether a market signal changed since `since` (unix seconds). Never pays. `changed` is true, false,
+   * or null when the server does not know. Covers /v1/regime, /v1/signal, /v1/crowding and /v1/funding without parameters.
+   */
+  async changed(path: string, since: number): Promise<{ changed: boolean | null; [key: string]: unknown }> {
+    const reply = await this.send("/v1/changed", { feed: path, since: Math.trunc(since) }, {});
+    if (reply.status === 404) {
+      throw new DataDeskError("The free change check is not available yet. Whether the signal changed is unknown.");
+    }
+    if (reply.status !== 200) throw this.error(reply);
+    return reply.body as { changed: boolean | null };
   }
 
   private async send(path: string, params: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> {
