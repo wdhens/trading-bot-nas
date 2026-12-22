@@ -91,7 +91,7 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {})):
+    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {})):
         s.setdefault(k, v)
     return s
 
@@ -379,7 +379,7 @@ def check_text(d):
 def check_buttons(d):
     rep = "rep-%s-%s" % (d.get("chain"), d.get("token"))
     rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
-        PAID and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") != "NO_CONTRACT") else []
+        PAID and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
                                 [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
@@ -570,7 +570,7 @@ def report_invoice(chat, chain, token):
                payload="rep:%s:%s" % (chain, token), provider_token="", currency="XTR", prices=[{"label": "Full report", "amount": REPORT_PRICE}])
 
 
-def report_text(v):
+def report_text(v, trade=None):
     a = v.get("answer") or {}
     sym = re.sub(r"[^A-Za-z0-9$_+-]", "", str(a.get("symbol") or ""))[:16]
     lines = ["Full report %s on %s: %s (confidence %s)" % (sym or "token", (v.get("query") or {}).get("chain"), a.get("decision"), a.get("confidence")),
@@ -581,8 +581,8 @@ def report_text(v):
     f = v.get("factors") or {}
     if f.get("pool_depth_usd") is not None:
         lines.append("Pool depth: about $%s" % format(int(f["pool_depth_usd"]), ","))
-    if f.get("trade_test"):
-        lines.append("Trade test: %s" % json.dumps(f["trade_test"])[:300])
+    if trade:
+        lines.append("Trade test: %s" % str(trade)[:300])
     if f.get("flags"):
         lines.append("Flags: %s" % ", ".join(str(x) for x in f["flags"])[:300])
     lines.append("")
@@ -591,27 +591,59 @@ def report_text(v):
     return "\n".join(lines)[:3900]
 
 
-def deliver_report(s, uid, chat, sp, t):
+REP_DONE = queue.Queue()   # outcomes of report orders; only the main loop touches the state
+_REP_BUSY = set()          # charges a worker is on right now (memory only)
+
+
+def deliver_report(order):
+    """Worker thread: gives the buyer the report or the Stars back. Never touches the state; the outcome goes to REP_DONE."""
+    charge, chat = order["charge"], order["chat"]
+    out = "refunded"
     try:
-        _, chain, token = (sp.get("invoice_payload") or "").split(":", 2)
+        _, chain, token = order["payload"].split(":", 2)
         req = urllib.request.Request(DESK + "/internal/tg-full?" + urllib.parse.urlencode({"token": token, "chain": chain}),
                                      headers={"User-Agent": "desk-telegram/1.0", "X-Desk-Key": REPORT_KEY})
         with urllib.request.urlopen(req, timeout=90) as r:
             v = json.loads(r.read().decode())
-        if not (v.get("answer") or {}).get("decision"):
-            raise ValueError("no verdict")
-        send(chat, report_text(v))
-        s["stats"]["reports"] = s["stats"].get("reports", 0) + 1
-        send(chat, "Want this kind of warning before it happens? /trial gives %d days of alerts free." % TRIAL_DAYS)
-    except Exception as e:  # noqa: BLE001 - we could not deliver, so give the Stars back
+        decision = (v.get("answer") or {}).get("decision")
+        if decision and decision != "INSUFFICIENT_DATA":
+            code, free = token_check(token, "tg-%s" % chat)
+            trade = free.get("trade") if code == 200 else None
+            if not send(chat, report_text(v, trade)).get("error"):
+                send(chat, "Want this kind of warning before it happens? /trial gives %d days of alerts free." % TRIAL_DAYS)
+                out = "delivered"
+            else:
+                why = "Telegram refused the report"
+        else:
+            why = "we could not read enough about this token to judge it"
+    except Exception as e:  # noqa: BLE001 - whatever failed, the buyer must not pay for nothing
+        why = "we could not read this token right now"
+    if out != "delivered":
         try:
-            api("refundStarPayment", user_id=int(uid), telegram_payment_charge_id=sp.get("telegram_payment_charge_id"))
-            send(chat, "We could not read this token right now, so your %d Stars were refunded." % REPORT_PRICE)
-            s["stats"]["refunds"] = s["stats"].get("refunds", 0) + 1
+            api("refundStarPayment", user_id=int(order["uid"]), telegram_payment_charge_id=charge)
+            send(chat, "Your %d Stars were refunded: %s." % (REPORT_PRICE, why))
         except Exception as e2:  # noqa: BLE001
-            send(chat, "We could not deliver the report and the refund failed. Write /paysupport.")
+            out = "refund_failed"
+            send(chat, "We could not deliver the report and the automatic refund failed. Write /paysupport.")
             if ADMIN:
-                send(ADMIN, "REFUND FAILED %s: %s / %s" % (sp.get("telegram_payment_charge_id"), str(e)[:80], str(e2)[:80]))
+                send(ADMIN, "REFUND FAILED %s: %s" % (charge, str(e2)[:120]))
+    REP_DONE.put((charge, out))
+
+
+def report_orders(s, t):
+    """Main loop: book finished orders, and (re)start open ones, e.g. after the bot was restarted between payment and delivery."""
+    while not REP_DONE.empty():
+        charge, out = REP_DONE.get()
+        _REP_BUSY.discard(charge)
+        k = {"delivered": "reports", "refunded": "refunds"}.get(out, "report_errors")
+        s["stats"][k] = s["stats"].get(k, 0) + 1
+        s["orders"].pop(charge, None)       # a failed refund is also closed: the admin was told and retrying would not help
+    for charge, o in list(s["orders"].items()):
+        if charge in _REP_BUSY or o.get("started", 0) > t - 600:
+            continue
+        o["started"] = t
+        _REP_BUSY.add(charge)
+        POOL.submit(deliver_report, dict(o, charge=charge))
 
 
 def handle_message(s, m, t=None):
@@ -630,10 +662,11 @@ def handle_message(s, m, t=None):
         if charge:
             u["charges"] = (u["charges"] + [charge])[-12:]
         s["stats"]["report_stars"] = s["stats"].get("report_stars", 0) + int(sp.get("total_amount", 0))
+        s["orders"][charge or "x%s" % t] = {"uid": uid, "chat": chat, "payload": sp["invoice_payload"], "t": t}   # open until delivered or refunded
         os.makedirs(DIR, exist_ok=True)
         with open(LEDGER_F, "a") as f:
             f.write(json.dumps({"t": t, "user": uid, "stars": sp.get("total_amount"), "charge": charge, "report": True}) + "\n")
-        POOL.submit(deliver_report, s, uid, chat, sp, t)
+        report_orders(s, t)
         return
     if sp:
         charge = sp.get("telegram_payment_charge_id")
@@ -782,6 +815,8 @@ def main():
         print("already running")
         return 0
     s = load()
+    for o in s["orders"].values():
+        o.pop("started", None)      # the bot was restarted: open orders are retried at once
     try:
         api("setMyCommands", commands=[{"command": c, "description": d} for c, d in (
             ("check", "Check a token: /check and its address"), ("watch", "Loan warnings for a wallet"), ("trial", "Alerts free for %d days" % TRIAL_DAYS),
@@ -809,6 +844,7 @@ def main():
                 watch_result(s, *DONE.get(), t)
             watch_schedule(s, t)
             free_channel_flush(s, t)
+            report_orders(s, t)
             lifecycle(s, t)
             save(s)
             write_status(s)

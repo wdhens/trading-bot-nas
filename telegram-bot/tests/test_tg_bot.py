@@ -50,29 +50,66 @@ class T(unittest.TestCase):
         tg.handle_message(s, self.msg("/start ref_8", uid=7), 3000)  # existing user can't be invited
         self.assertNotIn("ref", s["users"]["7"])
 
-    def test_report_purchase_flow(self):
+    def _report_env(self, verdict, send_error=False):
+        import io, json
+        class R(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        self.refunds = []
+        tg.urllib.request.urlopen = lambda req, timeout=0: R(json.dumps(verdict).encode())
+        tg.api = lambda m, **p: (self.refunds.append(p) or {}) if m == "refundStarPayment" else {}
+        tg.token_check = lambda token, who: (200, {"trade": "A test sale worked."})
+        tg.send = lambda chat, text, **kw: (self.sent.append((chat, text)) or ({"error": "blocked"} if send_error else {}))
+        while not tg.REP_DONE.empty(): tg.REP_DONE.get()
+
+    GOOD = {"answer": {"decision": "CAUTION", "confidence": 0.8, "reason": "x", "symbol": "AB"}, "query": {"chain": "base"},
+            "dimensions": {"contract": {"level": "low", "why": "ok"}}, "factors": {"pool_depth_usd": 12345}, "not_checked": ["holders"]}
+    ORDER = {"uid": "9", "chat": 9, "payload": "rep:base:0x" + "a" * 40, "t": 1000, "charge": "c1"}
+
+    def test_report_delivered(self):
+        self._report_env(self.GOOD)
+        tg.deliver_report(dict(self.ORDER))
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "delivered")); self.assertEqual(self.refunds, [])
+        self.assertIn("$12,345", self.sent[0][1]); self.assertIn("A test sale worked.", self.sent[0][1])
+
+    def test_report_refunded_when_telegram_refuses(self):
+        self._report_env(self.GOOD, send_error=True)
+        tg.deliver_report(dict(self.ORDER))
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded")); self.assertEqual(self.refunds[0]["telegram_payment_charge_id"], "c1")
+
+    def test_report_refunded_when_insufficient_data(self):
+        self._report_env({"answer": {"decision": "INSUFFICIENT_DATA"}})
+        tg.deliver_report(dict(self.ORDER))
+        self.assertEqual(tg.REP_DONE.get(), ("c1", "refunded")); self.assertEqual(len(self.refunds), 1)
+        d = {"decision": "INSUFFICIENT_DATA", "chain": "base", "token": "0x" + "a" * 40, "url": "u"}
+        self.assertNotIn("Full report", str(tg.check_buttons(d)))
+
+    def test_open_order_retried_after_restart_and_flow(self):
         s = tg.load(); calls = []
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
         tg.handle_message(s, self.msg("/start rep-base-0x" + "a" * 40, uid=9), 1000)
         inv = [p for m, p in calls if m == "sendInvoice"][0]
         self.assertEqual((inv["currency"], inv["prices"][0]["amount"], inv["provider_token"]), ("XTR", tg.REPORT_PRICE, ""))
-        tg.handle_message(s, self.msg("/start rep-base-bad;rm", uid=9), 1001)       # junk is never turned into an invoice
+        tg.handle_message(s, self.msg("/start rep-base-bad;rm", uid=9), 1001)
         self.assertEqual(len([1 for m, p in calls if m == "sendInvoice"]), 1)
         got = []
         class P:
             def submit(self, f, *a): got.append(a)
-        tg.POOL, old = P(), tg.POOL
+        old, tg.POOL = tg.POOL, P()
         try:
-            pay = {"invoice_payload": inv["payload"], "total_amount": 40, "telegram_payment_charge_id": "c1"}
+            pay = {"invoice_payload": inv["payload"], "total_amount": 40, "telegram_payment_charge_id": "c7"}
             tg.handle_message(s, self.msg(uid=9, successful_payment=pay), 1002)
-            tg.handle_message(s, self.msg(uid=9, successful_payment=pay), 1003)     # redelivered: delivered once
+            tg.handle_message(s, self.msg(uid=9, successful_payment=pay), 1003)   # redelivered: one order
+            self.assertEqual(len(got), 1); self.assertIn("c7", s["orders"])
+            tg._REP_BUSY.clear()                                                  # bot restarted before delivery
+            for o in s["orders"].values(): o.pop("started", None)
+            tg.report_orders(s, 1004)
+            self.assertEqual(len(got), 2)
+            tg._REP_BUSY.clear(); tg.REP_DONE.put(("c7", "delivered")); tg.report_orders(s, 1005)
+            self.assertEqual(s["orders"], {}); self.assertEqual(s["stats"]["reports"], 1)
         finally:
             tg.POOL = old
-        self.assertEqual(len(got), 1)
-        self.assertEqual(s["users"]["9"].get("paid_n", 0), 0)                       # a report is not a subscription
-        v = {"answer": {"decision": "CAUTION", "confidence": 0.8, "reason": "x", "symbol": "AB"}, "query": {"chain": "base"},
-             "dimensions": {"contract": {"level": "low", "why": "ok"}}, "factors": {"pool_depth_usd": 12345}, "not_checked": ["holders"]}
-        self.assertIn("$12,345", tg.report_text(v))
+        self.assertEqual(s["users"]["9"].get("paid_n", 0), 0)
 
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
