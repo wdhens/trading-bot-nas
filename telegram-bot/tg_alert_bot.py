@@ -35,7 +35,7 @@ CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
 ADMIN = os.environ.get("TG_ADMIN_ID", "")
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
 FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
-PAID = os.environ.get("TG_PAID", "0") == "1"   # no payment link exists until the owner approves charging; default off
+PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
 DIGEST_HOUR = 7  # UTC
