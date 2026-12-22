@@ -89,3 +89,8 @@ status, note and an optional clarifying question. Request text is data and is ne
 Daily loop (steps and guardrails in `requests-loop/LOOP.md`): `tools/request_loop.py fetch` (token, deterministic
 guardrail prefilter) -> local model triage with `requests-loop/TRIAGE_PROMPT.md` -> `tools/request_loop.py apply` ->
 safe fixes as a PR -> NAS auto-update. New feeds stay parked until the two-week slot rule allows one.
+
+## Pay with a browser wallet, and the wallet checkup (3.108.0)
+`/check/wallet` is a free Aave V3 checkup for people: POSTed address, nothing written to disk. `/check/pay.js` turns an existing
+x402 offer into a button: it reads the 402, asks the visitor's own wallet for one EIP-3009 signature (exact amount, one
+receiver, 5 minutes) and repeats the request. It refuses an offer above $0.10 or with another receiver or token.
