@@ -39,6 +39,7 @@ FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
 REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sides when an invited person starts a trial
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
+IGNORE = {x for x in ([os.environ.get("TG_ADMIN_ID", "")] + os.environ.get("TG_TEST_IDS", "").replace(" ", "").split(",")) if x}   # owner and test accounts: not counted as customers
 REPORT_PRICE = int(os.environ.get("TG_REPORT_STARS", "40"))   # one-off full token report, ~USD 0.52 to us; costs us about nothing per read
 REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
@@ -248,6 +249,11 @@ with open(os.path.abspath(__file__), "rb") as _f:
     _BUILD = hashlib.sha256(_f.read()).hexdigest()[:12]     # which version runs, compare with TG_SHA256 in pay_tick.py
 
 
+def cust(s):
+    """People who talked to the bot in private, without the owner and test accounts. Counts only; ids never leave the state file."""
+    return sum(1 for k in s["users"] if k not in IGNORE)
+
+
 def write_status(s, error=""):
     """What the owner can see from outside: is the bot alive, how much is it used. No ids, no addresses, no payments."""
     if not _ME:
@@ -259,6 +265,10 @@ def write_status(s, error=""):
     d = {"t": now(), "username": _ME.get("username"), "inline": bool(_ME.get("supports_inline_queries")), "groups": len(s["groups"]),
          "checks": st.get("checks", 0), "inline_checks": st.get("inline", 0), "chats": len(s["users"]),
          "build": _BUILD, "paid": PAID,
+         "customers": cust(s), "trials": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("trial")),
+         "subscribers": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n")),
+         "subscribers_active": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n") and active(u)),
+         "reports": st.get("reports", 0), "refunds": st.get("refunds", 0), "report_errors": st.get("report_errors", 0),
          "error": "conflict" if "onflict" in error else "error" if error else ""}
     with open(STATUS_F + ".tmp", "w") as f:
         json.dump(d, f)
@@ -563,6 +573,13 @@ WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stable
            "/stop  mute alerts\n/paysupport  payment help\n/terms\n\n%s")
 
 
+def uid_int(uid):
+    try:
+        return int(uid)
+    except ValueError:
+        return None
+
+
 def report_invoice(chat, chain, token):
     """One-off purchase in Stars: the full answer of our paid token verdict (reasons per dimension, liquidity, what was not checked)."""
     return api("sendInvoice", chat_id=chat, title="Full token report", description="Reasons for each of the four levels, liquidity in USD, trade test, "
@@ -627,16 +644,17 @@ def deliver_report(order):
             send(chat, "We could not deliver the report and the automatic refund failed. Write /paysupport.")
             if ADMIN:
                 send(ADMIN, "REFUND FAILED %s: %s" % (charge, str(e2)[:120]))
-    REP_DONE.put((charge, out))
+    REP_DONE.put((charge, out, str(order.get("uid"))))
 
 
 def report_orders(s, t):
     """Main loop: book finished orders, and (re)start open ones, e.g. after the bot was restarted between payment and delivery."""
     while not REP_DONE.empty():
-        charge, out = REP_DONE.get()
+        charge, out, who = REP_DONE.get()
         _REP_BUSY.discard(charge)
         k = {"delivered": "reports", "refunded": "refunds"}.get(out, "report_errors")
-        s["stats"][k] = s["stats"].get(k, 0) + 1
+        if who not in IGNORE:
+            s["stats"][k] = s["stats"].get(k, 0) + 1
         s["orders"].pop(charge, None)       # a failed refund is also closed: the admin was told and retrying would not help
     for charge, o in list(s["orders"].items()):
         if charge in _REP_BUSY or o.get("started", 0) > t - 600:
@@ -693,7 +711,9 @@ def handle_message(s, m, t=None):
     cmd = words[0].split("@")[0].lower() if words else ""
     if cmd == "/start" and len(words) > 1 and words[1].startswith("ref_") and not known and words[1][4:] != uid and words[1][4:] in s["users"]:
         u["ref"] = words[1][4:]   # counts only once the invited person starts the trial
-    if cmd == "/invite":
+    if cmd == "/myid" and chat == uid_int(uid):
+        send(chat, "Your Telegram id: %s" % uid)   # so the owner can be left out of the customer counts (TG_TEST_IDS)
+    elif cmd == "/invite":
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
     elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
         parts = words[1].split("-", 2)
