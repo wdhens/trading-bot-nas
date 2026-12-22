@@ -1,16 +1,16 @@
-# plugin-agent-data-desk
+# elizaos-plugin-agent-data-desk
 
 An elizaOS plugin that gives your agent crypto market regime, event risk, token and pool checks, European power
 prices and package vulnerabilities. You pay per call, and the first answers are free. Needs elizaOS 2.
 
 ```
-npm install plugin-agent-data-desk
+npm install elizaos-plugin-agent-data-desk
 ```
 
 ```ts
 export const character = {
   name: "Trader",
-  plugins: ["plugin-agent-data-desk"],
+  plugins: ["elizaos-plugin-agent-data-desk"],
 };
 ```
 

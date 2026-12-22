@@ -8,7 +8,7 @@ Ready-made tools that let an AI agent buy answers from the [data feeds](https://
 | CrewAI | [`crewai-agent-data-desk`](python/crewai-agent-data-desk) |
 | OpenAI Agents SDK, Pydantic AI, other Python | [`agent-data-desk`](python/agent-data-desk) (PyPI) |
 | Vercel AI SDK | [`agent-data-desk`](js/agent-data-desk) (npm) |
-| elizaOS 2 | [`plugin-agent-data-desk`](js/plugin-agent-data-desk) |
+| elizaOS 2 | [`elizaos-plugin-agent-data-desk`](js/elizaos-plugin-agent-data-desk) |
 
 The LangChain and CrewAI packages use the Python `agent-data-desk`. The elizaOS plugin uses the npm `agent-data-desk`.
 Both cores hold the same tools and the same payment rules, so change them together.
