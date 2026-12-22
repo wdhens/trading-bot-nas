@@ -41,4 +41,5 @@ cd js && npm install && npm test
 ## Release
 
 Set the same new version in every package (also `__version__` in `client.py` and `VERSION` in `client.ts`), merge, then
-run the "Publish framework packages" workflow by hand. [PUBLISHING.md](PUBLISHING.md) has the one-time setup.
+run the "Publish framework packages" workflow by hand, once for
+each target: `pypi-core` first, then `pypi-langchain`, `pypi-crewai` and `npm`. [PUBLISHING.md](PUBLISHING.md) has the one-time setup.
