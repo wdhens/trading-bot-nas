@@ -3,14 +3,23 @@
 ## PyPI
 
 1. Create an account on pypi.org and turn on two-factor sign-in.
-2. Under "Publishing", add a pending GitHub publisher for each of `agent-data-desk`, `langchain-agent-data-desk` and
-   `crewai-agent-data-desk`: owner `wdhens`, repository `trading-bot-nas`, workflow `publish-integrations.yml`,
-   environment `pypi`. No token is needed.
+2. Under "Publishing", add three pending GitHub publishers. Each has owner `wdhens`, repository `trading-bot-nas` and
+   workflow `publish-integrations.yml`. The project and environment differ, because PyPI refuses two pending publishers
+   with the same settings:
+
+   | Project | Environment |
+   |---|---|
+   | `agent-data-desk` | `pypi-core` |
+   | `langchain-agent-data-desk` | `pypi-langchain` |
+   | `crewai-agent-data-desk` | `pypi-crewai` |
+
+   No token is needed.
 
 ## npm
 
 1. Create an account on npmjs.com and turn on two-factor sign-in.
-2. Create a granular access token that may publish, and save it as the repository secret `NPM_TOKEN`.
+2. Create a granular access token with read and write access to all packages and "Bypass 2FA" on, and save it as the
+   repository secret `NPM_TOKEN`. npm stops direct publishing with such tokens in January 2027.
 3. After the first release, set up trusted publishing for both packages and delete the token.
 
 ## Listings, after the packages are live
