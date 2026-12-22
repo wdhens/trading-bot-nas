@@ -26,6 +26,21 @@ class Desk(unittest.TestCase):
         self.assertEqual(s["check"], {"new": 9})
         self.assertEqual(s["organic_calls"], 9)
 
+    def test_server_classification_wins(self):
+        st = {"version": "3.101.0", "external": {"organic": {"sales": 6, "verification_sales": 113, "paying_wallets": 5, "repeat_wallets": 1,
+                                                              "regular_buyers": 0, "wallets_short": {"w1": 3, "w2": 1}}}}
+        t = d.build(st, "2026-12-22")
+        self.assertIn("6 calls from 5 wallets", t)
+        self.assertIn("server's own classification", t)
+        self.assertIn("Regular buyers (paid on several different days): 0", t)
+
+    def test_old_server_split_not_trusted(self):
+        st = {"version": "3.93.0", "external": {"organic": {"sales": 13, "verification_sales": 106, "paying_wallets": 8},
+                                                "wallets_short": {"0xa1d1...1978": 5, "0xaaaa...bbbb": 1}}}
+        t = d.build(st, "2026-12-22")
+        self.assertNotIn("13 calls", t)
+        self.assertIn("1 calls from 1 wallets", t)
+
     def test_no_src_yet(self):
         self.assertIn("none yet", d.build({"version": "x", "external": {}}, "2026-12-22"))
 

@@ -33,13 +33,38 @@ def organic_split(ext: dict, known=KNOWN_VERIFIERS, check_min: int = CHECK_MIN) 
             "organic_repeat_wallets": sum(1 for n in org.values() if n >= 2), "check": check}
 
 
+def version_at_least(v, need=(3, 101, 0)) -> bool:
+    try:
+        return tuple(int(x) for x in str(v).split(".")[:3]) >= need
+    except ValueError:
+        return False
+
+
+def server_split(ext: dict):
+    """3.101.0+: /v1/stats external.organic is the server's own classification (single source). None on older servers."""
+    o = (ext or {}).get("organic")
+    if not isinstance(o, dict) or "sales" not in o:
+        return None
+    wallets = o.get("wallets_short") or {}
+    ver = o.get("verification_sales", 0)
+    return {"total_calls": o["sales"] + ver, "verifier_calls": ver, "verifier_wallets": o.get("sweep_wallets", 0),
+            "organic_calls": o["sales"], "organic_wallets": o.get("paying_wallets", 0),
+            "organic_repeat_wallets": o.get("repeat_wallets", 0), "regular": o.get("regular_buyers", 0),
+            "check": {w: n for w, n in wallets.items() if n >= CHECK_MIN}, "from_server": True}
+
+
 def build(stats: dict, today: str) -> str:
-    sp = organic_split(stats.get("external") or {})
+    ext = stats.get("external") or {}
+    # Older servers classify with an outdated tester list (they showed 13 calls from 8 wallets), so only trust the server's
+    # split from 3.101.0; before that use the local list, which is kept in step with the server.
+    sp = (server_split(ext) if version_at_least(stats.get("version")) else None) or organic_split(ext)
     out = ["# Desk report " + today, "",
-           "Pay server %s. Source: public /v1/stats. Verifiers = the %d known wallets in KNOWN_VERIFIERS; any other wallet counts as organic." % (stats.get("version"), len(KNOWN_VERIFIERS)), "",
+           "Pay server %s. Source: public /v1/stats. %s" % (stats.get("version"), "Split = the server's own classification (external.organic)." if sp.get("from_server") else "Split = local KNOWN_VERIFIERS fallback (server older than 3.101.0)."), "",
            "## Real use (organic)",
            "- Outside paid calls: %d, of which %d from %d verifier wallets." % (sp["total_calls"], sp["verifier_calls"], sp["verifier_wallets"]),
            "- Organic: %d calls from %d wallets (%d came back at least once)." % (sp["organic_calls"], sp["organic_wallets"], sp["organic_repeat_wallets"])]
+    if sp.get("from_server"):
+        out.append("- Regular buyers (paid on several different days): %d" % sp["regular"])
     out += ["- Possible repeat buyer, check: %s (%d calls)" % (w, n) for w, n in sorted(sp["check"].items(), key=lambda kv: -kv[1])]
     out.append("")
     src = stats.get("src_hits") or {}
