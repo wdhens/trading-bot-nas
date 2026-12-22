@@ -137,6 +137,25 @@ class Checker(unittest.TestCase):
         self.assertIn(">Avoid<", page)
         self.assertIn('content="index,follow"', page)
 
+    def test_pool_with_only_weak_economics_is_not_called_avoid(self):
+        def build(params):
+            return {"query": {"pool": "ETH-USDC", "chain": "base"}, "answer": {"subject": "pool", "symbol": "ETH-USDC", "decision": "AVOID",
+                    "confidence": .6, "reason": "r"}, "dimensions": {"contract": {"level": contract}, "economic": {"level": "unfavourable"}}}
+        m.build_verdict_query = build
+        for contract, label in (("elevated", "Fees may not cover the expected loss"), ("critical", ">Avoid<")):
+            m._CHECKER_STATE["results"] = {}
+            self.assertIn(label, self.get("/check/pool/base/ETH-USDC")[1].decode())
+
+    def test_delegated_wallet_is_not_a_token(self):
+        old = m._rpc_chain
+        m._rpc_chain = lambda *a: "0xEF0100" + "ab" * 20
+        try:
+            r = m.build_token_risk("base", A)
+        finally:
+            m._rpc_chain = old
+        self.assertEqual(r["flags"], ["no_contract_code"])
+        self.assertEqual(r["contract"]["eip7702_delegate"], "0x" + "ab" * 20)
+
     def test_crawlers_only_get_stored_results(self):
         m.build_verdict_query, calls = fake()
         u = "/check/token/base/" + A
