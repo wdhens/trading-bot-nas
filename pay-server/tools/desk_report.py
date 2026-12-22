@@ -15,15 +15,16 @@ import urllib.request
 BASE = "https://strawberryking.synology.me"
 
 
-# Known verifier wallets (other services checking us), short form as shown in /v1/stats. Confirmed by the X review of
-# 2026-12-22 (106 of 119 outside calls). A NEW wallet is never assumed to be a verifier: with >= CHECK_MIN calls it is
-# listed as "possible repeat buyer, check" so real repeat demand is not hidden.
-KNOWN_VERIFIERS = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xef15...266b"}
-CHECK_MIN = 5
+# Wallets that are not demand, short form as shown in /v1/stats. Keep in step with TESTER_SHORT / OWN_AGENT_SHORT in the
+# pay server. Test: the wallet's public x402scan page (/buyer/<address>) shows it paid 50+ different sellers.
+# A NEW wallet is never assumed to be a tester: with >= CHECK_MIN calls it is listed as "check".
+KNOWN_VERIFIERS = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3"}
+OWN_WALLETS = {"0xef15...266b"}
+CHECK_MIN = 3
 
 
 def organic_split(ext: dict, known=KNOWN_VERIFIERS, check_min: int = CHECK_MIN) -> dict:
-    wallets = ext.get("wallets_short") or {}
+    wallets = {w: n for w, n in (ext.get("wallets_short") or {}).items() if w not in OWN_WALLETS}
     ver = {w: n for w, n in wallets.items() if w in known}
     org = {w: n for w, n in wallets.items() if w not in known}
     check = {w: n for w, n in org.items() if n >= check_min}

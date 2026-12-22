@@ -32,6 +32,8 @@ def prefilter(rows):
     for r in rows:
         if r.get("status") not in ("open", "needs_info"):
             continue
+        if r.get("type") == "buyer":  # private contact details: never sent to a model, handled by hand
+            continue
         text = " ".join(str(r.get(k, "")) for k in ("want", "why", "source_hint"))
         if BAD.search(text):
             decided.append({"id": r["id"], "category": "reject", "group": "unsafe_request", "question": "",

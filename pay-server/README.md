@@ -39,6 +39,9 @@ Feed catalog (CC0) and dated sample answers: https://huggingface.co/datasets/age
 ## Channel source tags
 Add `?src=<tag>` (lower-case, max 24 chars: x, news, hf, ha, gh, dev, forum, dir, skill, plugin) to any public link. `/v1/stats` then shows `src_hits`: visits per tag and route as `[humans, bots]`. No IP or user data is stored.
 
+## Who counts as a buyer
+`/v1/stats` `external.organic` leaves out our own wallets and catalogue testers (wallets that pay many different sellers once; their public payment history is on x402scan). `regular_buyers` = wallets that paid on 3+ different days in the last 30 days: judge feeds on this, not on calls or payers. Buyers can identify themselves voluntarily with `POST /requests` `{"type": "buyer", "feed": ..., "want": ..., "contact": ...}`; those rows never appear in the public list and are never sent to a model.
+
 ## Free MCP endpoint
 `POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `nl_energy_cheapest_hours`, `crypto_event_risk`,
 `defi_regime`, `cve_known_exploited` and `paid_data_catalog` (lists the paid feeds with prices).
