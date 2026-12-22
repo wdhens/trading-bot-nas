@@ -18,7 +18,14 @@ Changed on 2026-12-22 after the first BNB Chain run (31 tokens, 22 caught, faile
     tokens are named in the result, next to the share caught without this step.
   - Sui: a coin counts when any pool is left, however small. Issuers who block buyers empty the pool, so none of 1,394 such coins with
     blocked wallets holds more than a few dollars, apart from bitcoin and dollar coins. The set proves that we read the block list right.
-The run also led to a fix: the sale is now tested again an hour and 20 blocks after the purchase.
+Changed on 2026-12-22 after the first Base run (18 of 37 caught, failed): real holders settle a label with up to 40 of them instead of the
+ten largest. The largest are often the makers: in most missed tokens about 8 insider wallets can sell and no ordinary buyer can. The
+server now asks earlier buyers itself (buyers_test). On the NAS they come from Alchemy; here a holder list of honeypot.is stands in.
+Final rules, fixed on 2026-12-22 after the first Ethereum run (22 of 29) and before the fresh sets of seed 200 for Base and Ethereum. Only
+those fresh sets decide; anything we miss there counts as missed, also when the label looks odd:
+  - a label is wrong when at least 80% of 5 or more holders can sell, or when 5 or more holders can move the token freely and only the pool
+    has no money (ordinary tokens in an abandoned pool). Nothing else takes a token out of the set.
+The first BNB run also led to a fix: the sale is now tested again an hour and 20 blocks after the purchase.
 """
 import argparse
 import json
@@ -32,31 +39,7 @@ import chain_accuracy as acc  # noqa: E402
 
 
 def caught(verdict, detail, frozen):
-    return verdict in ("cannot_buy", "cannot_sell") or (verdict in ("high_tax", "tiny_sales_only")) or bool(frozen)
-
-
-def holders_can_sell(m, chain, token):
-    """(tested, sold) for the ten largest ordinary holders, each selling 90% of what it has. Settles a label that contradicts us."""
-    s = m.TradeSim(token, chain)
-    pools = s.pools()
-    if not pools:
-        return 0, 0
-    p, pool_addresses = pools[0], {x["pool"] for x in pools}
-    router, tested, sold = s.at[m.SIM_ROUTER_KEY[p["venue"]]], 0, 0
-    for h in acc.get("https://api.honeypot.is/v1/TopHolders?address=%s&chainID=%d" % (token, acc.CHAIN_ID[chain])).get("holders") or []:
-        a, n = h["address"].lower(), int(int(h["balance"]) * 0.9)
-        if tested >= 10:
-            break
-        s.deadline = time.monotonic() + 25
-        if a in pool_addresses or m.is_burn_address(a) or not n or str(s.rpc("eth_getCode", [a, "latest"]) or "0x") != "0x":
-            continue
-        supply = m._sim_uint(s.run([{"calls": [s.call(token, "18160ddd")]}])[0]["calls"][0])
-        if supply and n > supply // 10:                  # the maker of the token, not an ordinary holder
-            continue
-        r = s.run([{"stateOverrides": {a: {"balance": hex(10 ** 20)}}, "calls": [
-            s.call(token, "095ea7b3" + m._addr_arg(router) + m._sim_u(m.SIM_UINT_MAX), frm=a), s.swap(p, token, s.at[p["quote"]], n, who=a)]}])[0]["calls"]
-        tested, sold = tested + 1, sold + int(m._sim_ok(r[1]))
-    return tested, sold
+    return verdict in ("cannot_buy", "cannot_sell") or (verdict in ("high_tax", "tiny_sales_only", "buyers_blocked")) or bool(frozen)
 
 
 def main():
@@ -77,11 +60,12 @@ def main():
         no_pool = a.chain != "sui" and verdict == "not_tested" and any(w in str(detail) for w in ("no pool", "holds under"))
         row = dict(t, ours=verdict, detail=detail, counts=not no_pool, caught=caught(verdict, detail, frozen))
         if row["counts"] and not row["caught"] and verdict == "sells" and a.chain in acc.CHAIN_ID:
-            try:
-                row["holders_tested"], row["holders_sold"] = holders_can_sell(m, a.chain, t["token"])
+            try:                                         # settles a label that contradicts us: do the holders an outside tool lists sell?
+                b = m.build_trade_sim(t["token"], None, "", a.chain).get("earlier_buyers") or {"tested": 0, "can_sell": 0}
+                row["holders_tested"], row["holders_sold"] = b["tested"], b["can_sell"]
             except Exception as e:  # noqa: BLE001
                 row["holders_error"] = str(e)[:80]
-            row["label_wrong"] = row.get("holders_tested", 0) >= 5 and row["holders_sold"] >= 0.8 * row["holders_tested"]
+            row["label_wrong"] = (row.get("holders_tested", 0) >= 5 and row["holders_sold"] >= 0.8 * row["holders_tested"]) or b.get("pool_pays_nothing", 0) >= 5
         rows.append(row)
         print(t["token"], verdict, detail, {k: v for k, v in row.items() if k.startswith(("holders", "label"))}, flush=True)
     for name, part in (("all", rows), ("new", [r for r in rows if not r.get("seen_before")])):

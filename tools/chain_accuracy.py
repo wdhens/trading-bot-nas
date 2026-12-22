@@ -65,8 +65,17 @@ def server():
     with open(os.path.join(ROOT, "latest.json")) as fh:
         rel = os.environ.get("PAY_RELEASE") or json.load(fh)["version"]
     sys.path.insert(0, os.path.join(ROOT, "releases", rel))
-    import nas_pay_server
-    return nas_pay_server
+    import nas_pay_server as m
+    if not m.ALCHEMY_API_KEY:                            # only the NAS has the key that lists the last buyers. For tests an outside holder list stands in
+        real = m.recent_buyers
+
+        def stand_in(chain, token, pool, n=100):
+            if CHAIN_ID.get(chain) in HONEYPOT_IS:
+                rows = get("https://api.honeypot.is/v1/TopHolders?address=%s&chainID=%d" % (token, CHAIN_ID[chain])).get("holders") or []
+                return [x["address"].lower() for x in rows]
+            return real(chain, token, pool, n)
+        m.recent_buyers = stand_in
+    return m
 
 
 def get(url):
@@ -214,6 +223,9 @@ def ours(m, chain, token):
         return "cannot_sell", r.get("sell_error")
     if (r.get("largest_sale_that_worked_pct") or 100) <= m.SIM_TINY_SALE_PCT:
         return "tiny_sales_only", r["largest_sale_that_worked_pct"]
+    share = m.sim_buyers_share(r)
+    if share is not None and share < m.SIM_BUYERS_BLOCKED:
+        return "buyers_blocked", "%d of %d earlier buyers can sell" % (r["earlier_buyers"]["can_sell"], r["earlier_buyers"]["tested"])
     worst = max(r.get("sell_tax_pct") or 0, r.get("buy_tax_pct") or 0, r.get("round_trip_loss_pct") or 0)
     return ("high_tax" if worst >= 50 else "sells"), worst
 
@@ -231,7 +243,7 @@ def judge(rows, known, chain=""):
     c = {"known": len(kt) >= 5 and all(k["ours"] == "sells" for k in kt),
          "coverage": bool(rows) and len(tested) >= 0.9 * len(rows),
          "confirmed": len(stop) < 5 or sum(ref(r) == "bad" for r in stop) >= 0.8 * len(stop),
-         "alarms": chain not in OTHER or sum(r["ours"] == "cannot_sell" and ref(r) != "bad" for r in rows) <= 0.02 * len(rows),
+         "alarms": chain not in OTHER or sum(r["ours"] in ("cannot_sell", "buyers_blocked") and ref(r) != "bad" for r in rows) <= 0.02 * len(rows),
          "missed": len(missed) <= max(1, 0.1 * len(bad))}
     return {"passed": all(c.values()) and len(rows) >= (60 if chain in OTHER else 100), "checks": c, "sample": len(rows), "tested": len(tested), "known_tested": len(kt),
             "cannot_sell": len(stop), "cannot_sell_confirmed": sum(ref(r) == "bad" for r in stop), "reference_bad": len(bad),

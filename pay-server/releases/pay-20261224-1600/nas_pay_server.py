@@ -225,7 +225,7 @@ _ALCHEMY_ENV = {"ethereum": "EVM_RPC_URL", "base": "BASE_RPC_URL", "arbitrum": "
                 "polygon": "POLYGON_RPC_URL", "optimism": "OP_RPC_URL", "avalanche": "AVAX_RPC_URL",
                 "bnb": "BNB_RPC_URL"}
 _ALCHEMY_CU = {"eth_call": 26, "eth_getStorageAt": 20, "eth_getLogs": 60, "eth_blockNumber": 10,
-               "eth_gasPrice": 20, "eth_feeHistory": 10, "eth_getCode": 20, "eth_chainId": 0}
+               "eth_gasPrice": 20, "eth_feeHistory": 10, "eth_getCode": 20, "eth_chainId": 0, "alchemy_getAssetTransfers": 150}
 _ALCH_USE: Dict[str, Any] = {"day": "", "cu": 0, "calls": 0, "skipped": 0}
 _ALCH_LOCK = threading.Lock()
 _KEY_RE = re.compile(r"(g\.alchemy\.com/v2/)[A-Za-z0-9_-]+")
@@ -4569,7 +4569,9 @@ def verdict_token_liquidity(chain: str, token: str) -> Optional[Dict[str, Any]]:
 #   4 (3.111.0) let the owner sell all its tokens, or take out its liquidity, before the buyer sells: what is left?
 # Tokens can try to detect a simulation, so the wallet is random per run and calls carry a gas price. Router and factory
 # addresses were read back from the contracts on 2026-12-22 (router.factory()). Uniswap v4 is not covered. Only public
-# RPCs are used, never the metered Alchemy key. TRADE_SIM=0 switches it off.
+# RPCs are used, except for one question per token to the metered Alchemy key: who bought it last? TRADE_SIM=0 switches it off.
+#   5 (3.119.0) let up to 40 wallets that really bought the token try to sell a little. On Base most traps we missed let a new buyer
+#     sell and block that wallet afterwards, so only the earlier buyers show it.
 # ─────────────────────────────────────────────────────────────
 TRADE_SIM = os.getenv("TRADE_SIM", "1") == "1"
 SIM_RPCS = {"base": ["https://base-rpc.publicnode.com", "https://mainnet.base.org"],
@@ -4642,6 +4644,8 @@ SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH unless the chain sets
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
 SIM_TAX_ELEVATED, SIM_TAX_CRITICAL = 10.0, 50.0   # percent; assumptions, like the other verdict thresholds
 SIM_SMALLER_SALES = (0.99, 0.5, 0.1, 0.01)      # tried in this order when selling the whole purchase is refused
+SIM_BUYERS, SIM_BUYERS_MIN = 40, 5               # earlier buyers who try to sell; below 5 of them we draw no conclusion
+SIM_BUYERS_BLOCKED, SIM_BUYERS_SOME = 0.5, 0.8   # fewer than half can sell: a trap; fewer than 80%: say so
 SIM_TINY_SALE_PCT = 10                           # when a purchase of about $20 can only leave in pieces this small, nobody can really sell
 SIM_DEADLINE_SEC = 25
 SIM_UINT_MAX = 2 ** 256 - 1
@@ -4890,6 +4894,57 @@ class TradeSim:
         return out
 
 
+def recent_buyers(chain: str, token: str, pool: str, n: int = 100) -> List[str]:
+    """Wallets that last got this token out of the pool, newest first. Free nodes only know the last hours, so ask Alchemy first."""
+    url, rows = _alchemy_url(chain), []
+    if url:
+        try:
+            rows = [t.get("to") for t in _rpc(url, "alchemy_getAssetTransfers", [{
+                "fromBlock": "0x0", "toBlock": "latest", "fromAddress": pool, "contractAddresses": [token], "category": ["erc20"],
+                "order": "desc", "excludeZeroValue": True, "maxCount": hex(n)}], timeout=8)["transfers"]]
+        except Exception as exc:  # noqa: BLE001
+            print("recent buyers {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
+    if not rows:
+        node = SIM_RPCS[chain][0]
+        head = int(_rpc(node, "eth_blockNumber", [], timeout=5), 16)
+        for span in (9000, 1500):
+            try:
+                logs = _rpc(node, "eth_getLogs", [{"address": token, "topics": [SIM_TRANSFER_TOPIC, "0x" + _addr_arg(pool)], "fromBlock": hex(head - span),
+                                                  "toBlock": "latest"}], timeout=8)
+                rows = ["0x" + x["topics"][2][-40:] for x in reversed(logs) if len(x.get("topics") or []) > 2][:n]
+                break
+            except Exception:  # noqa: BLE001
+                continue
+    return [a for a in dict.fromkeys(str(x or "").lower() for x in rows) if re.fullmatch(r"0x[0-9a-f]{40}", a)]
+
+
+def buyers_test(s: TradeSim, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
+    """Can the wallets that bought this token before still sell it? Each tries 1% of what it holds,
+    and never more than a twentieth of our own purchase: big holders selling one after the other would empty the pool, which proves nothing.
+    refused = neither a sale nor a plain transfer to the pool goes through. When only the sale fails, the token is free to move but this
+    pool has no money at its price: pool_pays_nothing."""
+    router, out = s.at[SIM_ROUTER_KEY[p["venue"]]], {"tested": 0, "can_sell": 0, "pool_pays_nothing": 0}
+    who = [a for a in recent_buyers(s.chain, s.token, p["pool"]) if a not in (p["pool"], router, s.token) and not is_burn_address(a)]
+    if not who:
+        return out
+    bal = [_sim_uint(c) for c in s.run([{"calls": [s.call(s.token, "70a08231" + _addr_arg(a)) for a in who]}])[0]["calls"]]
+    who = [(a, max(1, min(b // 100, amount // 20))) for a, b in zip(who, bal) if b >= 10 ** 4][:SIM_BUYERS]
+    for i in range(0, len(who), 20):
+        part = who[i:i + 20]
+        calls: List[Dict[str, str]] = []
+        for a, n in part:
+            calls += [s.call(s.token, "095ea7b3" + _addr_arg(router) + _sim_u(SIM_UINT_MAX), frm=a),
+                      s.swap(p, s.token, s.at[p["quote"]], n, who=a), s.call(s.token, "a9059cbb" + _addr_arg(p["pool"]) + _sim_u(n), frm=a)]
+        res = s.run([{"stateOverrides": {a: {"balance": hex(10 ** 20)} for a, _ in part}, "calls": calls}])[0]["calls"]
+        for k in range(len(part)):
+            sold, moved = _sim_ok(res[3 * k + 1]), _sim_ok(res[3 * k + 2])
+            if sold or not moved:
+                out["tested"], out["can_sell"] = out["tested"] + 1, out["can_sell"] + int(sold)
+            else:
+                out["pool_pays_nothing"] += 1
+    return out
+
+
 def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base") -> Dict[str, Any]:
     """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target)."""
     s = TradeSim(token, chain)
@@ -4965,6 +5020,11 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
     arrived = _sim_moved(r["sell"], s.token, to=p["pool"])
     out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / amount)), 2) if arrived else None
     out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / (usdc_in if p["quote"] == "usdc" else s.size)), 2)
+    try:
+        out["earlier_buyers"] = buyers_test(s, p, amount)
+    except Exception as exc:  # noqa: BLE001
+        print("buyers test {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
+        out["earlier_buyers"] = None
     if owner and not is_burn_address(owner) and not out.get("cooldown_after_buy"):
         try:
             out["owner_test"] = s.owner_test(p, amount, usdc_in, r["got"], owner, code_at or token)
@@ -5311,6 +5371,12 @@ def sim_worst_exit(sim: Dict[str, Any]) -> Tuple[Optional[float], str]:
     return min(ways) if ways else (None, "")
 
 
+def sim_buyers_share(sim: Optional[Dict[str, Any]]) -> Optional[float]:
+    """Share of earlier buyers who can still sell, or None when too few could be tested."""
+    b = (sim or {}).get("earlier_buyers") or {}
+    return b["can_sell"] / b["tested"] if (b.get("tested") or 0) >= SIM_BUYERS_MIN else None
+
+
 def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     """Trading level from a finished simulation. Pure."""
     where = "on {} ({})".format(sim.get("venue"), sim.get("size") or "0.005 ETH")
@@ -5328,6 +5394,14 @@ def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     cost = "buy tax {}, sell tax {}, buying and selling back costs {:.1f}%".format(
         *("unknown" if t is None else "{:g}%".format(t) for t in (bt, st)), loss)
     worst = max(bt or 0.0, st or 0.0, loss)
+    share = sim_buyers_share(sim)
+    if share is not None and share < SIM_BUYERS_SOME:
+        return _dim("critical" if share < SIM_BUYERS_BLOCKED or worst >= SIM_TAX_CRITICAL else "elevated",
+                    "a new buyer can sell {}, but in simulation only {} of {} earlier buyers can still sell; {}".format(
+                        where, sim["earlier_buyers"]["can_sell"], sim["earlier_buyers"]["tested"], cost))
+    b = sim.get("earlier_buyers") or {}
+    if share is None and not b.get("can_sell") and (b.get("pool_pays_nothing") or 0) >= SIM_BUYERS_MIN and worst < SIM_TAX_CRITICAL:
+        return _dim("elevated", "a sale {} only works right after a purchase, with the buyer's own money: the pool pays earlier buyers nothing at this price; {}".format(where, cost))
     if sim.get("largest_sale_that_worked_pct"):
         return _dim("critical" if worst >= SIM_TAX_CRITICAL or sim["largest_sale_that_worked_pct"] <= SIM_TINY_SALE_PCT else "elevated", "the whole purchase cannot be sold at once {}: a sale of {}% of it went through; {}".format(
             where, sim["largest_sale_that_worked_pct"], cost))
@@ -5366,6 +5440,7 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     out["owner_can_trap_buyers"] = (sim.get("owner_test") or {}).get("can_trap_buyers")
     out["sale_left_after_owner_exit_pct"] = sim_worst_exit(sim)[0]
     out["largest_sale_that_worked_pct"] = sim.get("largest_sale_that_worked_pct")
+    out["earlier_buyers"] = sim.get("earlier_buyers") if sim_buyers_share(sim) is not None else None
     if sim.get("purchase_refused_above"):
         out["purchase_refused_above"] = sim["purchase_refused_above"]
     fam = sim.get("family") or {}
@@ -5384,6 +5459,10 @@ def sim_sentence(tt: Optional[Dict[str, Any]]) -> str:
             "Trade test: in our simulation a real holder sells this token; the sale brings back {:.1f}% less than buying the same amount costs.".format(tt.get("round_trip_loss_pct") or 0.0)
     if not tt.get("sell_ok"):
         return "Trade test: in our simulation this token could be bought but not sold."
+    share = sim_buyers_share(tt)
+    if share is not None and share < SIM_BUYERS_SOME:
+        return "Trade test: a new buyer can sell this token in our simulation, but only {} of {} earlier buyers still can.".format(
+            tt["earlier_buyers"]["can_sell"], tt["earlier_buyers"]["tested"])
     if tt.get("largest_sale_that_worked_pct"):
         return "Trade test: in our simulation the whole purchase could not be sold at once; a sale of {}% of it went through.".format(tt["largest_sale_that_worked_pct"])
     trap = {True: " The owner can stop or tax your sale.", False: " The owner powers we tried did not block the sale."}
@@ -5572,6 +5651,22 @@ def build_verdict_pool(pool: str, chain: str = "", range_pct: Optional[float] = 
             "note": "Estimate from on-chain fee history and 30-day volatility, not advice. Historical fees and expected IL "
                     "are different things; the economic dimension is a forward estimate. Smart-contract risk of the DEX "
                     "itself is not rated."}
+
+
+NOT_SOLD = "Not for sale on "
+
+
+def only_where_tested(validate: Callable, chains: Optional[Tuple[str, ...]] = None) -> Callable:
+    """3.119.0: paid token answers only on chains where our check passed its accuracy test, for agents as for people. The refusal comes
+    before any charge and names the free check. chains = refuse only on these when they are closed (default: every closed chain)."""
+    def val(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
+        params, err = validate(query)
+        chain = (params or {}).get("chain")
+        if not params or "token" not in params or chain_tested(chain) or (chains and chain not in chains):
+            return params, err
+        return None, "{}{}: our token check has not passed its accuracy test there. Nothing is charged. Free check: {}/check/token/{}/{}".format(
+            NOT_SOLD, chain, PUBLIC_BASE_URL, chain, urllib.parse.quote(params["token"], safe=""))
+    return val
 
 
 def validate_verdict(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
@@ -8285,6 +8380,8 @@ def mcp_tool_check_token_or_pool(args: Dict) -> Dict:
     full = {"url": "{}{}?{}".format(PUBLIC_BASE_URL, path, urllib.parse.urlencode(params)),
             "price_usd": int(FEEDS_BY_PATH[path]["price"]) / 1e6,
             "adds": "reasons per dimension, factors, liquidity in USD, not_checked list, sources"}
+    if not is_pool and not chain_tested(params["chain"]):
+        full = {"available": False, "reason": "not sold on {}: our check has not passed its accuracy test there".format(params["chain"])}
     if not CHECKER_ENABLED:
         return {"available": False, "reason": "The free check is switched off", "full_answer": full}
     code, summ, why = checker_compute(params, getattr(_MCP_CTX, "ip", "") or "mcp")
@@ -12553,7 +12650,7 @@ FEEDS: List[Dict[str, Any]] = [
     # ── bundle ──
     {"path": "/v1/token-risk", "key": "token_risk", "ttl": 3600, "tier": "premium",
      "builder": lambda: build_token_risk("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
-     "validate": validate_token_risk, "qbuilder": build_token_risk_query,
+     "validate": only_where_tested(validate_token_risk, ("solana", "tron", "ton")), "qbuilder": build_token_risk_query,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token risk flags from chain state",
      "tags": ["token risk", "rug check", "honeypot flags", "token security", "contract owner"],
@@ -12562,7 +12659,7 @@ FEEDS: List[Dict[str, Any]] = [
                  "has_blacklist"], "ownership": {"renounced": False}, "answer": {"flag_count": 4}}},
     {"path": "/v1/verdict", "key": "verdict", "ttl": 900, "tier": "premium",
      "builder": lambda: build_verdict_token("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), "heavy": True,
-     "validate": validate_verdict, "qbuilder": build_verdict_query, "price_fn": verdict_price,
+     "validate": only_where_tested(validate_verdict), "qbuilder": build_verdict_query, "price_fn": verdict_price,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "optional_params": {},
      "title": "Token and pool verdict in four dimensions",
@@ -12575,7 +12672,7 @@ FEEDS: List[Dict[str, Any]] = [
                                 "economic": {"level": "n/a"}}}},
     {"path": "/v1/token-check", "key": "token_check", "ttl": 300, "tier": "premium", "heavy": True,
      "builder": lambda: build_token_check({"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"}),
-     "validate": validate_token_risk, "qbuilder": build_token_check,
+     "validate": only_where_tested(validate_token_risk), "qbuilder": build_token_check,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token quick check before a trade",
      "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
@@ -13009,7 +13106,7 @@ def _verdict_kind_validator(kind: str) -> Callable:
 VERDICT_ALIASES: List[Dict[str, Any]] = [
     {"path": "/v1/token-verdict", "key": "token_verdict", "ttl": 900, "tier": "premium", "heavy": True,
      "builder": lambda: build_verdict_token("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
-     "validate": _verdict_kind_validator("token"), "qbuilder": build_verdict_query,
+     "validate": only_where_tested(_verdict_kind_validator("token")), "qbuilder": build_verdict_query,
      "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Token risk verdict: avoid, caution or no red flags",
      "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
@@ -13768,7 +13865,7 @@ _TRACK_EXAMPLE = {"id": "trk_xxxxxxxxxxxxxxxxxxxxxxxx", "expires_utc": "2027-01-
 TRACK_ALIASES: List[Dict[str, Any]] = [
     dict(_TRACK_COMMON, **{"path": "/v1/token-track", "key": "token_track",
      "builder": lambda: build_track_preview({"chain": "base", "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"}),
-     "validate": _track_validator, "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
+     "validate": only_where_tested(_track_validator), "params": {"token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "chain": "base"},
      "title": "Track a token for 30 days: critical on-chain alerts and daily risk verdict",
      "tags": ["token alerts", "track token", "rug pull alert", "liquidity removed alert", "contract upgrade alert"],
      "description": "Pay once, 30 days of alerts on one EVM token: ?token=0x...&chain=base. Checked every 15 to 60 minutes for "
@@ -17733,6 +17830,9 @@ class Handler(BaseHTTPRequestHandler):
                                                                   keep_blank_values=True))
             if params and feed.get("price_fn"):  # per-question price (never below the cost of the feed it uses)
                 feed = dict(feed, price=feed["price_fn"](params))
+            if params is None and str(perr).startswith(NOT_SOLD):      # no price either: an agent must not sign a payment for this
+                self._send_json(422, {"error": perr, "charged": False, "free_check": perr.rsplit(" ", 1)[1]})
+                return
             if params is None:
                 if payload is None:
                     # No payment yet: answer with the 402 first so the price is always visible to scanners.
