@@ -208,5 +208,35 @@ class Page(unittest.TestCase):
         self.assertEqual((v["fall_pct"], v["partial"]), (9.0, True))
 
 
+
+
+class OnlySellWhereTested(unittest.TestCase):
+    """3.115.3: no buy button, and a plain warning, on chains where the check was not compared with outside tools."""
+
+    def page(self, chain, token):
+        s = {"key": "k", "subject": "token", "symbol": "T", "decision": "CAUTION", "confidence": 0.9, "reason": "r",
+             "dims": {"contract": "low"}, "trade": None, "query": {"token": token, "chain": chain}, "ts": 1797965394}
+        return m.checker_result_page(s), m.checker_json(s)
+
+    def test_page_and_json(self):
+        box = m.pay_box("/x", "0.02")[:30]
+        for chain in ("base", "ethereum", "arbitrum"):
+            html, d = self.page(chain, "0x" + "ab" * 20)
+            self.assertIn(box, html)
+            self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)
+            self.assertTrue(d["accuracy_tested"])
+        for chain, tok in (("solana", BONK), ("sui", "0x2::sui::SUI"), ("robinhood", "0x" + "ab" * 20), ("bnb", "0x" + "ab" * 20)):
+            html, d = self.page(chain, tok)
+            self.assertNotIn(box, html)
+            self.assertIn(m.CHECK_UNTESTED_NOTE, html)
+            self.assertFalse(d["accuracy_tested"])
+
+    def test_unconfirmed_findings_are_gone(self):
+        res = m.census_results()
+        self.assertEqual(len(res), 105)
+        for tok in ("0x0811fe73428ccada517116030e28817026de667a", "0xdc0120b6b088eefe1b178f880ae175b3ddfef72c"):
+            self.assertNotIn(m.checker_key("token", "base", tok), res)
+
+
 if __name__ == "__main__":
     unittest.main()

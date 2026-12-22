@@ -5511,6 +5511,10 @@ def verdict_price(params: Dict[str, str]) -> str:
 # and are not read. Sui: Cetus and Bluefin. A sale is NOT simulated on these chains; the answer says so.
 # ─────────────────────────────────────────────────────────────
 ALT_CHAINS = ("solana", "sui")
+# 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
+# it is untested, and the full report has no buy button. The Telegram bot has the same list (REPORT_CHAINS).
+CHECK_TESTED_CHAINS = ("base", "ethereum", "arbitrum")
+CHECK_UNTESTED_NOTE = "We have not yet compared our results on this chain with other tools, so treat this one as untested."
 SOLANA_RPCS = [u for u in dict.fromkeys([os.getenv("SOLANA_RPC_URL", ""), "https://solana-rpc.publicnode.com",
                                          "https://api.mainnet-beta.solana.com"]) if u]
 SOLANA_BATCH_RPC = "https://api.mainnet-beta.solana.com"     # publicnode refuses getMultipleAccounts without a token
@@ -5954,7 +5958,7 @@ def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
 
 # 3.114.0: findings of our own scan of Base (every Uniswap v2 pair, 2026-12-22), so that their pages exist before the first
 # visitor asks. Only tokens that could not be sold, cost 25% or more, or whose owner can hurt the buyer, with at least $1,000 of depth, all re-checked with this version. A visitor's
-# check replaces the row; crawlers get the dated row. JSON per line: token, symbol, decision, confidence, reason, levels, trade test, time.
+# check replaces the row; crawlers get the dated row. 3.115.3: CLANK and NOB left out, because outside tools did not confirm them. JSON per line: token, symbol, decision, confidence, reason, levels, trade test, time.
 CENSUS_FINDINGS = r"""
 ["0x00041b8f47180e947e670e7267c8cafd20325a09","NUERA","CAUTION",0.9,"contract: admin powers: active_owner; owner is a contract (multisig or timelock not identified); trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 4.8% of what it does now; buy tax 2%, sell tax 2%, buying and selling back costs 4.5%; liquidity: littl",["elevated","elevated","elevated"],[true,"Uniswap v2",true,true,2.0,2.0,4.49,null,4.8],1797965408]
 ["0x0026e5ac028b9509c7d848123d4aed8f6414a38e","HAMSTI","CAUTION",0.9,"contract: admin powers: active_owner, can_pause, has_blacklist; owner is a single wallet; trading: the token sells today, but the simulation shows its owner can stop or tax your sale (blacklist the buyer, pause all transfers); buy tax 0%, sell tax 0%, buying and selling back costs 0.6%; liquidity: t",["elevated","elevated","elevated"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,true,null],1797965623]
@@ -5962,7 +5966,6 @@ CENSUS_FINDINGS = r"""
 ["0x011c932394c3bdd0ac9ae08c8c54ecf6a3ec2339","DSNT","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 6% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,6.0],1797965420]
 ["0x03cafeb9b4aa1edc012bc40fe489d203b75de08f","DYNA","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner sells its tokens first, your sale brings in 0.6% of what it does now; buy tax 2%, sell tax 0%, buying and selling back costs 4.5%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,2.0,0.0,4.54,null,0.6],1797965434]
 ["0x05edf64ab05c6024a3715b9ab58660fad5ec1cd3","BEST","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 0% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,0.0],1797965463]
-["0x0811fe73428ccada517116030e28817026de667a","CLANK","AVOID",0.9,"trading: in simulation the token can be bought but not sold on Uniswap v2 (0.005 ETH): the token refused the transfer",["low","critical","low"],[true,"Uniswap v2",true,false,0.0,null,null,null,null],1797965394]
 ["0x08d426db68f92cf9327932a1cc561b525b7e3454","RTX","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 1% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,1.0],1797965489]
 ["0x0a3d02b6f24b8bade4ea5328d2f29de2b0b4d6c2","wNULLA","AVOID",0.9,"contract: owner-controlled trading switches (trading_switch, active_owner, can_mint) on a token with no vetted listing",["critical","elevated","elevated"],[true,"Uniswap v2",true,true,4.0,4.0,8.38,true,51.5],1797965403]
 ["0x0caf720d53d882ef0cc257f9c01f1ad540886800","RUVI","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 38.9% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,38.9],1797965480]
@@ -6051,7 +6054,6 @@ CENSUS_FINDINGS = r"""
 ["0xd27c288fd69f228e0c02f79e5ecadff962e05a2b","FIRE","AVOID",0.9,"contract: owner-controlled trading switches (trading_switch, active_owner, has_blacklist) on a token with no vetted listing",["critical","elevated","elevated"],[true,"Uniswap v2",true,true,5.0,5.0,10.27,null,34.1],1797965565]
 ["0xd51827754a56860f04acd1d2699b049b026a5925","GTY","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner sells its tokens first, your sale brings in 0.8% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%; liquidity: thin pool depth $3,184 (Uniswap v2)",["elevated","elevated","elevated"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,0.8],1797965513]
 ["0xd6bbb7ff49f3a8f33a7bf55a70c24ff9fae5b1c3","DEGEN","AVOID",0.9,"contract: owner-controlled trading switches (trading_switch, active_owner) on a token with no vetted listing",["critical","elevated","elevated"],[true,"Uniswap v2",true,true,10.0,30.0,37.31,null,null],1797965476]
-["0xdc0120b6b088eefe1b178f880ae175b3ddfef72c","NOB","AVOID",0.9,"trading: in simulation the token can be bought but not sold on Uniswap v2 (0.005 ETH): the token refused the transfer",["low","critical","elevated"],[true,"Uniswap v2",true,false,0.0,null,null,null,null],1797965622]
 ["0xde184c7228430cca03a4a5792234a6fc99728ef1","ZYPTO","CAUTION",0.9,"contract: admin powers: active_owner, can_mint; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 23.7% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%; liquidity: thin pool depth $10,973 (Un",["elevated","elevated","elevated"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,23.7],1797965426]
 ["0xe56a140da198d3f9fe8a851e6f035bfd949b4e38","b","CAUTION",0.9,"contract: admin powers: active_owner; owner is a contract (multisig or timelock not identified); trading: the token sells today, but if the owner sells its tokens first, your sale brings in 6.7% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%; liquidity: thin pool de",["elevated","elevated","elevated"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,6.7],1797965505]
 ["0xe8e9c4ff049e54053580f09326ac5ebd2c2921a3","UBA","AVOID",0.9,"trading: in simulation the token can be bought but not sold on Uniswap v2 (0.005 ETH): the token refused the transfer",["low","critical","elevated"],[true,"Uniswap v2",true,false,0.0,null,null,null,null],1797965530]
@@ -6244,7 +6246,7 @@ def checker_json(s: Dict[str, Any]) -> Dict[str, Any]:
     q, lab = s.get("query") or {}, CHECKER_LABEL[s["decision"]]
     chain = q.get("chain") or "base"
     return {"decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
-            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"],
+            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain in CHECK_TESTED_CHAINS,
             "url": _checker_url(s["subject"], chain, q.get("token") or q.get("pool"))}
 
 
@@ -6990,7 +6992,8 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
     else:
         title = checker_question_title(s, chain, name, short)
-    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div>{tt}<p>{expl}</p><p>{r}</p>{mint}'
+    tested = subj != "token" or chain in CHECK_TESTED_CHAINS
+    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div>{tt}<p>{expl}</p><p>{r}</p>{mint}{un}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
             '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
@@ -6999,9 +7002,9 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         tested=checker_tested_html(s), cl=e(chain_label(chain)),
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]),
         mint=checker_mint_note(s), tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
-        chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
+        un="" if tested else '<p class="amber">{}</p>'.format(e(CHECK_UNTESTED_NOTE)), chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05",
-        box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05"))
+        box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05") if tested else "<br>")
     desc = "{}. {}".format(lab, s["reason"])[:300]
     return _checker_page(title, desc, body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"), checker_jsonld(title, desc, url, s["ts"]))
 
@@ -7086,19 +7089,17 @@ def checker_question_title(s: Dict[str, Any], chain: str, name: str, short: str)
 
 
 def checker_mint_note(s: Dict[str, Any]) -> str:
-    """Plain words for the can_mint finding, so that Caution is not read as 'you cannot sell it'. Only when the reason names it."""
+    """Plain words for the can_mint finding. 'Often by design' is said only for the hand-picked names in COVERAGE_FINDINGS, and the
+    line about selling only where a simulated sale went through: on an unknown token the same power is a real risk."""
     if "can_mint" not in str(s.get("reason") or ""):
         return ""
-    who = ""
-    r = str(s.get("reason") or "")
-    if "owner is a single wallet" in r:
-        who = " The owner is a single wallet."
-    elif "owner is a contract" in r:
-        who = " The owner is a contract; we could not tell whether it is a multisig or a timelock."
-    sale = (s.get("trade") or {}).get("tested")
-    return ('<p><small>More of this token can be created by an address with minting rights. For many established tokens that is by design, '
-            'for example reward emissions or issuer-controlled supply.{}{} It is a point to know about, not a sign that the token cannot be sold.</small></p>').format(
-        who, " The sale test above is what we measured about selling." if sale else "")
+    q, tt = s.get("query") or {}, s.get("trade") or {}
+    txt = "More of this token can be created by an address with minting rights, which would dilute holders. We did not verify who holds that right."
+    if q.get("chain") == "base" and '["{}"'.format(q.get("token")) in COVERAGE_FINDINGS:
+        txt += " For many established tokens this is by design, for example reward emissions or issuer-controlled supply."
+    if tt.get("tested") and tt.get("sell_ok"):
+        txt += " This finding is about supply: the simulated sale above went through."
+    return "<p>{}</p>".format(html_escape(txt))
 
 
 def checker_tested_html(s: Dict[str, Any]) -> str:
@@ -17543,6 +17544,9 @@ class Handler(BaseHTTPRequestHandler):
             params, err = validate_verdict(checker_auto(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)))
             if not params or "pool" in params:
                 self._send_json(400, {"error": err or "token reports only"})
+                return
+            if (params.get("chain") or "base") not in CHECK_TESTED_CHAINS:
+                self._send_json(400, {"error": "no paid report on this chain yet"})
                 return
             try:
                 self._send_json(200, build_verdict_query(params))
