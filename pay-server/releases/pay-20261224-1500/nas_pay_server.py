@@ -4595,7 +4595,7 @@ SIM_VENUES = (("Uniswap v2", "v2_factory", "e6a43905", (None,)), ("Uniswap v3", 
 SIM_ROUTER_KEY = {"Uniswap v2": "v2_router", "Uniswap v3": "v3_router", "Aerodrome": "aero_router",
                   "Aerodrome Slipstream": "cl_router", "Aerodrome Slipstream 2": "cl2_router", "Aero": "cl3_router"}
 SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH: small, so price impact stays low in any pool worth trading
-SIM_HOUR_BLOCKS = {"base": 1800, "ethereum": 300, "arbitrum": 14400}
+SIM_LOG_BLOCKS = 49000                          # most blocks the free nodes search for logs in one read
 SIM_STILL_MOVES = 3                             # this many transactions in the last hour: the token trades somewhere, read or not
 SIM_DUST_USD = 25.0                             # under this a pool counts as emptied
 SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
@@ -5107,8 +5107,10 @@ class V4Sim(TradeSim):
 def recent_moves(s: TradeSim) -> List[str]:
     """Transactions of about the last hour that moved the token, newest first. Raises when the node does not answer."""
     head = int(s.rpc("eth_blockNumber", []), 16)
-    logs = s.rpc("eth_getLogs", [{"address": s.token, "topics": [SIM_TRANSFER_TOPIC],
-                                  "fromBlock": hex(head - SIM_HOUR_BLOCKS.get(s.chain, 1800)), "toBlock": hex(head)}])
+    # Block times change (Base went from 2 to 0.2 seconds), so the hour is measured, not assumed.
+    now, old = (int(s.rpc("eth_getBlockByNumber", [hex(n), False])["timestamp"], 16) for n in (head, head - 1000))
+    hour = min(SIM_LOG_BLOCKS, int(3600 * 1000 / max(1, now - old)))
+    logs = s.rpc("eth_getLogs", [{"address": s.token, "topics": [SIM_TRANSFER_TOPIC], "fromBlock": hex(head - hour), "toBlock": hex(head)}])
     return list(dict.fromkeys(str(x["transactionHash"]) for x in reversed(logs or [])))
 
 

@@ -88,8 +88,11 @@ class NoMarket(unittest.TestCase):
             def rpc(self, method, params):
                 if method == "eth_blockNumber":
                     return hex(50000)
+                if method == "eth_getBlockByNumber":          # 0.2 seconds per block, as on Base
+                    return {"timestamp": hex(10 ** 9 + int(params[0], 16) // 5)}
                 if logs is None:
                     raise RuntimeError("no answer")
+                NoMarket.asked = int(params[0]["toBlock"], 16) - int(params[0]["fromBlock"], 16)
                 return [{"transactionHash": "0x{:064x}".format(i)} for i in range(logs) for _ in range(2)]
         old, chains = m.TradeSim, m.V4_CHAINS
         m.TradeSim, m.V4_CHAINS = Fake, {}
@@ -102,6 +105,7 @@ class NoMarket(unittest.TestCase):
         r = self.run_with(2)
         self.assertTrue(r["pools_empty"])
         self.assertEqual(r["moves_last_hour"], 2)
+        self.assertEqual(self.asked, 18000)      # an hour of 0.2 second blocks
 
     def test_empty_but_moving_is_not_tested(self):
         r = self.run_with(9)
