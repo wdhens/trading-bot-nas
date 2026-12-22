@@ -41,6 +41,7 @@ REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sid
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
 IGNORE = {x for x in ([os.environ.get("TG_ADMIN_ID", "")] + os.environ.get("TG_TEST_IDS", "").replace(" ", "").split(",")) if x}   # owner and test accounts: not counted as customers
 REPORT_PRICE = int(os.environ.get("TG_REPORT_STARS", "40"))   # one-off full token report, ~USD 0.52 to us; costs us about nothing per read
+REPORT_CHAINS = ("base", "ethereum", "arbitrum")   # only where our check was compared with outside tools; same list as CHECK_TESTED_CHAINS on the server
 REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
@@ -382,6 +383,8 @@ def check_text(d):
         lines.append(why[:1].upper() + why[1:] + ".")
     if d["decision"] != "NO_CONTRACT":
         lines.append(d.get("trade") or "We did not simulate a sale of this token.")
+        if d.get("chain") not in REPORT_CHAINS:
+            lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
     lines.append("Automatic check, not advice and not a safety guarantee.")
     return "\n".join(lines)
 
@@ -389,7 +392,7 @@ def check_text(d):
 def check_buttons(d):
     rep = "rep-%s-%s" % (d.get("chain"), d.get("token"))
     rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
-        PAID and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
+        PAID and d.get("chain") in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
                                 [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
@@ -717,7 +720,7 @@ def handle_message(s, m, t=None):
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
     elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
         parts = words[1].split("-", 2)
-        if len(parts) == 3 and re.fullmatch(r"[a-z0-9]{3,12}", parts[1]) and re.fullmatch(r"[A-Za-z0-9]{8,64}", parts[2]):
+        if len(parts) == 3 and parts[1] in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9]{8,64}", parts[2]):
             try:
                 report_invoice(chat, parts[1], parts[2])
             except RuntimeError as e:
@@ -725,7 +728,7 @@ def handle_message(s, m, t=None):
                 if ADMIN:
                     send(ADMIN, "report invoice error: %s" % e)
         else:
-            send(chat, "That report link is not valid. Send /check and a token address.")
+            send(chat, "There is no full report for that link; we sell it on Base, Ethereum and Arbitrum. Send /check and a token address for the free check.")
     elif cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":
