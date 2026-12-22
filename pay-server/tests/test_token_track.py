@@ -1,6 +1,7 @@
 """Offline tests for /v1/token-track (3.98.0): read-before-charge, shared daily record, expiry, free status."""
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +13,7 @@ P = {"token": T, "chain": "base"}
 
 
 def verdict(decision="NO_MATERIAL_RED_FLAGS_DETECTED", contract="low", flags=()):
-    return {"answer": {"decision": decision, "confidence": 0.8},
+    return {"answer": {"decision": decision, "confidence": 0.8}, "query": dict(P),
             "dimensions": {"contract": {"level": contract}, "trading": {"level": "low"}},
             "factors": {"flags": list(flags)}, "liquidity": {"depth_usd": 1e6}, "not_checked": [], "as_of": 1}
 
@@ -22,11 +23,18 @@ class TokenTrack(unittest.TestCase):
         self.orig = m.build_verdict_token
         self.cur = verdict()
         m.build_verdict_token = lambda chain, token: self.cur
+        self.probe = {"token.impl": "0x" + "a" * 40, "token.owner": "0x" + "b" * 40, "token.paused": False, "token.supply": 1000, "liq": 1e5}
+        self.saved = {k: getattr(m, k) for k in ("track_probe", "track_watch_target", "_track_post", "TRACK_CONFIRM_SEC", "build_verdict_pool")}
+        m.track_probe = lambda chain, target, have=None: {k: v for k, v in self.probe.items() if have is None or k in have}
+        m.track_watch_target = lambda rec, data=None: {"contracts": [["token", rec.get("token")]], "liq": {"pool": "0xp", "sides": []}}
+        m.TRACK_CONFIRM_SEC = 0
         m.TRACK_PATH = os.path.join(m.DATA_DIR, "track-%s.json" % self._testMethodName)
         m._QCACHE.clear()
 
     def tearDown(self):
         m.build_verdict_token = self.orig
+        for k, v in self.saved.items():
+            setattr(m, k, v)
 
     def test_unreadable_refused_before_payment(self):
         for bad in (verdict("INSUFFICIENT_DATA"), verdict("AVOID", flags=["no_contract_code"])):
@@ -125,6 +133,148 @@ class TokenTrack(unittest.TestCase):
         self.assertTrue(f["no_credit"] and f["no_trial"])
         self.assertIn("/v1/token-track", m.PASS_EXCLUDE)
         self.assertIsNone(m._track_validator({"token": ["0x1"]})[0])
+        self.assertIsNone(m._pool_track_validator({"token": [T]})[0])
+        g = [x for x in m.FEEDS if x["path"] == "/v1/pool-track"][0]
+        self.assertEqual((int(g["price"]), g["no_credit"], "pool_track" in m.NO_TOKEN_KEYS), (1000000, True, True))
+
+    # ---- 3.104.0 critical alerts
+    def buy(self, p=P):
+        return m.track_after_paid(p, {"payer": "0x1"}, m.build_track_preview(p))
+
+    def test_alert_fires_once_and_shows_in_status(self):
+        out = self.buy()
+        self.assertNotIn("first_watch", out)
+        self.assertIn("contract_upgraded", out["alerts_cover"])
+        now, tid = int(time.time()), out["tracking"]["id"]
+        self.assertEqual(m.track_alert_once(now + 1000), 0)
+        self.probe.update({"token.impl": "0x" + "c" * 40, "token.paused": True, "liq": 3e4})
+        self.assertEqual(m.track_alert_once(now + 2000), 3)
+        self.assertEqual(m.track_alert_once(now + 3000), 0)
+        st = m.track_status(tid)[1]
+        self.assertEqual({a["kind"] for a in st["alerts"]}, {"contract_upgraded", "paused", "liquidity_drop"})
+        self.assertEqual(st["monitoring"]["checked_about_every_min"], 15)
+
+    def test_unreadable_never_alerts_and_keeps_old_value(self):
+        tid = self.buy()["tracking"]["id"]
+        now, good = int(time.time()), dict(self.probe)
+        self.probe = {k: None for k in good}
+        self.assertEqual(m.track_alert_once(now + 1000), 0)
+        self.assertEqual(m.track_status(tid)[1]["alerts"], [])
+        self.probe = dict(good, **{"token.owner": "0x" + "d" * 40})
+        self.assertEqual(m.track_alert_once(now + 2000), 1)
+
+    def test_unconfirmed_change_is_dropped_then_caught_later(self):
+        self.buy()
+        now, reads = int(time.time()), []
+        good, bad = dict(self.probe), dict(self.probe, **{"token.owner": "0x" + "d" * 40})
+        m.track_probe = lambda chain, target, have=None: reads.append(1) or (bad if len(reads) == 1 else good)
+        self.assertEqual(m.track_alert_once(now + 1000), 0)
+        m.track_probe = lambda chain, target, have=None: bad
+        self.assertEqual(m.track_alert_once(now + 2000), 1)
+
+    def test_depth_moved_to_another_pool_is_no_alert(self):
+        self.buy()
+        m.track_watch_target = lambda rec, data=None: {"contracts": [], "liq": {"pool": "0xq", "sides": []}}
+        m.track_probe = lambda chain, target, have=None: {"liq": 9e4 if target["liq"]["pool"] == "0xq" else 100.0}
+        now = int(time.time())
+        self.assertEqual(m.track_alert_once(now + 1000), 0)
+        self.assertEqual(m._load_json(m.TRACK_PATH)["tokens"]["base:" + T]["watch"]["target"]["liq"]["pool"], "0xq")
+
+    def test_detect_rules(self):
+        d = lambda old, new, hist=None: [(e["kind"], e["severity"]) for e in m.track_detect({"fields": old, "hist": hist or {}}, new, 100)]
+        self.assertEqual(d({"t.owner": "0x1"}, {"t.owner": m._ZERO_ADDR}), [("owner_changed", "notice")])
+        self.assertEqual(d({"t.owner": None}, {"t.owner": "0x1"}), [])
+        self.assertEqual(d({"t.peg": "ok"}, {"t.peg": "watch"}), [])
+        self.assertEqual(d({"t.peg": "ok"}, {"t.peg": "depeg"}), [("depeg", "critical")])
+        self.assertEqual(d({"t.supply": 100}, {"t.supply": 109}, {"t.supply": [[1, 100]]}), [])
+        self.assertEqual(d({"t.supply": 100}, {"t.supply": 111}, {"t.supply": [[1, 100]]}), [("large_mint", "critical")])
+        self.assertEqual(d({"liq": 4000}, {"liq": 0.0}, {"liq": [[1, 4000]]}), [])  # too small to judge
+        self.assertEqual(d({"liq": 9000}, {"liq": 0.0}, {"liq": [[1, 9000]]}), [("liquidity_drop", "critical")])
+
+    def test_real_probe_reads_and_cost(self):
+        calls = []
+
+        def rpc(url, method, params, timeout=8):
+            calls.append(method)
+            if method == "eth_getStorageAt":
+                return "0x" + ("0" * 24 + "a" * 40 if params[1] == m._PROXY_LEGACY_IMPL else "0" * 64)
+            if params[0]["data"].startswith("0x5c975abb"):
+                raise RuntimeError("execution reverted")
+            return "0x" + hex(12)[2:].rjust(64, "0")
+        orig, m._rpc = m._rpc, rpc
+        try:
+            r = self.saved["track_probe"]("robinhood", {"contracts": [["token", T]], "liq": None})
+            self.assertEqual((r["token.impl"], r["token.admin"], r["token.supply"], r["token.paused"]),
+                             ("0x" + "a" * 40, m._ZERO_ADDR, 12, None))
+            calls.clear()
+            self.saved["track_probe"]("robinhood", {"contracts": [["token", T]], "liq": None}, {k: v for k, v in r.items() if v is not None})
+            self.assertLessEqual(len(calls), 8)
+            m._rpc = lambda *a, **k: None  # an empty RPC answer is unread, not "slot is zero"
+            self.assertIsNone(self.saved["track_probe"]("robinhood", {"contracts": [["token", T]], "liq": None})["token.impl"])
+        finally:
+            m._rpc = orig
+
+    def test_pool_tracking_resolves_chain_and_daily_run(self):
+        pv = dict(verdict(), liquidity=None, pool_depth_usd=5e6, query={"pool": "ETH-USDC", "chain": "base"})
+        pv["answer"] = {"subject": "pool", "decision": "INSUFFICIENT_DATA", "confidence": .3}
+        pv["dimensions"] = {"contract": {"level": "low"}, "liquidity": {"level": "low"}, "economic": {"level": "unknown"}}
+        m.build_verdict_pool = lambda pool, chain="", rng=None: pv
+        q = m._pool_track_validator({"pool": ["eth-usdc"]})[0]
+        tid = self.buy(q)["tracking"]["id"]
+        st = m.track_status(tid)[1]
+        self.assertEqual((st["pool"], st["chain"], st["current"]["liquidity_usd"]), ("ETH-USDC", "base", 5e6))
+        self.assertEqual(m.track_run_once(int(time.time()) + 90000), 1)
+        pv["dimensions"]["liquidity"] = {"level": "unknown"}
+        with self.assertRaises(m.TrackRefused):
+            m.build_track_preview(q)
+
+    def test_notify_delivery_retry_and_other_buyer_window(self):
+        tid = self.buy()["tracking"]["id"]
+        got, ok = [], [True]
+        m._track_post = lambda url, payload, key: ok[0] and (got.append(payload) or True)
+        self.assertEqual(m.track_notify_set({"id": tid, "notify_url": "https://hook.example.com/x"})[0], 200)
+        self.assertTrue(got.pop()["test"])
+        now = int(time.time())
+        self.probe["token.paused"] = True
+        m.track_alert_once(now + 1000)
+        ok[0] = False
+        self.assertEqual(m.track_deliver_once(now + 1001), 0)
+        ok[0] = True
+        self.assertEqual(m.track_deliver_once(now + 1002), 0)  # waits before retrying
+        self.assertEqual(m.track_deliver_once(now + 1200), 1)
+        self.assertEqual(m.track_deliver_once(now + 9999), 0)
+        self.assertIn("paused", got[0]["text"])
+        self.assertNotIn(tid, str(got))
+        self.assertNotIn("/x", str(m.track_status(tid)[1]["notify"]))
+        self.assertEqual(m.track_notify_set({"id": tid, "notify_url": ""})[1]["notify"], "off")
+        ok[0] = False
+        self.assertEqual(m.track_notify_set({"id": tid, "notify_url": "https://hook.example.com/x"})[0], 422)
+        self.assertFalse(m.track_status(tid)[1]["notify"]["on"])
+        self.assertEqual(m.track_notify_set({"id": "trk_" + "a" * 24, "notify_url": "https://a.example.com"})[0], 404)
+
+    def test_notify_changes_limited(self):
+        tid = self.buy()["tracking"]["id"]
+        m._track_post = lambda *a: True
+        codes = [m.track_notify_set({"id": tid, "notify_url": "https://hook.example.com/"})[0] for _ in range(6)]
+        self.assertEqual(codes, [200] * 5 + [429])
+
+    def test_notify_address_rules(self):
+        for bad in ("http://a.com/", "https://127.0.0.1/", "https://[::1]/", "https://2130706433/", "https://localhost/", "https://a.com:8443/",
+                    "https://u:p@a.com/", "https://a.com@10.0.0.1/", "https://a.com/\r\nX: 1", "https://a.com\\@b.com/", "ftp://a.com", None, "https://0x7f.1/"):
+            self.assertTrue(m.track_notify_url_ok(bad), bad)
+        self.assertEqual(m.track_notify_url_ok("https://discord.com/api/webhooks/1/abc?wait=true"), "")
+        orig, own = m.socket.getaddrinfo, m._own_ips
+        m._own_ips = lambda: {"93.184.216.34"}
+        try:
+            for ips in (["127.0.0.1"], ["192.168.0.90"], ["10.0.0.1"], ["169.254.169.254"], ["100.64.0.1"], ["0.0.0.0"], ["224.0.0.1"],
+                        ["93.184.216.34"], ["8.8.8.8", "192.168.0.1"], []):
+                m.socket.getaddrinfo = lambda *a, _i=ips: [(2, 1, 6, "", (x, 443)) for x in _i]
+                with self.assertRaises(RuntimeError):
+                    m.track_public_ip("evil.example.com")
+            m.socket.getaddrinfo = lambda *a: [(2, 1, 6, "", ("8.8.8.8", 443))]
+            self.assertEqual(m.track_public_ip("ok.example.com"), "8.8.8.8")
+        finally:
+            m.socket.getaddrinfo, m._own_ips = orig, own
 
 
 if __name__ == "__main__":
