@@ -1,6 +1,6 @@
 ---
 name: agent-data-desk
-description: Use when an agent needs small, compact, licence-clear data answers (DeFi/crypto regime, Dutch and EU power prices, security advisories) from Agent Data Desk via x402 micro-payments.
+description: Use when an agent needs small, compact, licence-clear data answers (token and liquidity pool risk checks, DeFi/crypto regime, Dutch and EU power prices, security advisories) from Agent Data Desk via x402 micro-payments.
 ---
 # Agent Data Desk
 
@@ -23,6 +23,7 @@ Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON t
 - DeFi and crypto state: `/v1/regime`, `/v1/defi`, `/v1/yields`, `/v1/stablecoins`, `/v1/funding`
 - Dutch and EU power: `/v1/nl-energy`, `/v1/eu-energy`
 - Crypto risk and events: `/v1/event-risk`, `/v1/crowding`, `/v1/funding-arb`, `/v1/token-risk`
+- Before buying a token or entering a liquidity pool: check for free first at `/check/token/<chain>/<0x address>` or `/check/pool/<chain>/<ETH-USDC>` (a web page) or with the MCP tool `check_token_or_pool` (use it only if `tools/list` shows it). Paid JSON: `/v1/token-check?token=0x...&chain=base` ($0.005, short, before every trade), `/v1/token-verdict` ($0.02, four dimensions with reasons), `/v1/pool-verdict?pool=ETH-USDC` ($0.05, fees against impermanent loss plus both tokens). Watching a position: `/v1/token-track`, `/v1/pool-track` ($1 for 30 days). None of these simulates a buy or sell, and none ever says "safe"
 - Security: `/v1/cve-risk?cve=...`, `/v1/package-risk?ecosystem=npm&name=...&version=...`, `/v1/security-changes`
 
 Unpaid or invalid requests are refused before payment, and upstream failures are not charged. Questions or missing data: `POST /requests` (free).
