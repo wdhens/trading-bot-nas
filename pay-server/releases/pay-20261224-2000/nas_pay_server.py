@@ -6383,7 +6383,7 @@ class StoppedFeed(RuntimeError):
 
 def stop_reason(path: str, query: Any = None) -> Optional[Tuple[int, str]]:
     """(HTTP status, text) when this answer may not go to anyone else, else None."""
-    if path in STOPPED or path == "/v1/as-of" and "feedtape" in str((query or {}).get("source") or ""):
+    if path in STOPPED or path == "/v1/as-of" and "feedtape" in str((query or {}).get("source") or "").lower():
         return 410, STOP_NOTE
     if path in PAUSED:
         return 503, PAUSE_NOTE
@@ -19147,6 +19147,10 @@ class Handler(BaseHTTPRequestHandler):
         if feed.get("validate"):  # query feeds: a bad query is answered before any charge
             params, perr = feed["validate"](urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
                                                                   keep_blank_values=True))
+            stop = stop_reason(feed["path"], params) if params is not None else None      # as the feed itself reads the question
+            if stop:
+                self._send_json(stop[0], {"error": stop[1], "charged": False, "feeds": PUBLIC_BASE_URL + "/v1/feeds"})
+                return
             if params and feed.get("price_fn"):  # per-question price (never below the cost of the feed it uses)
                 feed = dict(feed, price=feed["price_fn"](params))
             if params is None and str(perr).startswith(NOT_SOLD):      # no price either: an agent must not sign a payment for this

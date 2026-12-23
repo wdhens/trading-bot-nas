@@ -66,9 +66,16 @@ class StopList(unittest.TestCase):
                 self.refused(p, want, data=b"{}")
                 for h in ({"X-Trial": "1"}, {"Authorization": "Bearer adt_x"}, {"X-Bridge-Token": "x"}, {"PAYMENT-SIGNATURE": "e30="}, {"X-PAYMENT": "e30="}):
                     self.refused(p, want, headers=h)
-            for p in ("/v1/defi?protocol=aave", "/v1/signal?coin=ETH", "/v1/regime?coin=ETH", "/v1/as-of?source=feedtape&at=2026-12-20"):
+            for p in ("/v1/defi?protocol=aave", "/v1/signal?coin=ETH", "/v1/regime?coin=ETH", "/v1/as-of?source=feedtape&at=2026-12-20",
+                      "/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=FeedTape&at=2026-12-20&trial=1"):
                 self.assertIn(self.get(p)[0], (410, 503), p)
             self.assertEqual(self.get("/stablecoin-watch")[0], 503)
+
+    def test_second_door_after_the_question_is_read(self):
+        """Even when the first check misses a spelling, the feed's own reading of the question is checked before a price."""
+        with mock.patch.object(m.Handler, "_stopped", lambda self: False):
+            for p in ("/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=%20feedtape&at=2026-12-20", "/v1/defi?protocol=AAVE", "/v1/yields?", "/v1/stablecoins"):
+                self.refused(p, 410)
 
     def test_inner_doors(self):
         for f, params in [(m.FEEDS_BY_PATH[p], None) for p in GONE + sorted(m.PAUSED)] + [
