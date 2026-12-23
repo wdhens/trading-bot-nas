@@ -4476,11 +4476,12 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
         expected += 1
         read += 1 if owner_kind else 0
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
+    dims = with_pool_age(chain, dims, recognized, liq)
     decision, why = verdict_decide(dims, recognized)
     return {"decision": decision, "confidence": round(0.9 * read / expected, 2) if expected else 0.0, "reason": why,
             "dimensions": dims, "recognized_protocol_reserve": recognized,
             "factors": {"flags": flags, "reserve_flags": (reserve or {}).get("reserve_flags"), "owner_kind": owner_kind,
-                        "trade_test": sim_brief(sim),
+                        "trade_test": sim_brief(sim), "pool_money_newer_than": money_newer_than(chain, liq.get("money_age")) if liq else None,
                         "pool_depth_usd": (liq or {}).get("depth_usd"), "peg_label": ((peg or {}).get("answer") or {}).get("label")}}
 
 
@@ -4809,6 +4810,172 @@ class TradeSim:
         return out
 
 
+# ─────────────────────────────────────────────────────────────
+# 3.115.5 AGE OF THE POOL'S MONEY. Most frauds block no sale: the maker takes the money out of the pool within hours. So a token
+# never gets "no material red flags" when the money in its best pool came in less than an hour ago, or when we cannot read that.
+# Three ways to read it: ask an old block for the balance (nodes that keep old state), take the balance of now and undo the
+# transfers of the last hour (nodes that only keep events), or whether the pool was in use at that time (Solana, Sui).
+# ─────────────────────────────────────────────────────────────
+POOL_AGE_NEW = 0.10                              # under 10% of today's money an hour (or a day) ago = it came in since
+POOL_AGE_MEASURED = {"base": "in our count of 888 such new pools on Base, 881 were emptied within a day"}      # only there it is a critical finding
+POOL_AGE_NOTHING = {"hour_ago": None, "day_ago": None, "token_day_ago": None}
+
+
+def _seconds_per_block(ask: Callable[[str, List], Any]) -> Tuple[int, float]:
+    """(newest block, seconds per block). Measured every time: Base went from 2 to 0.2 seconds."""
+    head = ask("eth_getBlockByNumber", ["latest", False])
+    n, ts = int(head["number"], 16), int(head["timestamp"], 16)
+    return n, (ts - int(ask("eth_getBlockByNumber", [hex(max(1, n - 2000)), False])["timestamp"], 16)) / 2000.0
+
+
+def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Share of today's pool money that was there an hour and a day ago (None = could not be read), and whether the token existed a day ago."""
+    pools = [p for p in pools if p["quote_usd"] > 0 and re.fullmatch(r"0x[0-9a-f]{40}", str(p["pool"]))][:6]
+    if not pools:
+        return None
+    n, step = _seconds_per_block(s.rpc)
+    calls = [s.call(s.at["weth"], "18160ddd"), s.call(s.token, "18160ddd")] + [s.call(s.at[p["quote"]], "70a08231" + _addr_arg(p["pool"])) for p in pools]
+
+    def read(at: str) -> Optional[List[int]]:
+        try:
+            v = [_sim_uint(c) for c in s.run([{"calls": calls}], at)[0]["calls"]]
+        except Exception:  # noqa: BLE001 - many free nodes keep no old state
+            return None
+        return v if v[0] else None                   # an old block without any wrapped coin is a node without that state, not an empty pool
+    now = read(hex(n))
+    if not now or step <= 0:
+        return None
+    out: Dict[str, Any] = dict(POOL_AGE_NOTHING)
+    for key, sec in (("hour_ago", 3600), ("day_ago", 86400)):
+        old = read(hex(max(1, n - int(sec / step))))
+        if old:
+            total = sum(p["quote_usd"] for p in pools)
+            out[key] = round(sum(p["quote_usd"] * min(1.0, o / float(v)) for p, o, v in zip(pools, old[2:], now[2:]) if v) / total, 3)
+            if key == "day_ago":
+                out["token_day_ago"] = old[1] > 0
+    if out["hour_ago"] is not None and out["hour_ago"] < POOL_AGE_NEW and out["day_ago"] is not None:
+        out["day_ago"] = min(out["day_ago"], out["hour_ago"])
+    return out
+
+
+def pool_age_from_nodes(chain: str, pool: str, quote: str) -> Optional[Dict[str, Any]]:
+    """The same with plain questions to every node we know: the balance an hour ago, or else today's balance without the transfers of the
+    last hour. "latest" and not a block number for today: behind one address stand nodes that differ by a few blocks."""
+    urls = list(dict.fromkeys(list(SIM_RPCS.get(chain, [])) + list(LEND_RPCS.get(chain, []))))
+    for url in urls:
+        try:
+            n, step = _seconds_per_block(lambda m, p: _rpc(url, m, p, timeout=6))
+            if step <= 0:
+                continue
+            old = max(1, n - int(3600 / step))
+
+            def word(data: str, at: str) -> int:
+                return int(_rpc(url, "eth_call", [{"to": quote, "data": "0x" + data}, at], timeout=6) or "0x0", 16)
+            bal = word("70a08231" + _addr_arg(pool), "latest")
+            if not bal:
+                return None
+            try:
+                was = word("70a08231" + _addr_arg(pool), hex(old)) if word("18160ddd", hex(old)) else None
+            except Exception:  # noqa: BLE001 - no old state here
+                was = None
+            if was is None:
+                was = bal
+                for sign, topics in ((-1, [SIM_TRANSFER_TOPIC, None, "0x" + _addr_arg(pool)]), (1, [SIM_TRANSFER_TOPIC, "0x" + _addr_arg(pool)])):
+                    logs = _rpc(url, "eth_getLogs", [{"address": quote, "topics": topics, "fromBlock": hex(old + 1), "toBlock": "latest"}], timeout=12)
+                    if not isinstance(logs, list):
+                        raise RuntimeError("no list of events")
+                    was += sign * sum(int(str(x.get("data") or "0x0"), 16) for x in logs)
+            return dict(POOL_AGE_NOTHING, hour_ago=round(max(0.0, min(1.0, was / float(bal))), 3))
+        except Exception:  # noqa: BLE001 - try the next node
+            continue
+    return None
+
+
+_SOL_MARK: Dict[int, Tuple[float, str]] = {}      # seconds back -> (read at, a transaction of that moment)
+
+
+def _sol_mark(back: int) -> str:
+    """Any transaction from just over `back` seconds ago. "What did this pool do before it?" is then one question, however busy the pool is."""
+    got = _SOL_MARK.get(back)
+    if got and time.time() - got[0] < 600:
+        return got[1]
+
+    def block(slot: int) -> Dict[str, Any]:
+        last: Optional[Exception] = None
+        for k in range(5):                               # some slots have no block
+            try:
+                b = _sol_rpc("getBlock", [slot - k, {"transactionDetails": "signatures", "rewards": False, "maxSupportedTransactionVersion": 0}])
+                if b and b.get("signatures") and b.get("blockTime"):
+                    return b
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+        raise RuntimeError("no Solana block: {}".format(str(last)[:100]))
+    now = int(_sol_rpc("getSlot", []))
+    slot, step = now - 5000, 0.0
+    for _ in range(4):
+        b = block(slot)
+        age = time.time() - b["blockTime"]
+        if back <= age <= back * 1.25:
+            _SOL_MARK[back] = (time.time(), b["signatures"][0])
+            return b["signatures"][0]
+        step = age / float(now - slot)                   # seconds per slot, measured over the way so far
+        slot = now - int(back * 1.1 / step)
+    raise RuntimeError("no Solana block of the right age")
+
+
+def alt_pool_age(chain: str, pool: str) -> Optional[Dict[str, Any]]:
+    """Solana and Sui: was the pool in use an hour and a day ago. Money that was added to an older pool is not seen this way."""
+    if chain == "sui":
+        rows = ((_sui_gql("query($p:SuiAddress!){transactions(first:1,filter:{affectedObject:$p}){nodes{effects{timestamp}}}}", {"p": pool})
+                 .get("transactions") or {}).get("nodes") or [])
+        if not rows:
+            return None
+        age = time.time() - calendar.timegm(time.strptime(rows[0]["effects"]["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+        return dict(POOL_AGE_NOTHING, hour_ago=0.0 if age < 3600 else 1.0, day_ago=0.0 if age < 86400 else 1.0)
+    if _sol_rpc("getSignaturesForAddress", [pool, {"limit": 1, "before": _sol_mark(3600)}]):
+        return dict(POOL_AGE_NOTHING, hour_ago=1.0)
+    # Nothing before that moment: a new pool, or one that slept longer than a free node remembers. This node has the whole history.
+    rows = _rpc(SOLANA_BATCH_RPC, "getSignaturesForAddress", [pool, {"limit": 1, "before": _sol_mark(3600)}], timeout=8)
+    if not isinstance(rows, list):
+        return None
+    return dict(POOL_AGE_NOTHING, hour_ago=1.0 if rows else 0.0)
+
+
+def pool_age_level(chain: str, a: Optional[Dict[str, Any]]) -> Tuple[Optional[str], str]:
+    """(level or None, why). "unknown" when the last hour could not be read. Pure."""
+    a = a or {}
+    if a.get("hour_ago") is None:
+        return "unknown", "we could not read how long the money has been in this pool; new pools are often emptied within hours"
+    if a["hour_ago"] < POOL_AGE_NEW:
+        why = "the money in this pool came in less than an hour ago, and whoever put it in can often take it out again at once"
+        if a.get("token_day_ago") or chain not in POOL_AGE_MEASURED:
+            return "elevated", why
+        return "critical", why + "; " + POOL_AGE_MEASURED[chain]
+    if a.get("day_ago") is not None and a["day_ago"] < POOL_AGE_NEW:
+        return "elevated", "the money in this pool came in less than a day ago; new pools are often emptied within days"
+    return None, ""
+
+
+def with_pool_age(chain: str, dims: Dict[str, Dict[str, Any]], recognized: bool, liq: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Put the age of the pool's money into the trading finding. An unread age only counts where the answer would else be clean. Pure."""
+    if recognized or not liq:
+        return dims
+    level, why = pool_age_level(chain, liq.get("money_age"))
+    old = dims["trading"]
+    if level == "unknown":
+        if verdict_decide(dims, recognized)[0] == "NO_MATERIAL_RED_FLAGS_DETECTED":
+            return dict(dims, liquidity=_dim("unknown", why))
+        return dims
+    if not level or old["level"] in ("critical", "unknown"):
+        return dims
+    return dict(dims, trading=_dim(level if _LVL[level] > _LVL.get(old["level"], 0) else old["level"], why + "; " + old["why"]))
+
+
+def money_newer_than(chain: str, a: Optional[Dict[str, Any]]) -> Optional[str]:
+    level, _ = pool_age_level(chain, a)
+    return None if level == "unknown" else "older" if not level else "1 hour" if a["hour_ago"] < POOL_AGE_NEW else "1 day"
+
+
 def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base") -> Dict[str, Any]:
     """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target)."""
     s = TradeSim(token, chain)
@@ -4823,6 +4990,10 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
         out["why"] = ("the deepest pool holds under ${:,.0f} of WETH or {}".format(SIM_MIN_POOL_USD, s.label("usdc")) if pools else
                       "no pool against WETH or {} on the exchanges we simulate (Uniswap v4 is not covered)".format(s.label("usdc")))
         return out
+    try:
+        out["pool_money_age"] = pool_money_age(s, pools)
+    except Exception as exc:  # noqa: BLE001 - an unread age never stops the trade test
+        print("pool age {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
     p, amount, usdc_in, buy = usable[0], 0, 0, {}
     for i, p in enumerate(usable[:2]):           # a refused purchase is tried in the second pool before it counts
         if p["quote"] == "usdc" and not usdc_in:
@@ -5339,6 +5510,16 @@ def _verdict_inputs(chain: str, token: str) -> Dict[str, Any]:
             if seen > ((out["liq"] or {}).get("depth_usd") or 0.0):
                 out["liq"] = {"pool": out["sim"]["pool"], "quote": out["sim"]["quote"], "venue": out["sim"]["venue"],
                               "depth_usd": round(seen, 2)}
+        if out["liq"]:
+            age = (out["sim"] or {}).get("pool_money_age")
+            if (age or {}).get("hour_ago") is None:
+                q = str(out["liq"].get("quote") or "")
+                addr = (SIM_CHAINS.get(chain) or {}).get("weth" if q == "WETH" else "usdc") or _pool_token(chain, q)
+                try:
+                    age = pool_age_from_nodes(chain, out["liq"]["pool"], addr.lower()) if addr else None
+                except Exception:  # noqa: BLE001
+                    age = None
+            out["liq"]["money_age"] = age
     return out
 
 
@@ -5870,10 +6051,12 @@ def alt_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], liq: 
     else:
         liquidity = _dim("unknown", "pools could not be read" if liq_failed else "no pool found on {}; it may trade elsewhere".format(where))
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
+    dims = with_pool_age(chain, dims, bool(known), liq)
     decision, why = verdict_decide(dims, bool(known))
     read = (risk is not None) + (liq is not None or bool(known))
     return {"decision": decision, "confidence": round(0.7 * read / 2, 2), "reason": why, "dimensions": dims, "recognized_protocol_reserve": bool(known),
             "factors": {"flags": flags, "transfer_fee_pct": (risk or {}).get("transfer_fee_pct"), "trade_test": None,
+                        "pool_money_newer_than": money_newer_than(chain, liq.get("money_age")) if liq else None,
                         "pool_depth_usd": (liq or {}).get("depth_usd"), "peg_label": None}}
 
 
@@ -5881,6 +6064,11 @@ def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
     res, errs = _parallel({"risk": lambda: build_alt_risk(chain, token),
                            "liq": lambda: solana_liquidity(token) if chain == "solana" else sui_liquidity(token)}, workers=2)
     risk = res.get("risk")
+    if res.get("liq") and token not in ALT_KNOWN:
+        try:
+            res["liq"]["money_age"] = alt_pool_age(chain, res["liq"]["pool"])
+        except Exception:  # noqa: BLE001 - unread, and then never a clean answer
+            res["liq"]["money_age"] = None
     d = alt_token_dims(chain, token, risk, res.get("liq"), "liq" in errs)
     verdict_log({"subject": "token", "chain": chain, "token": token, "decision": d["decision"], "confidence": d["confidence"],
                  "dims": {k: v["level"] for k, v in d["dimensions"].items()}, "factors": d["factors"]})
@@ -5969,7 +6157,8 @@ def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
     return {"key": key, "subject": ans.get("subject"), "symbol": ans.get("symbol"), "decision": checker_view(resp),
             "confidence": ans.get("confidence"), "reason": str(ans.get("reason") or "")[:300],
             "dims": {k: (dims[k] or {}).get("level") for k in ("contract", "trading", "liquidity", "economic") if k in dims},
-            "trade": (resp.get("factors") or {}).get("trade_test"), "query": resp.get("query"), "ts": int(time.time())}
+            "trade": (resp.get("factors") or {}).get("trade_test"),
+            "pool_money": (resp.get("factors") or {}).get("pool_money_newer_than"), "query": resp.get("query"), "ts": int(time.time())}
 
 
 # 3.114.0: findings of our own scan of Base (every Uniswap v2 pair, 2026-12-22), so that their pages exist before the first
@@ -6105,6 +6294,9 @@ def _checker_load() -> None:
         _CHECKER_STATE["results"] = _load_json(CHECKER_PATH).get("results") or {}
     except Exception:  # noqa: BLE001
         _CHECKER_STATE["results"] = {}
+    # 3.115.5: clean answers from before the check on the age of the pool's money are not shown again, they are computed anew
+    _CHECKER_STATE["results"] = {k: v for k, v in _CHECKER_STATE["results"].items()
+                                 if v.get("subject") != "token" or v.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED" or "pool_money" in v}
     for k, v in census_results().items():
         _CHECKER_STATE["results"].setdefault(k, v)
 

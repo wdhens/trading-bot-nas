@@ -224,7 +224,7 @@ class CodeFamilyTest(unittest.TestCase):
 
 class VerdictWithSimTest(unittest.TestCase):
     RISK = {"flags": []}
-    LIQ = {"depth_usd": 90000.0}
+    LIQ = {"depth_usd": 90000.0, "money_age": {"hour_ago": 1.0, "day_ago": 1.0, "token_day_ago": True}}
 
     def dims(self, sim):
         return m.verdict_token_dims("base", T, self.RISK, None, None, None, self.LIQ, None, sim)
