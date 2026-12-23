@@ -4598,6 +4598,7 @@ SIM_ROUTER_KEY = {"Uniswap v2": "v2_router", "Uniswap v3": "v3_router", "Aerodro
 SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH: small, so price impact stays low in any pool worth trading
 SIM_LOG_BLOCKS = 49000                          # most blocks the free nodes search for logs in one read
 SIM_STILL_MOVES = 3                             # this many transactions in the last hour: the token trades somewhere, read or not
+SIM_ENOUGH_USD = 10000.0                        # with this much in a v2 or v3 pool the slow search for rare v4 pools is left out
 SIM_DUST_USD = 25.0                             # under this a pool counts as emptied
 SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
@@ -5109,6 +5110,7 @@ class V4Sim(TradeSim):
         super().__init__(token, chain)
         self.v4 = V4_CHAINS[chain]
         self.empty = 0                           # pools that were opened but give nothing any more
+        self.quick = False                       # True: only look at the usual pool types, do not search the events
         self.odd: set = set()                    # hooks (a pool's own rules) that we only know from a recent trade
 
     def quote_address(self, q: str) -> str:
@@ -5122,7 +5124,7 @@ class V4Sim(TradeSim):
         if not self.eth_usd:
             raise RuntimeError("no ETH price to size the pools")
         out = self.live([(q, self.quote_address(q), fee, tick, hook) for q, fee, tick, hook in self.v4["keys"] + V4_PLAIN])
-        for more in (self.recent_keys, self.traded_keys):
+        for more in () if self.quick else (self.recent_keys, self.traded_keys):
             if out and out[0]["quote_usd"] >= SIM_MIN_POOL_USD:
                 break
             known = {p["key"] for p in out}
@@ -5321,6 +5323,7 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
     pools = s.pools()
     if chain in V4_CHAINS:
         four = V4Sim(token, chain)
+        four.quick = bool(pools) and pools[0]["quote_usd"] >= SIM_ENOUGH_USD
         try:
             found = four.pools()
         except Exception:  # noqa: BLE001
@@ -5343,6 +5346,7 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
             out["pools_empty"] = True
         return out
     in_v4 = isinstance(s, V4Sim)
+    s.deadline = time.monotonic() + SIM_DEADLINE_SEC      # the search for pools does not eat the time of the test itself
     pools = [x for x in pools if not skip or x.get("key", x["pool"]) != skip]
     if pools:
         out.update({"venue": pools[0]["venue"], "pool": pools[0]["pool"], "quote": s.label(pools[0]["quote"]),
@@ -5408,10 +5412,10 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
             if other.get("sell_ok"):
                 return dict(other, refused_in_other_pool=p["pool"])
         if not skip and not again:               # one run can fail for its own reasons (seen with MUSD): a refusal must happen twice
-            time.sleep(1.0)
-            second = build_trade_sim(token, owner, code_at, chain, again=True)
-            if second.get("sell_ok") or not second.get("tested"):
-                return second
+            time.sleep(0.5)
+            fresh = _sim_uint(s.run([s.buy_block(p, usdc_in)])[0]["calls"][-1])
+            if fresh and s.round_trip(p, fresh, usdc_in)["ok"]:
+                return build_trade_sim(token, owner, code_at, chain, again=True)
         # Two refusals that can come from our route instead of the token are "not tested", never "cannot be sold".
         if not r["bought"]:
             why = "the test purchase did not give the same result twice, so the sale after it proves nothing"

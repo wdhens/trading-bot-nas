@@ -199,23 +199,24 @@ class PoolsFromRecentTrades(unittest.TestCase):
 
 
 class RefusalMustRepeat(unittest.TestCase):
-    def run_with(self, runs):
-        """runs: per full test (sale works, purchase delivered)."""
-        runs = list(runs)
+    def run_with(self, sales, bought=True):
+        """sales: result of each sale at full size, in order; smaller and later sales fail with the first test."""
+        sales, state = list(sales), {"ok": sales[0]}
 
         class Fake(m.TradeSim):
             def __init__(self, token, chain):
                 super().__init__(token, chain)
-                self.now = runs.pop(0)
 
             def pools(self):
-                return [{"venue": "Uniswap v2", "quote": "weth", "pool": A, "param": 0, "quote_usd": 9000.0}]
+                return [{"venue": "Uniswap v2", "quote": "weth", "pool": A, "param": 0, "quote_usd": 90000.0}]
 
             def run(self, blocks, at="latest"):
                 return [{"calls": [{"status": "0x1"}, {"status": "0x1", "returnData": "0x{:064x}".format(10 ** 6)}]}]
 
             def round_trip(self, p, amount, usdc_in, owner_calls=None, delayed=False):
-                ok, bought = self.now
+                if amount == 10 ** 6 and not delayed and sales:
+                    state["ok"] = sales.pop(0)
+                ok = state["ok"]
                 return {"ok": ok, "bought": bought, "got": 4 * 10 ** 15 if ok else 0, "owner_ok": None, "sell": {"status": "0x1" if ok else "0x0"}}
 
             def rpc(self, method, params):
@@ -228,15 +229,15 @@ class RefusalMustRepeat(unittest.TestCase):
             m.TradeSim, m.V4_CHAINS, m.time.sleep = old, chains, nap
 
     def test_refused_once_then_fine(self):
-        self.assertTrue(self.run_with([(False, True), (True, True)])["sell_ok"])
+        self.assertTrue(self.run_with([False, True, True])["sell_ok"])
 
     def test_refused_twice(self):
-        r = self.run_with([(False, True), (False, True)])
+        r = self.run_with([False, False])
         self.assertTrue(r["tested"])
         self.assertFalse(r["sell_ok"])
 
     def test_purchase_that_did_not_repeat_proves_nothing(self):
-        self.assertFalse(self.run_with([(False, True), (False, False)])["tested"])
+        self.assertFalse(self.run_with([False, False], bought=False)["tested"])
 
 
 class NewPoolMoney(unittest.TestCase):
