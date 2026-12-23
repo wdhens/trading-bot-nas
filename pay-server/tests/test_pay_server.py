@@ -236,8 +236,8 @@ class DefiTests(unittest.TestCase):
         self.assertAlmostEqual(t["change_7d_pct"], 10.0)
         self.assertIsNone(m.defi_total_changes([])["change_7d_pct"])
 
-    def test_defi_listed_first(self):
-        self.assertEqual(m.FEEDS[0]["path"], "/v1/defi")
+    def test_first_feed_has_a_price(self):      # the updater asks the first listed feed for its price
+        self.assertIsNone(m.stop_reason(m.FEEDS[0]["path"]))
         self.assertLessEqual(len(m.FEEDS[0]["description"]), 500)
 
 
@@ -396,8 +396,8 @@ class McpTests(unittest.TestCase):
         c = m.a2a_agent_card()
         self.assertEqual(len(c["skills"]), len(m.FEEDS)); self.assertEqual(c["protocolVersion"], "0.3.0")
         self.assertTrue(m.skill_md().startswith("---\nname: agent-data-desk"))
-        rel = m.related_feeds("/v1/regime")
-        self.assertTrue(rel and all(r["path"] != "/v1/regime" for r in rel))
+        rel = m.related_feeds("/v1/fear-greed")
+        self.assertTrue(rel and all(r["path"] != "/v1/fear-greed" for r in rel))
 
 
 class GiveToGetTests(unittest.TestCase):
@@ -2546,8 +2546,9 @@ class RegimeDepegTests(unittest.TestCase):
         self.assertEqual(out["decision"]["label"], "liquidity_stress")
 
     def test_best_sellers_point_at_each_other(self):
-        self.assertEqual([r["path"] for r in m.related_feeds("/v1/signal")][:2], ["/v1/regime", "/v1/defi"])
-        self.assertEqual(m.related_feeds("/v1/defi")[0]["path"], "/v1/regime")
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-depth"])
+        for p in m.FEEDS_BY_PATH:       # never point at a feed that has stopped
+            self.assertFalse([r for r in m.related_feeds(p) + m.related_routes(p) if m.stop_reason(r["path"])], p)
 
 
 class FeedbackPromptTests(unittest.TestCase):
