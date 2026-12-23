@@ -1,4 +1,4 @@
-"""Offline tests for 3.117.0: why a token is not clean, and AVOID only with a reason beyond the code."""
+"""Offline tests for 3.118.0: why a token is not clean, and AVOID only with a reason beyond the code."""
 import json
 import os
 import sys
@@ -8,8 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_pay_server import m  # noqa: E402
 
 A = "0x" + "a1" * 20
-DEEP = {"depth_usd": 900000.0, "venue": "Uniswap v3"}
-THIN = {"depth_usd": 4000.0, "venue": "Uniswap v2"}
+DEEP = {"depth_usd": 900000.0, "venue": "Uniswap v3", "money_age": {"hour_ago": 1.0}}
+THIN = {"depth_usd": 4000.0, "venue": "Uniswap v2", "money_age": {"hour_ago": 1.0}}
 
 
 def sim(impact=0.4, **kw):
@@ -136,7 +136,7 @@ class RouteNotToken(unittest.TestCase):
 
             def round_trip(self, p, amount, usdc_in, owner_calls=None, delayed=False):
                 ok = amount in works_at
-                return {"ok": ok, "got": 990 * amount // 10 ** 6 if ok else 0, "owner_ok": None,
+                return {"ok": ok, "bought": True, "got": 990 * amount // 10 ** 6 if ok else 0, "owner_ok": None,
                         "sell": {"status": "0x1"} if ok else {"error": {"data": error}}}
 
             def rpc(self, method, params):
@@ -196,3 +196,86 @@ class PoolsFromRecentTrades(unittest.TestCase):
         s = Fake(A, "base")
         self.assertEqual(s.traded_keys(), [("eth", m.V4_ZERO, 3000, 60, hook)])
         self.assertEqual(s.odd, {hook})
+
+
+class RefusalMustRepeat(unittest.TestCase):
+    def run_with(self, runs):
+        """runs: per full test (sale works, purchase delivered)."""
+        runs = list(runs)
+
+        class Fake(m.TradeSim):
+            def __init__(self, token, chain):
+                super().__init__(token, chain)
+                self.now = runs.pop(0)
+
+            def pools(self):
+                return [{"venue": "Uniswap v2", "quote": "weth", "pool": A, "param": 0, "quote_usd": 9000.0}]
+
+            def run(self, blocks, at="latest"):
+                return [{"calls": [{"status": "0x1"}, {"status": "0x1", "returnData": "0x{:064x}".format(10 ** 6)}]}]
+
+            def round_trip(self, p, amount, usdc_in, owner_calls=None, delayed=False):
+                ok, bought = self.now
+                return {"ok": ok, "bought": bought, "got": 4 * 10 ** 15 if ok else 0, "owner_ok": None, "sell": {"status": "0x1" if ok else "0x0"}}
+
+            def rpc(self, method, params):
+                return "0x00"
+        old, chains, nap = m.TradeSim, m.V4_CHAINS, m.time.sleep
+        m.TradeSim, m.V4_CHAINS, m.time.sleep = Fake, {}, lambda sec: None
+        try:
+            return m.build_trade_sim(A, chain="base")
+        finally:
+            m.TradeSim, m.V4_CHAINS, m.time.sleep = old, chains, nap
+
+    def test_refused_once_then_fine(self):
+        self.assertTrue(self.run_with([(False, True), (True, True)])["sell_ok"])
+
+    def test_refused_twice(self):
+        r = self.run_with([(False, True), (False, True)])
+        self.assertTrue(r["tested"])
+        self.assertFalse(r["sell_ok"])
+
+    def test_purchase_that_did_not_repeat_proves_nothing(self):
+        self.assertFalse(self.run_with([(False, True), (False, False)])["tested"])
+
+
+class NewPoolMoney(unittest.TestCase):
+    def test_new_money_is_its_own_kind(self):
+        d = check([], liq=dict(DEEP, money_age={"hour_ago": 0.0, "day_ago": 0.0}), s=sim())
+        self.assertEqual((d["decision"], d["evidence"]["kind"]), ("AVOID", "new_market"))
+        self.assertTrue(any("less than an hour" in x for x in d["evidence"]["measured"]))
+
+    def test_a_refused_sale_stays_the_main_finding(self):
+        d = check([], liq=dict(DEEP, money_age={"hour_ago": 0.0}), s=sim(sell_ok=False))
+        self.assertEqual(d["evidence"]["kind"], "measured_problem")
+
+    def test_unread_age_is_never_clean(self):
+        d = check([], liq=dict(DEEP, money_age=None), s=sim())
+        self.assertEqual(d["decision"], "INSUFFICIENT_DATA")
+        self.assertTrue(any("could not read how long" in x for x in d["evidence"]["measured"]))
+
+    def v4(self, old_state, logs):
+        class Fake(m.V4Sim):
+            def rpc(self, method, params):
+                if method == "eth_getLogs":
+                    return logs
+                n = 100000 if params[0] == "latest" else int(params[0], 16)
+                return {"number": hex(n), "timestamp": hex(10 ** 9 + n // 5)}
+
+            def run(self, blocks, at="latest"):
+                v = (1000, 5, 7, 9) if at == "latest" else old_state
+                if v is None:
+                    raise RuntimeError("no old state")
+                return [{"calls": [{"status": "0x1", "returnData": "0x{:064x}".format(x)} for x in v]}]
+        return Fake(A, "base").money_age({"key": "00" * 160})
+
+    def test_v4_from_old_state(self):
+        self.assertEqual(self.v4((0, 0, 0, 9), [])["hour_ago"], 0.0)
+        self.assertEqual(self.v4((900, 5, 7, 9), [])["hour_ago"], 0.9)
+
+    def test_v4_from_events(self):
+        word = "{:064x}".format
+        add = {"topics": [m.V4_LIQUIDITY_TOPIC], "data": "0x" + word(0) + word(0) + word(950) + word(0)}
+        self.assertEqual(self.v4(None, [])["hour_ago"], 1.0)
+        self.assertEqual(self.v4(None, [add])["hour_ago"], 0.05)
+        self.assertEqual(self.v4(None, [{"topics": [m.V4_INIT_TOPIC], "data": "0x"}])["hour_ago"], 0.0)
