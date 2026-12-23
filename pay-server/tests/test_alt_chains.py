@@ -29,7 +29,8 @@ def mint(ext=(), **info):
 def verdict(acc, liq):
     with mock.patch.object(m, "_sol_rpc", return_value=acc), mock.patch.object(m, "solana_trade_sim", return_value={"tested": False, "why": "x"}), mock.patch.object(m, "solana_liquidity", return_value=liq), \
             mock.patch.object(m, "solana_symbol", return_value="T"):
-        return m.build_alt_verdict("solana", BONK)
+        with mock.patch.object(m, "alt_pool_age", return_value={"hour_ago": 1.0}):
+            return m.build_alt_verdict("solana", BONK)
 
 
 DEEP_POOL = {"venue": "Orca", "pool": "p", "quote": "SOL", "depth_usd": 500000.0}

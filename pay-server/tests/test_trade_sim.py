@@ -236,34 +236,6 @@ class EarlierBuyers(unittest.TestCase):
 
 
 class PoolMoneyAge(unittest.TestCase):
-    GOOD = {"tested": True, "venue": "Uniswap v2", "size": "0.005 ETH", "buy_ok": True, "sell_ok": True, "buy_tax_pct": 0.0, "sell_tax_pct": 0.0, "round_trip_loss_pct": 1.0}
-
-    def sim(self, chain="base", **age):
-        return dict(self.GOOD, chain=chain, pool_money_age=dict({"hour_ago": None, "day_ago": None, "token_day_ago": None}, **age))
-
-    def test_levels(self):
-        lv = lambda **a: m.sim_trading_dim(self.sim(**a))["level"]  # noqa: E731
-        self.assertEqual(lv(hour_ago=0.0, day_ago=0.0, token_day_ago=False), "critical")
-        self.assertEqual(lv(hour_ago=0.0), "critical")                          # a day ago unreadable: the hour is enough
-        self.assertEqual(lv(hour_ago=0.0, day_ago=0.0, token_day_ago=True), "elevated")      # an older token that moved to a new pool
-        self.assertEqual(lv(hour_ago=1.0, day_ago=0.0), "elevated")
-        self.assertEqual(lv(hour_ago=1.0, day_ago=0.9), "low")
-        self.assertEqual(lv(), "low")                                           # unknown is never a red flag
-
-    def test_measured_share_only_where_measured(self):
-        self.assertIn("881", m.sim_trading_dim(self.sim(hour_ago=0.0))["why"])
-        self.assertNotIn("in our count", m.sim_trading_dim(self.sim("ethereum", hour_ago=0.0))["why"])
-
-    def test_blocked_sale_stays_first(self):
-        s = dict(self.sim(hour_ago=0.0), sell_ok=False, sell_error="x")
-        self.assertTrue(m.sim_trading_dim(s)["why"].startswith("in simulation the token can be bought but not sold"))
-
-    def test_brief_and_sentence(self):
-        b = m.sim_brief(self.sim(hour_ago=0.0))
-        self.assertEqual(b["pool_money_newer_than"], "1 hour")
-        self.assertIn("less than 1 hour ago", m.sim_sentence(b))
-        self.assertNotIn("came in", m.sim_sentence(m.sim_brief(self.sim(hour_ago=1.0, day_ago=1.0))))
-
     def read(self, old):
         class S:
             chain, token, at = "base", T, {"weth": "0x" + "44" * 20}
@@ -333,7 +305,7 @@ class CodeFamilyTest(unittest.TestCase):
 
 class VerdictWithSimTest(unittest.TestCase):
     RISK = {"flags": []}
-    LIQ = {"depth_usd": 90000.0}
+    LIQ = {"depth_usd": 90000.0, "money_age": {"hour_ago": 1.0, "day_ago": 1.0, "token_day_ago": True}}
 
     def dims(self, sim):
         return m.verdict_token_dims("base", T, self.RISK, None, None, None, self.LIQ, None, sim)

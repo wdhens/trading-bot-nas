@@ -1769,6 +1769,22 @@ class ReliabilityTests(unittest.TestCase):
         finally:
             m.WATCHDOG_STATE = old; m._UPTIME_LINE_CACHE.update(t=0.0, v="")
 
+    def test_watchdog_uptime_deleted_day_is_not_downtime(self):
+        """30 kept days in a 30-day window that touches 31: perfect uptime must read 100, a real outage must still show."""
+        since = calendar.timegm((2026, 11, 21, 19, 10, 54))
+        now = calendar.timegm((2026, 12, 22, 14, 33, 0))
+
+        def state(keep, gap=(0, 0)):
+            days = {}
+            for t in range(since, now + 1, 300):
+                k = time.strftime("%Y-%m-%d", time.gmtime(t))
+                days[k] = days.get(k, 0) + (0 if gap[0] <= t < gap[1] else 1)
+            return {"uptime_since": "2026-11-21T19:10:54+00:00", "uptime": {k: days[k] for k in sorted(days)[-keep:]}}
+        for keep in (30, 32):
+            self.assertGreaterEqual(m.watchdog_uptime(state(keep), 30, now, 5), 99.9)
+            out = m.watchdog_uptime(state(keep, (now - 10 * 86400, now - 9 * 86400)), 30, now, 5)
+            self.assertTrue(96.0 < out < 97.0, out)
+
     def test_watchdog_uptime(self):
         now = calendar.timegm((2026, 12, 11, 12, 0, 0))
         st = {"uptime_since": "2026-12-10T00:00:00+00:00", "uptime": {"2026-12-10": 288, "2026-12-11": 140}}

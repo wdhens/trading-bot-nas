@@ -4440,7 +4440,13 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
         extra_ctrl = [f for f in ("active_owner", "can_mint", "has_blacklist") if f in flags]
         owner_txt = {"wallet": "owner is a single wallet", "contract": "owner is a contract (multisig or timelock not identified)"}.get(owner_kind or "", "")
         if not recognized and (len(hp) >= 2 or (hp and extra_ctrl)):
-            contract = _dim("critical", "owner-controlled trading switches ({}) on a token with no vetted listing".format(", ".join(hp + adm[:2])))
+            listed = ", ".join(hp + adm[:2])
+            if sim_sale_fine(sim):
+                contract = _dim("elevated", "the code has owner switches ({}), but our test sale worked and the owner powers we could try did not block it".format(listed))
+            elif (sim or {}).get("tested"):
+                contract = _dim("critical", "owner-controlled trading switches ({}) and a test trade that went wrong or cost too much".format(listed))
+            else:                                # the switches alone gave a wrong AVOID on tokens that many people sell every day
+                contract = _dim("elevated", "the code has owner switches ({}) and we could not run a test sale".format(listed))
         elif hp:
             contract = _dim("elevated", "trading switches present ({})".format(", ".join(hp)))
         elif adm:
@@ -4463,6 +4469,8 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
         trading = _dim("low", "on peg ({:+.0f} bps); buy/sell simulation not run".format(peg.get("deviation_bps") or 0))
     elif (sim or {}).get("tested"):
         trading = sim_trading_dim(sim)
+    elif (sim or {}).get("pools_empty"):
+        trading = _dim("elevated", "the pools we found hold next to nothing and the token hardly moved in the last hour, so a holder may not be able to sell")
     else:
         trading = _dim("not_tested", "buy/sell not simulated: {}; no peg feed for this token".format(
             (sim or {}).get("why") or "the simulation covers tokens on {} that Aave does not list".format(SIM_CHAIN_TEXT)))
@@ -4486,6 +4494,9 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
             # 3.115.2: this is lending liquidity of one venue, not trading depth. On a recognized token it is context only.
             liquidity = (_dim("low", "${:,.0f} withdrawable from the Aave reserve".format(av)) if av >= VERDICT_RESERVE_DEEP_USD
                          else _dim("elevated", "only ${:,.0f} withdrawable from the Aave reserve (lending liquidity, not trading depth)".format(av), admin_only=True))
+    elif (sim or {}).get("pools_empty") and (liq or {}).get("depth_usd", 0.0) < 250:
+        read += 1
+        liquidity = _dim("elevated", "the pools we found hold no liquidity worth naming")
     elif liq is None:
         liquidity = _dim("unknown", "no pool against USDC or WETH found or readable on the exchanges we read")
     else:
@@ -4500,11 +4511,13 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
         expected += 1
         read += 1 if owner_kind else 0
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
+    dims = with_pool_age(chain, dims, recognized, liq)
     decision, why = verdict_decide(dims, recognized)
-    return {"decision": decision, "confidence": round(0.9 * read / expected, 2) if expected else 0.0, "reason": why,
+    ev = verdict_evidence(dims, flags, owner_kind, sim, liq, recognized, chain)
+    return {"decision": decision, "confidence": round(0.9 * read / expected, 2) if expected else 0.0, "reason": why, "evidence": ev,
             "dimensions": dims, "recognized_protocol_reserve": recognized,
             "factors": {"flags": flags, "reserve_flags": (reserve or {}).get("reserve_flags"), "owner_kind": owner_kind,
-                        "trade_test": sim_brief(sim),
+                        "trade_test": sim_brief(sim), "pool_money_newer_than": money_newer_than(chain, liq.get("money_age")) if liq else None,
                         "pool_depth_usd": (liq or {}).get("depth_usd"), "peg_label": ((peg or {}).get("answer") or {}).get("label")}}
 
 
@@ -4593,11 +4606,14 @@ SIM_CHAINS: Dict[str, Dict[str, Any]] = {
         "v2_factory": "0x8909dc15e40173ff4699343b6eb8132c65e18ec6", "v2_router": "0x4752ba5dbc23f44d87826276bf6fd6b1c372ad24",
         "v3_factory": "0x33128a8fc17869897dce68ed026d694621f6fdfd", "v3_router": "0x2626664c2603336e57b271c5c0b26f421741e481",
         "aero_factory": "0x420dd381b31aef6683db6b902084cb0ffece40da", "aero_router": "0xcf77a3ba9a5ca399b7c97c74d54e5b1beb874e43",
-        "cl_factory": "0x5e7bb104d84c7cb9b682aac2f3d509f5f406809a", "cl_router": "0xbe6d8f0d05cc4be24d5167a3ef062215be6d18a5"},
+        "cl_factory": "0x5e7bb104d84c7cb9b682aac2f3d509f5f406809a", "cl_router": "0xbe6d8f0d05cc4be24d5167a3ef062215be6d18a5",
+        "cl2_factory": "0xf8f2eb4940cfe7d13603dddd87f123820fc061ef", "cl2_router": "0x698cb2b6dd822994581fea6ea4fc755d1363a92f",
+        "cl3_factory": "0x9cb220581b91b0c83223012fe69688b92ad07a76", "cl3_router": "0x9ee35bf1bd69a03c6f0393582030fce8bb93d418"},
     "ethereum": {
         "weth": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "usdc": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
         "v2_factory": "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f", "v2_router": "0x7a250d5630b4cf539739df2c5dacb4c659f2488d",
-        "v3_factory": "0x1f98431c8ad98523631ae4a59f267346ea31f984", "v3_router": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45"},
+        "v3_factory": "0x1f98431c8ad98523631ae4a59f267346ea31f984", "v3_router": "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45",
+        "cl3_factory": "0xf4fd2e6c5b60c5b365cd1b96dd6245e6d60414c2", "cl3_router": "0x9ee35bf1bd69a03c6f0393582030fce8bb93d418"},
     "arbitrum": {
         "weth": "0x82af49447d8a07e3bd95bd0d56f35241523fbab1", "usdc": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
         "v2_factory": "0xf1d7cc64fb4452f05c498126312ebe29f30fbcf9", "v2_router": "0x4752ba5dbc23f44d87826276bf6fd6b1c372ad24",
@@ -4635,12 +4651,18 @@ SIM_CHAIN_TEXT = "Base, Ethereum, Arbitrum, Robinhood Chain, BNB Chain, Polygon,
 SIM_VENUES = (("Uniswap v2", "v2_factory", "e6a43905", (None,)), ("Uniswap v3", "v3_factory", "1698ee82", (100, 500, 3000, 10000)),
               ("PancakeSwap v2", "cake2_factory", "e6a43905", (None,)), ("PancakeSwap v3", "cake3_factory", "1698ee82", (100, 500, 2500, 10000)),
               ("Aerodrome", "aero_factory", "79bc57d5", (0, 1)), ("Aerodrome Slipstream", "cl_factory", "28af8d0b", (1, 50, 100, 200, 2000)),
+              ("Aerodrome Slipstream 2", "cl2_factory", "28af8d0b", (1, 10, 50, 100, 200, 2000)), ("Aero", "cl3_factory", "28af8d0b", (1, 10, 50, 100, 200, 250, 2000)),
               ("Velodrome", "velo_factory", "79bc57d5", (0, 1)), ("Velodrome Slipstream", "velocl_factory", "28af8d0b", (1, 50, 100, 200, 2000)),
               ("QuickSwap v2", "quick_factory", "e6a43905", (None,)))
 SIM_ROUTER_KEY = {v[0]: v[1].replace("_factory", "_router") for v in SIM_VENUES}
 SIM_AERO_KIND = ("Aerodrome", "Velodrome")
 SIM_V2_KIND, SIM_V3_KIND = ("Uniswap v2", "PancakeSwap v2", "QuickSwap v2"), ("Uniswap v3", "PancakeSwap v3")     # same router calls
 SIM_ETH_IN = 5 * 10 ** 15                      # 0.005 ETH unless the chain sets its own size: small, so price impact stays low in any pool worth trading
+SIM_LOG_BLOCKS = 49000                          # most blocks the free nodes search for logs in one read
+SIM_STILL_MOVES = 3                             # this many transactions in the last hour: the token trades somewhere, read or not
+SIM_ENOUGH_USD = 10000.0                        # with this much in a v2 or v3 pool the slow search for rare v4 pools is left out
+SIM_DUST_USD = 25.0                             # under this a pool counts as emptied
+SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
 SIM_TAX_ELEVATED, SIM_TAX_CRITICAL = 10.0, 50.0   # percent; assumptions, like the other verdict thresholds
 SIM_SMALLER_SALES = (0.99, 0.5, 0.1, 0.01)      # tried in this order when selling the whole purchase is refused
@@ -4681,6 +4703,10 @@ def _sim_uint(call: Dict[str, Any]) -> int:
     return w[0] if w else 0
 
 
+def _sim_raw(call: Dict[str, Any]) -> str:
+    return str((call.get("error") or {}).get("data") or call.get("returnData") or "")[:10]
+
+
 def _sim_error(call: Dict[str, Any]) -> str:
     """Why a simulated trade failed, in our own words. The token's raw text is never passed on: its author controls it,
     and AI agents read our answers."""
@@ -4709,6 +4735,16 @@ def _sim_moved(call: Dict[str, Any], token: str, frm: str = "", to: str = "") ->
     return total
 
 
+def size_result(calls: List[Dict[str, Any]], big_in: int, small_in: int, small_out: int) -> Dict[str, Any]:
+    """Price of a large purchase against the small one. A refusal is often a cap per trade, so it is not called a trap."""
+    got = _sim_uint(calls[-1])
+    if not _sim_ok(calls[-2]) or not got:
+        return {"usd": SIM_SIZE_USD, "ok": False, "error": _sim_error(calls[-2])}
+    impact = min(99.99, max(0.0, 100 * (1 - (got / big_in) / (small_out / small_in))))
+    return {"usd": SIM_SIZE_USD, "ok": True, "price_impact_pct": round(impact, 2),
+            "usd_at_5pct": float("{:.1g}".format(SIM_SIZE_USD * (100 - impact) / impact / 19.0)) if impact >= 0.5 else None}
+
+
 class TradeSim:
     """One simulation run for one token."""
 
@@ -4717,6 +4753,7 @@ class TradeSim:
         self.size, self.native = int(self.at.get("size", SIM_ETH_IN)), self.at.get("native", "ETH")
         self.wallet = "0x" + secrets.token_hex(20)
         self.deadline = time.monotonic() + SIM_DEADLINE_SEC
+        self.eth_usd: Optional[float] = None
 
     def rpc(self, method: str, params: List) -> Any:
         last: Optional[Exception] = None
@@ -4767,6 +4804,7 @@ class TradeSim:
             eth_usd = self.native_usd()
             if not eth_usd:
                 raise RuntimeError("no {} price to size the pools".format(self.native))
+            self.eth_usd = eth_usd
         for p, r in zip(found, bal):
             p["quote_usd"] = round(_sim_uint(r) / 1e18 * eth_usd if p["quote"] == "weth" else _sim_uint(r) / 10 ** b.get("usd_decimals", 6), 2)
         return sorted(found, key=lambda p: -p["quote_usd"])
@@ -4780,13 +4818,13 @@ class TradeSim:
         got = self.fund_usd()
         return got / 10 ** self.at.get("usd_decimals", 6) / (self.size / 1e18) if got else None
 
-    def fund_calls(self) -> List[Dict[str, str]]:
+    def fund_calls(self, amount: int = 0) -> List[Dict[str, str]]:
         """Wrap the native coin and swap it for dollars."""
-        b = self.at
+        b, amount = self.at, amount or self.size
         venue, fee = b.get("fund", ["Uniswap v3", 500])
-        return [self.call(b["weth"], "d0e30db0", value=self.size),
+        return [self.call(b["weth"], "d0e30db0", value=amount),
                 self.call(b["weth"], "095ea7b3" + _addr_arg(b[SIM_ROUTER_KEY[venue]]) + _sim_u(SIM_UINT_MAX)),
-                self.swap({"venue": venue, "param": fee}, b["weth"], b["usdc"], self.size)]
+                self.swap({"venue": venue, "param": fee}, b["weth"], b["usdc"], amount)]
 
     def fund_usd(self) -> int:
         """Units of the dollar coin that our trade size buys."""
@@ -4810,16 +4848,32 @@ class TradeSim:
             data = "a026383e" + i + o + x + me + dl + n + zero + zero
         return self.call(b[SIM_ROUTER_KEY[p["venue"]]], data, frm=who)
 
-    def buy_block(self, p: Dict[str, Any], usdc_in: int) -> Dict[str, Any]:
+    def buy_block(self, p: Dict[str, Any], usdc_in: int, eth_in: int = 0) -> Dict[str, Any]:
         """Fund the wallet, approve, buy. The last call reads the token balance, the one before it is the buy."""
         b = self.at
-        calls = self.fund_calls() if p["quote"] == "usdc" else [self.call(b["weth"], "d0e30db0", value=self.size)]
+        size = eth_in or self.size
+        calls = self.fund_calls(size) if p["quote"] == "usdc" else [self.call(b["weth"], "d0e30db0", value=size)]
         q, router = b[p["quote"]], b[SIM_ROUTER_KEY[p["venue"]]]
-        buy = self.swap(p, q, self.token, usdc_in if p["quote"] == "usdc" else self.size)
+        buy = self.swap(p, q, self.token, usdc_in if p["quote"] == "usdc" else size)
         buy["gasPrice"] = hex(10 ** 8)
         calls += [self.call(q, "095ea7b3" + _addr_arg(router) + _sim_u(SIM_UINT_MAX)), buy,
                   self.call(self.token, "70a08231" + _addr_arg(self.wallet))]
         return {"stateOverrides": {self.wallet: {"balance": hex(10 ** 20)}}, "calls": calls}
+
+    def size_test(self, p: Dict[str, Any], small_in: int, small_out: int) -> Optional[Dict[str, Any]]:
+        """How much worse the price gets on a larger purchase: the same buy again, on the untouched pool, for SIM_SIZE_USD."""
+        eth_usd = self.eth_usd or self.native_usd()
+        if not eth_usd or not small_out:
+            return None
+        eth_in, usdc = int(SIM_SIZE_USD / eth_usd * 1e18), 0
+        if p["quote"] == "usdc":
+            fund = self.buy_block(p, 1, eth_in)
+            fund["calls"] = fund["calls"][:3] + [self.call(self.at["usdc"], "70a08231" + _addr_arg(self.wallet))]
+            usdc = _sim_uint(self.run([fund])[0]["calls"][3])
+            if not usdc:
+                return None
+        calls = self.run([self.buy_block(p, usdc, eth_in)])[0]["calls"]
+        return size_result(calls, usdc or eth_in, small_in, small_out)
 
     def sell_block(self, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
         q, router = self.at[p["quote"]], self.at[SIM_ROUTER_KEY[p["venue"]]]
@@ -4843,7 +4897,7 @@ class TradeSim:
         out = self.run(blocks, at)
         sell = out[-1]["calls"]
         got = _sim_uint(sell[3]) - _sim_uint(sell[0])
-        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount,
+        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount > 0,
                 "owner_ok": all(_sim_ok(c) for c in out[1]["calls"]) if owner_calls else None}
 
     def owner_test(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str, code_at: str) -> Dict[str, Any]:
@@ -4945,12 +4999,23 @@ def buyers_test(s: TradeSim, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
     return out
 
 
-# 3.119.0 HOW OLD IS THE MONEY IN THE POOL? Many frauds block no sale at all: someone makes a token, puts real money next to it, fakes buyers and takes
-# the money out again within the hour. Measured on 2026-12-23 on Base (tools/pool_age.py): of 888 random new pools with $250 or more after five
-# minutes, 881 were emptied by 90% or more a day later. On BNB Chain it was 307 of 314. So we ask an old block whether the money was already there.
-POOL_AGE_NEW = 0.10                             # under 10% of today's money an hour (or a day) ago = it came in since
+# ─────────────────────────────────────────────────────────────
+# 3.115.5 AGE OF THE POOL'S MONEY. Most frauds block no sale: the maker takes the money out of the pool within hours. So a token
+# never gets "no material red flags" when the money in its best pool came in less than an hour ago, or when we cannot read that.
+# Three ways to read it: ask an old block for the balance (nodes that keep old state), take the balance of now and undo the
+# transfers of the last hour (nodes that only keep events), or whether the pool was in use at that time (Solana, Sui).
+# ─────────────────────────────────────────────────────────────
+POOL_AGE_NEW = 0.10                              # under 10% of today's money an hour (or a day) ago = it came in since
 POOL_AGE_MEASURED = {"base": "in our count of 888 such new pools on Base, 881 were emptied within a day",
-                     "bnb": "in our count of 314 such new pools on BNB Chain, 307 were emptied within a day"}
+                     "bnb": "in our count of 314 such new pools on BNB Chain, 307 were emptied within a day"}      # only there it is a critical finding
+POOL_AGE_NOTHING = {"hour_ago": None, "day_ago": None, "token_day_ago": None}
+
+
+def _seconds_per_block(ask: Callable[[str, List], Any]) -> Tuple[int, float]:
+    """(newest block, seconds per block). Measured every time: Base went from 2 to 0.2 seconds."""
+    head = ask("eth_getBlockByNumber", ["latest", False])
+    n, ts = int(head["number"], 16), int(head["timestamp"], 16)
+    return n, (ts - int(ask("eth_getBlockByNumber", [hex(max(1, n - 2000)), False])["timestamp"], 16)) / 2000.0
 
 
 def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -4958,9 +5023,7 @@ def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[
     pools = [p for p in pools if p["quote_usd"] > 0 and re.fullmatch(r"0x[0-9a-f]{40}", str(p["pool"]))][:6]
     if not pools:
         return None
-    head = s.rpc("eth_getBlockByNumber", ["latest", False])
-    n, ts = int(head["number"], 16), int(head["timestamp"], 16)
-    step = (ts - int(s.rpc("eth_getBlockByNumber", [hex(n - 2000), False])["timestamp"], 16)) / 2000.0      # block times change: Base went from 2 to 0.2 seconds
+    n, step = _seconds_per_block(s.rpc)
     calls = [s.call(s.at["weth"], "18160ddd"), s.call(s.token, "18160ddd")] + [s.call(s.at[p["quote"]], "70a08231" + _addr_arg(p["pool"])) for p in pools]
 
     def read(at: str) -> Optional[List[int]]:
@@ -4972,7 +5035,7 @@ def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[
     now = read(hex(n))
     if not now or step <= 0:
         return None
-    out: Dict[str, Any] = {"hour_ago": None, "day_ago": None, "token_day_ago": None}
+    out: Dict[str, Any] = dict(POOL_AGE_NOTHING)
     for key, sec in (("hour_ago", 3600), ("day_ago", 86400)):
         old = read(hex(max(1, n - int(sec / step))))
         if old:
@@ -4980,50 +5043,492 @@ def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[
             out[key] = round(sum(p["quote_usd"] * min(1.0, o / float(v)) for p, o, v in zip(pools, old[2:], now[2:]) if v) / total, 3)
             if key == "day_ago":
                 out["token_day_ago"] = old[1] > 0
-        if out["hour_ago"] is not None and out["hour_ago"] < POOL_AGE_NEW and key == "day_ago":
-            out[key] = min(out[key], out["hour_ago"]) if out[key] is not None else None
+    if out["hour_ago"] is not None and out["hour_ago"] < POOL_AGE_NEW and out["day_ago"] is not None:
+        out["day_ago"] = min(out["day_ago"], out["hour_ago"])
     return out
 
 
-def pool_age_level(sim: Optional[Dict[str, Any]]) -> Tuple[Optional[str], str]:
-    a = (sim or {}).get("pool_money_age") or {}
-    if a.get("hour_ago") is not None and a["hour_ago"] < POOL_AGE_NEW:
+def pool_age_from_nodes(chain: str, pool: str, quote: str) -> Optional[Dict[str, Any]]:
+    """The same with plain questions to every node we know: the balance an hour ago, or else today's balance without the transfers of the
+    last hour. "latest" and not a block number for today: behind one address stand nodes that differ by a few blocks."""
+    urls = list(dict.fromkeys(list(SIM_RPCS.get(chain, [])) + list(LEND_RPCS.get(chain, []))))
+    for url in urls:
+        try:
+            n, step = _seconds_per_block(lambda m, p: _rpc(url, m, p, timeout=6))
+            if step <= 0:
+                continue
+            old = max(1, n - int(3600 / step))
+
+            def word(data: str, at: str) -> int:
+                return int(_rpc(url, "eth_call", [{"to": quote, "data": "0x" + data}, at], timeout=6) or "0x0", 16)
+            bal = word("70a08231" + _addr_arg(pool), "latest")
+            if not bal:
+                return None
+            try:
+                was = word("70a08231" + _addr_arg(pool), hex(old)) if word("18160ddd", hex(old)) else None
+            except Exception:  # noqa: BLE001 - no old state here
+                was = None
+            if was is None:
+                was = bal
+                for sign, topics in ((-1, [SIM_TRANSFER_TOPIC, None, "0x" + _addr_arg(pool)]), (1, [SIM_TRANSFER_TOPIC, "0x" + _addr_arg(pool)])):
+                    logs = _rpc(url, "eth_getLogs", [{"address": quote, "topics": topics, "fromBlock": hex(old + 1), "toBlock": "latest"}], timeout=12)
+                    if not isinstance(logs, list):
+                        raise RuntimeError("no list of events")
+                    was += sign * sum(int(str(x.get("data") or "0x0"), 16) for x in logs)
+            return dict(POOL_AGE_NOTHING, hour_ago=round(max(0.0, min(1.0, was / float(bal))), 3))
+        except Exception:  # noqa: BLE001 - try the next node
+            continue
+    return None
+
+
+_SOL_MARK: Dict[int, Tuple[float, str]] = {}      # seconds back -> (read at, a transaction of that moment)
+
+
+def _sol_mark(back: int) -> str:
+    """Any transaction from just over `back` seconds ago. "What did this pool do before it?" is then one question, however busy the pool is."""
+    got = _SOL_MARK.get(back)
+    if got and time.time() - got[0] < 600:
+        return got[1]
+
+    def block(slot: int) -> Dict[str, Any]:
+        last: Optional[Exception] = None
+        for k in range(5):                               # some slots have no block
+            try:
+                b = _sol_rpc("getBlock", [slot - k, {"transactionDetails": "signatures", "rewards": False, "maxSupportedTransactionVersion": 0}])
+                if b and b.get("signatures") and b.get("blockTime"):
+                    return b
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+        raise RuntimeError("no Solana block: {}".format(str(last)[:100]))
+    now = int(_sol_rpc("getSlot", []))
+    slot, step = now - 5000, 0.0
+    for _ in range(4):
+        b = block(slot)
+        age = time.time() - b["blockTime"]
+        if back <= age <= back * 1.25:
+            _SOL_MARK[back] = (time.time(), b["signatures"][0])
+            return b["signatures"][0]
+        step = age / float(now - slot)                   # seconds per slot, measured over the way so far
+        slot = now - int(back * 1.1 / step)
+    raise RuntimeError("no Solana block of the right age")
+
+
+def _tron_post(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    last: Optional[Exception] = None
+    for url in TRON_NODES:
+        try:
+            out = _http_post_json(url + "/" + path, body, timeout=8)
+            if out:
+                return out
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise RuntimeError("tron nodes: {}".format(str(last)[:100]))
+
+
+def alt_pool_age(chain: str, pool: str) -> Optional[Dict[str, Any]]:
+    """Solana, Sui, TON and Tron: was the pool there an hour and a day ago. Money that was added to an older pool is not seen this way."""
+    if chain == "ton":
+        was = [bool(_ton_get("{}/v3/transactions?account={}&end_utime={}&limit=1".format(TON_API, urllib.parse.quote(pool), int(time.time()) - back)).get("transactions"))
+               for back in (3600, 86400)]
+        return dict(POOL_AGE_NOTHING, hour_ago=float(was[0]), day_ago=float(was[1]))
+    if chain == "tron":                                  # the transaction that made the pool contract
+        made = _tron_post("wallet/getcontract", {"value": "41" + pool[2:]}).get("trx_hash")
+        at = _tron_post("wallet/gettransactioninfobyid", {"value": made}).get("blockTimeStamp") if made else None
+        if not at:
+            return None
+        age = time.time() - at / 1000.0
+        return dict(POOL_AGE_NOTHING, hour_ago=0.0 if age < 3600 else 1.0, day_ago=0.0 if age < 86400 else 1.0)
+    if chain == "sui":
+        rows = ((_sui_gql("query($p:SuiAddress!){transactions(first:1,filter:{affectedObject:$p}){nodes{effects{timestamp}}}}", {"p": pool})
+                 .get("transactions") or {}).get("nodes") or [])
+        if not rows:
+            return None
+        age = time.time() - calendar.timegm(time.strptime(rows[0]["effects"]["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+        return dict(POOL_AGE_NOTHING, hour_ago=0.0 if age < 3600 else 1.0, day_ago=0.0 if age < 86400 else 1.0)
+    if _sol_rpc("getSignaturesForAddress", [pool, {"limit": 1, "before": _sol_mark(3600)}]):
+        return dict(POOL_AGE_NOTHING, hour_ago=1.0)
+    # Nothing before that moment: a new pool, or one that slept longer than a free node remembers. This node has the whole history.
+    rows = _rpc(SOLANA_BATCH_RPC, "getSignaturesForAddress", [pool, {"limit": 1, "before": _sol_mark(3600)}], timeout=8)
+    if not isinstance(rows, list):
+        return None
+    return dict(POOL_AGE_NOTHING, hour_ago=1.0 if rows else 0.0)
+
+
+def pool_age_level(chain: str, a: Optional[Dict[str, Any]]) -> Tuple[Optional[str], str]:
+    """(level or None, why). "unknown" when the last hour could not be read. Pure."""
+    a = a or {}
+    if a.get("hour_ago") is None:
+        return "unknown", "we could not read how long the money has been in this pool; new pools are often emptied within hours"
+    if a["hour_ago"] < POOL_AGE_NEW:
         why = "the money in this pool came in less than an hour ago, and whoever put it in can often take it out again at once"
-        if a.get("token_day_ago"):
+        if a.get("token_day_ago") or chain not in POOL_AGE_MEASURED:
             return "elevated", why
-        note = POOL_AGE_MEASURED.get(str((sim or {}).get("chain")))
-        return "critical", why + ("; " + note if note else "")
+        return "critical", why + "; " + POOL_AGE_MEASURED[chain]
     if a.get("day_ago") is not None and a["day_ago"] < POOL_AGE_NEW:
         return "elevated", "the money in this pool came in less than a day ago; new pools are often emptied within days"
     return None, ""
 
 
-def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base") -> Dict[str, Any]:
-    """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target)."""
-    s = TradeSim(token, chain)
+def with_pool_age(chain: str, dims: Dict[str, Dict[str, Any]], recognized: bool, liq: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Put the age of the pool's money into the trading finding. An unread age only counts where the answer would else be clean. Pure."""
+    if recognized or not liq:
+        return dims
+    level, why = pool_age_level(chain, liq.get("money_age"))
+    old = dims["trading"]
+    if level == "unknown":
+        if verdict_decide(dims, recognized)[0] == "NO_MATERIAL_RED_FLAGS_DETECTED":
+            return dict(dims, liquidity=_dim("unknown", why))
+        return dims
+    if not level or old["level"] in ("critical", "unknown"):
+        return dims
+    return dict(dims, trading=_dim(level if _LVL[level] > _LVL.get(old["level"], 0) else old["level"], why + "; " + old["why"]))
+
+
+def money_newer_than(chain: str, a: Optional[Dict[str, Any]]) -> Optional[str]:
+    level, _ = pool_age_level(chain, a)
+    return None if level == "unknown" else "older" if not level else "1 hour" if a["hour_ago"] < POOL_AGE_NEW else "1 day"
+
+
+# ─────────────────────────────────────────────────────────────
+# 3.118.0 UNISWAP V4 TRADE TEST. In our sample of 22 Dec 2026 about half of the tokens that were really traded on Base had only v4 pools.
+# v4 has no factory to ask: a pool is found by hashing its key (two tokens, fee, tick spacing, hook). We try the keys that launchpads
+# and the Uniswap app use; the list comes from the Initialize events of the PoolManager. If none exists we read the token's own Initialize
+# events of the last days (V4_SCAN), because pools with odd keys are often new, and some take 85% of every trade. Older ones are not found.
+# ─────────────────────────────────────────────────────────────
+V4_PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3"
+V4_MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11"      # reads the balance of the chain's own coin
+V4_ZERO = "0x" + "0" * 40
+V4_DYNAMIC = 0x800000
+V4_CHAINS: Dict[str, Dict[str, Any]] = {
+    "base": {"manager": "0x498581ff718922c3f8e6a244956af099b2652b2b", "view": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71", "positions": "0x7c5f5a4bbd8fd63184577525326123b519429bdc",
+             "router": "0x6ff5693b99212da76ad316178a184ab56d299b43", "zora": "0x1111111111166b7fe7bd91427724b487980afc69",
+             "keys": (("weth", V4_DYNAMIC, 200, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("zora", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"),
+                      ("weth", 0, 60, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("eth", 5000, 100, V4_ZERO),
+                      ("eth", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"), ("weth", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"),
+                      ("eth", 0, 200, "0x5e320ea6278107968c119942e57d876c5f922acc"), ("usdc", 0, 200, "0x5e320ea6278107968c119942e57d876c5f922acc"),
+                      ("eth", 0, 200, "0x9c7155d7216454d9d894f792c8b5c564f2c66acc"), ("eth", 0, 200, "0x1f91c998e7c2f4b690d75bdbf6502bdcd6e02acc"),
+                      ("weth", V4_DYNAMIC, 200, "0xb429d62f8f3bffb98cdb9569533ea23bf0ba28cc"), ("eth", 0, 60, "0x588c683ecc450f8b2aadb13d7f63792b840425dc"),
+                      ("usdc", V4_DYNAMIC, 10, "0xbb7784a4d481184283ed89619a3e3ed143e1adc0"), ("zora", V4_DYNAMIC, 10, "0xbb7784a4d481184283ed89619a3e3ed143e1adc0"),
+                      ("weth", V4_DYNAMIC, 10, "0xbb7784a4d481184283ed89619a3e3ed143e1adc0"), ("weth", 3000, 60, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"),
+                      ("weth", 10000, 60, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"), ("weth", 10000, 200, "0xbdf938149ac6a781f94faa0ed45e6a0e984c6544"),
+                      ("usdc", V4_DYNAMIC, 200, "0x0469a4bd3724dc86c9542f4694c976da13c450c0"), ("weth", V4_DYNAMIC, 200, "0xf8df392d399af9c1235b02e5df8c56fedb7978cc"), ("eth", 0, 200, "0xab4336dc7e479a2fdaa63be5cbfc97fec77e60cc"),
+                      ("eth", V4_DYNAMIC, 200, "0x0d9ddcc907658e3c61318d0f979f978e600aa880"), ("weth", V4_DYNAMIC, 60, "0xacf358b129423f0107b0bf892b3eff6c770128cc"))},
+    "ethereum": {"manager": "0x000000000004444c5dc75cb358380d2e3de08a90", "view": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227", "positions": "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e",
+                 "router": "0x66a9893cc07d91d95644aedd05d03f95e1dba8af", "usdt": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+                 "keys": (("weth", 0, 200, "0x322dcec4958c14e021a9f1cd49df11b9457968cc"),
+                          ("usdt", 100, 1, V4_ZERO), ("usdt", 500, 10, V4_ZERO), ("usdt", 3000, 60, V4_ZERO), ("usdt", 10000, 200, V4_ZERO))},
+    "arbitrum": {"manager": "0x360e68faccca8ca495c1b759fd9eee466db9fb32", "view": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990", "positions": "0xd88f38f930b7952f2db2432cb002e7abbf3dd869",
+                 "router": "0xa51afafe0263b40edaef0df8781ea9aa03e381a3", "keys": ()},
+}
+V4_INIT_TOPIC = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438"
+V4_SCAN = {"base": (49000, 7), "ethereum": (9900, 4), "arbitrum": (49000, 6)}          # blocks per read, reads
+V4_PROBE_USD = (10.0, 90.0)
+V4_SWAP_TOPIC = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f"
+V4_FEE_MAX = 100000                             # 10%: a pool that keeps more for itself says nothing about the token
+V4_NOT_SETTLED = "0x5212cba1"                   # the token delivered a little less than was sent (rounding or a fee on transfer)
+V4_LIQUIDITY_TOPIC = "0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec"
+V4_RECEIPTS = 4                                # recent transfers whose transaction is read to find the pool in use
+V4_PLAIN = tuple((q, fee, tick, V4_ZERO) for q in ("eth", "usdc") for fee, tick in ((100, 1), (500, 10), (3000, 60), (10000, 200)))
+_V4_RATE: Dict[str, Tuple[float, int]] = {}
+
+
+def keccak256(data: bytes) -> bytes:
+    """Ethereum's hash (hashlib only has the later SHA-3 standard, which pads differently)."""
+    mask, rate = (1 << 64) - 1, 136
+    rol = lambda v, n: ((v << n) | (v >> (64 - n))) & mask if n else v
+    buf = bytearray(data) + b"\x01"
+    buf += b"\x00" * (-len(buf) % rate)
+    buf[-1] |= 0x80
+    a = [0] * 25
+    for off in range(0, len(buf), rate):
+        for i in range(rate // 8):
+            a[i] ^= int.from_bytes(buf[off + 8 * i:off + 8 * i + 8], "little")
+        lfsr = 1
+        for _ in range(24):
+            c = [a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20] for x in range(5)]
+            d = [c[(x + 4) % 5] ^ rol(c[(x + 1) % 5], 1) for x in range(5)]
+            a = [a[i] ^ d[i % 5] for i in range(25)]
+            x, y, cur = 1, 0, a[1]
+            for t in range(24):
+                x, y = y, (2 * x + 3 * y) % 5
+                cur, a[x + 5 * y] = a[x + 5 * y], rol(cur, (t + 1) * (t + 2) // 2 % 64)
+            for y in range(0, 25, 5):
+                r = a[y:y + 5]
+                for x in range(5):
+                    a[y + x] = r[x] ^ (~r[(x + 1) % 5] & mask & r[(x + 2) % 5])
+            for j in range(7):
+                if lfsr & 1:
+                    a[0] ^= 1 << ((1 << j) - 1)
+                lfsr = (lfsr << 1) ^ (0x171 if lfsr & 0x80 else 0)
+    return b"".join(v.to_bytes(8, "little") for v in a[:4])
+
+
+class V4Sim(TradeSim):
+    """The same test through Uniswap's own router for v4. A pool is {"key": hex of the five key words, "quote", "qaddr", "zero": quote sorts first}."""
+
+    def __init__(self, token: str, chain: str):
+        super().__init__(token, chain)
+        self.v4 = V4_CHAINS[chain]
+        self.empty = 0                           # pools that were opened but give nothing any more
+        self.quick = False                       # True: only look at the usual pool types, do not search the events
+        self.odd: set = set()                    # hooks (a pool's own rules) that we only know from a recent trade
+
+    def quote_address(self, q: str) -> str:
+        return V4_ZERO if q == "eth" else (self.v4.get(q) or self.at[q]).lower()
+
+    def label(self, quote: str) -> str:
+        return {"eth": "ETH", "zora": "ZORA", "usdt": "USDT"}.get(quote) or super().label(quote)
+
+    def pools(self) -> List[Dict[str, Any]]:
+        self.eth_usd = _token_usd(self.chain, self.at["weth"], 18)
+        if not self.eth_usd:
+            raise RuntimeError("no ETH price to size the pools")
+        out = self.live([(q, self.quote_address(q), fee, tick, hook) for q, fee, tick, hook in self.v4["keys"] + V4_PLAIN])
+        for more in () if self.quick else (self.recent_keys, self.traded_keys):
+            if out and out[0]["quote_usd"] >= SIM_MIN_POOL_USD:
+                break
+            known = {p["key"] for p in out}
+            out = sorted(out + [p for p in self.live(more()) if p["key"] not in known], key=lambda p: -p["tokens"])
+        return out
+
+    def money_age(self, p: Dict[str, Any]) -> Dict[str, Any]:
+        """Share of today's active liquidity that was there an hour and a day ago. Nodes without old state: undo the changes of the last hour."""
+        n, step = _seconds_per_block(self.rpc)
+        pid, out = keccak256(bytes.fromhex(p["key"])).hex(), dict(POOL_AGE_NOTHING)
+        calls = [self.call(self.v4["view"], "fa6793d5" + pid), self.call(self.v4["view"], "c815641c" + pid), self.call(self.token, "18160ddd"),
+                 self.call(self.at["weth"], "18160ddd")]
+        now = _sim_uint(self.run([{"calls": calls}])[0]["calls"][0])
+        for key, sec in (("hour_ago", 3600), ("day_ago", 86400)):
+            try:
+                v = [_sim_uint(c) for c in self.run([{"calls": calls}], hex(max(1, n - int(sec / step))))[0]["calls"]]
+            except Exception:  # noqa: BLE001
+                continue
+            if v[3]:                             # an old block without any wrapped coin is a node without that state
+                out[key] = 0.0 if not v[1] else round(min(1.0, v[0] / float(now)), 3) if now else 1.0
+                if key == "day_ago":
+                    out["token_day_ago"] = v[2] > 0
+        if out["hour_ago"] is None and step > 0:
+            logs = self.rpc("eth_getLogs", [{"address": self.v4["manager"], "topics": [[V4_INIT_TOPIC, V4_LIQUIDITY_TOPIC], "0x" + pid],
+                                             "fromBlock": hex(n - min(SIM_LOG_BLOCKS, int(3600 / step))), "toBlock": "latest"}])
+            if isinstance(logs, list):
+                added = 0
+                for x in logs:
+                    w = _words(str(x.get("data") or "0x")[2:])
+                    if x["topics"][0] == V4_LIQUIDITY_TOPIC and len(w) >= 3:
+                        added += w[2] - 2 ** 256 if w[2] >> 255 else w[2]
+                new = any(x["topics"][0] == V4_INIT_TOPIC for x in logs)
+                out["hour_ago"] = 0.0 if new else round(max(0.0, min(1.0, 1.0 - added / float(now))), 3) if now else 1.0
+        return out
+
+    def traded_keys(self) -> List[Tuple[str, str, int, int, str]]:
+        """Keys of the pools that the newest transfers went through, whatever their age: Uniswap's position contract knows the key of a pool."""
+        try:
+            ids: Dict[str, int] = {}
+            for tx in recent_moves(self)[:V4_RECEIPTS]:
+                for log in (self.rpc("eth_getTransactionReceipt", [tx]) or {}).get("logs") or []:
+                    if log["address"].lower() == self.v4["manager"] and log["topics"][0] == V4_SWAP_TOPIC:
+                        ids[log["topics"][1]] = 1
+            found = self.run([{"calls": [self.call(self.v4["positions"], "86b6be7d" + i[2:52] + "0" * 14) for i in ids]}])[0]["calls"] if ids else []
+        except Exception:  # noqa: BLE001
+            return []
+        names = {self.quote_address(q): q for q in ("eth", "weth", "usdc") + tuple(q for q in ("zora", "usdt") if q in self.v4)}
+        keys = []
+        for c in found:
+            w = _words(str(c.get("returnData") or "0x")[2:])
+            pair = ["0x" + hex(v)[2:].rjust(40, "0") for v in w[:2]]
+            if len(w) >= 5 and self.token in pair:
+                other = pair[1 - pair.index(self.token)]
+                if other in names and w[3] < 2 ** 23 and (w[2] <= V4_FEE_MAX or w[2] == V4_DYNAMIC):
+                    keys.append((names[other], other, w[2], w[3], "0x" + hex(w[4])[2:].rjust(40, "0")))
+        self.odd = {k[4] for k in keys} - {V4_ZERO} - {k[3] for k in self.v4["keys"]}
+        return keys
+
+    def recent_keys(self) -> List[Tuple[str, str, int, int, str]]:
+        """Pool keys from the token's Initialize events of the last days."""
+        head, (step, reads), names = int(self.rpc("eth_blockNumber", []), 16), V4_SCAN[self.chain], {}
+        for q in ("eth", "weth", "usdc") + tuple(q for q in ("zora", "usdt") if q in self.v4):
+            names[self.quote_address(q)] = q
+        keys = []
+        for i in range(reads):
+            for topics in ([V4_INIT_TOPIC, None, None, "0x" + _addr_arg(self.token)], [V4_INIT_TOPIC, None, "0x" + _addr_arg(self.token)]):
+                try:
+                    logs = self.rpc("eth_getLogs", [{"address": self.v4["manager"], "topics": topics, "fromBlock": hex(head - (i + 1) * step + 1),
+                                                     "toBlock": hex(head - i * step)}]) or []
+                except Exception:  # noqa: BLE001
+                    logs = []
+                for log in logs:
+                    other = [a for a in ("0x" + t[-40:].lower() for t in log["topics"][2:4]) if a != self.token]
+                    w = _words(str(log.get("data") or "0x")[2:])
+                    if other and other[0] in names and len(w) >= 3 and w[1] < 2 ** 23 and (w[0] <= V4_FEE_MAX or w[0] == V4_DYNAMIC):
+                        keys.append((names[other[0]], other[0], w[0], w[1], "0x" + hex(w[2])[2:].rjust(40, "0")))
+            if keys:
+                break
+        return list(dict.fromkeys(keys))[:20]
+
+    def live(self, keys: List[Tuple[str, str, int, int, str]]) -> List[Dict[str, Any]]:
+        """The pools with these keys that hold liquidity now, the one that gives most tokens for $100 first."""
+        found, ask = [], []
+        for q, qa, fee, tick, hook in keys:
+            if qa == self.token:
+                continue
+            zero = int(qa, 16) < int(self.token, 16)
+            key = "".join((_addr_arg(qa if zero else self.token), _addr_arg(self.token if zero else qa), _sim_u(fee), _sim_u(tick), _addr_arg(hook)))
+            pid = keccak256(bytes.fromhex(key)).hex()
+            found.append({"venue": "Uniswap v4", "quote": q, "qaddr": qa, "zero": zero, "key": key, "pool": self.v4["manager"], "param": fee})
+            ask += [self.call(self.v4["view"], "fa6793d5" + pid), self.call(self.v4["view"], "c815641c" + pid)]
+        if not found:
+            return []
+        r = self.run([{"calls": ask}])[0]["calls"]
+        # A price is enough: right after a launch no liquidity is active at the current price, yet a purchase works.
+        found = [p for i, p in enumerate(found) if _sim_uint(r[2 * i + 1])]
+        out = []
+        for part in (found[i:i + 6] for i in range(0, len(found), 6)):
+            blocks, sums = [], []
+            for p in part:                                   # two purchases in a row: tokens received and how fast the price moves
+                x = [self.quote_in(p, usd) for usd in V4_PROBE_USD]
+                blocks += [self.buy_block(p, v) for v in x] if all(x) else []
+                sums.append(x)
+            prev = 0
+            calls = iter(self.run(blocks)) if blocks else iter(())
+            for p, x in zip(part, sums):
+                if not all(x):
+                    continue
+                a, b = (_sim_uint(next(calls)["calls"][-1]) for _ in x)
+                one, two, prev = a - prev, b - a, max(prev, b)
+                if one <= 0:
+                    self.empty += 1
+                elif two > 0:
+                    keep = min(0.9999, (two / x[1]) / (one / x[0]))
+                    out.append(dict(p, tokens=one + two, quote_usd=round(sum(V4_PROBE_USD) * keep / (1 - keep), 2)))
+        return sorted(out, key=lambda p: -p["tokens"])
+
+    def zora_usd(self) -> float:
+        """USD for the smallest unit of ZORA, from a simulated purchase, kept for ten minutes."""
+        at, got = _V4_RATE.get(self.chain, (0.0, 0))
+        if time.time() - at > 600 or not got:
+            z = TradeSim(self.v4["zora"], self.chain)
+            pool = next((p for p in z.pools() if p["quote"] == "weth"), None)
+            got = _sim_uint(z.run([z.buy_block(pool, 0)])[0]["calls"][-1]) if pool else 0
+            _V4_RATE[self.chain] = (time.time(), got)
+        return SIM_ETH_IN / 1e18 * (self.eth_usd or 0.0) / got if got else 0.0
+
+    def quote_in(self, p: Dict[str, Any], usd: float) -> int:
+        """How many quote coins that many dollars are."""
+        unit = 1e-6 if p["quote"] in ("usdc", "usdt") else self.zora_usd() if p["quote"] == "zora" else (self.eth_usd or 0.0) / 1e18
+        return int(usd / unit) if unit else 0
+
+    def swap(self, p: Dict[str, Any], tin: str, tout: str, amount: int, who: str = "") -> Dict[str, str]:
+        zero_for_one = tin.lower() == ("0x" + p["key"][24:64])
+        pad = lambda h: h + "0" * (-len(h) % 64)
+        dyn = lambda h: _sim_u(len(h) // 2) + pad(h)
+        arr = lambda xs: _sim_u(len(xs)) + "".join(_sim_u(32 * len(xs) + sum(len(dyn(y)) // 2 for y in xs[:i])) for i in range(len(xs))) + "".join(dyn(x) for x in xs)
+        one = _sim_u(32) + p["key"] + _sim_u(int(zero_for_one)) + _sim_u(amount) + _sim_u(0) + _sim_u(288) + _sim_u(0)
+        params = [one, _addr_arg(tin) + _sim_u(SIM_UINT_MAX), _addr_arg(tout) + _sim_u(0)]
+        plan = _sim_u(64) + _sim_u(128) + dyn("060c0f") + arr(params)          # swap exact in, pay all, take all
+        data = "3593564c" + _sim_u(96) + _sim_u(160) + _sim_u(2 ** 40) + dyn("10") + arr([plan])
+        return self.call(self.v4["router"], data, frm=who, value=amount if tin == V4_ZERO else 0)
+
+    def approvals(self, coin: str, who: str = "") -> List[Dict[str, str]]:
+        return [self.call(coin, "095ea7b3" + _addr_arg(V4_PERMIT2) + _sim_u(SIM_UINT_MAX), frm=who),
+                self.call(V4_PERMIT2, "87517c45" + _addr_arg(coin) + _addr_arg(self.v4["router"]) + _sim_u(2 ** 160 - 1) + _sim_u(2 ** 40), frm=who)]
+
+    def buy_block(self, p: Dict[str, Any], usdc_in: int, eth_in: int = 0) -> Dict[str, Any]:
+        """usdc_in = amount of the quote coin. WETH is wrapped; other quote coins are lent by the PoolManager, which holds plenty."""
+        calls = self.approvals(self.token)
+        if p["quote"] == "weth":
+            calls.append(self.call(p["qaddr"], "d0e30db0", value=usdc_in))
+        elif p["quote"] != "eth":
+            calls.append(self.call(p["qaddr"], "a9059cbb" + _addr_arg(self.wallet) + _sim_u(usdc_in), frm=self.v4["manager"]))
+        if p["quote"] != "eth":
+            calls += self.approvals(p["qaddr"])
+        calls += [self.swap(p, p["qaddr"], self.token, usdc_in), self.call(self.token, "70a08231" + _addr_arg(self.wallet))]
+        return {"stateOverrides": {self.wallet: {"balance": hex(10 ** 21)}, self.v4["manager"]: {"balance": hex(10 ** 24)}}, "calls": calls}
+
+    def sell_block(self, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
+        read = (self.call(V4_MULTICALL, "4d2301cc" + _addr_arg(self.wallet)) if p["quote"] == "eth"
+                else self.call(p["qaddr"], "70a08231" + _addr_arg(self.wallet)))
+        return {"calls": [read, self.approvals(self.token)[0], self.swap(p, self.token, p["qaddr"], amount), read]}
+
+    def insider_exit(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str) -> Dict[str, Any]:
+        """The owner sells everything first. Who owns v4 liquidity is not read."""
+        v = [_sim_uint(c) for c in self.run([{"calls": [self.call(self.token, "18160ddd"), self.call(self.token, "70a08231" + _addr_arg(owner))]}])[0]["calls"]]
+        out: Dict[str, Any] = {"owner_token_share_pct": round(100 * v[1] / v[0], 2) if v[0] else None}
+        if v[0] and v[1] / v[0] >= 0.005:
+            r = self.round_trip(p, amount, usdc_in, self.approvals(self.token, owner) + [self.swap(p, self.token, p["qaddr"], v[1], who=owner)])
+            out["your_sale_after_owner_sells_pct"] = None if not r["owner_ok"] else round(100 * r["got"] / normal, 1) if r["ok"] else 0.0
+        return out
+
+    def size_test(self, p: Dict[str, Any], small_in: int, small_out: int) -> Optional[Dict[str, Any]]:
+        big = self.quote_in(p, SIM_SIZE_USD)
+        return size_result(self.run([self.buy_block(p, big)])[0]["calls"], big, small_in, small_out) if big and small_out else None
+
+
+def recent_moves(s: TradeSim) -> List[str]:
+    """Transactions of about the last hour that moved the token, newest first. Raises when the node does not answer."""
+    head = int(s.rpc("eth_blockNumber", []), 16)
+    # Block times change (Base went from 2 to 0.2 seconds), so the hour is measured, not assumed.
+    now, old = (int(s.rpc("eth_getBlockByNumber", [hex(n), False])["timestamp"], 16) for n in (head, head - 1000))
+    hour = min(SIM_LOG_BLOCKS, int(3600 * 1000 / max(1, now - old)))
+    logs = s.rpc("eth_getLogs", [{"address": s.token, "topics": [SIM_TRANSFER_TOPIC], "fromBlock": hex(head - hour), "toBlock": hex(head)}])
+    return list(dict.fromkeys(str(x["transactionHash"]) for x in reversed(logs or [])))
+
+
+def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base",
+                    skip: str = "", again: bool = False) -> Dict[str, Any]:
+    """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target); skip = pool to leave out;
+    again = this is the repeat of a refused sale."""
+    s: TradeSim = TradeSim(token, chain)
     out: Dict[str, Any] = {"tested": False, "size": "{:g} {}".format(s.size / 1e18, s.native),
                            "method": "eth_simulateV1 on live chain state; nothing was signed or spent"}
     pools = s.pools()
+    if chain in V4_CHAINS:
+        four = V4Sim(token, chain)
+        four.quick = bool(pools) and pools[0]["quote_usd"] >= SIM_ENOUGH_USD
+        try:
+            found = four.pools()
+        except Exception:  # noqa: BLE001
+            found = []
+        if found and found[0]["quote_usd"] >= max(SIM_MIN_POOL_USD, 3 * (pools[0]["quote_usd"] if pools else 0.0)):
+            s, pools = four, found
+        opened, best = four.empty + len(found) + len(pools), max([x["quote_usd"] for x in found + pools] or [0.0])
+    else:
+        opened, best = len(pools), max([x["quote_usd"] for x in pools] or [0.0])
+    if opened and best < SIM_DUST_USD and not skip:
+        # A token that still moves trades in a pool we do not know. "No market" is only said when nothing moves any more.
+        try:
+            moves: Optional[int] = len(recent_moves(s))
+        except Exception:  # noqa: BLE001
+            moves = None
+        out.update(moves_last_hour=moves, why="the deepest pool we found holds next to nothing (${:,.2f}){}".format(
+            best, ", but the token moved {} times in the last hour, so it is probably traded where we do not read".format(moves)
+            if moves is not None and moves >= SIM_STILL_MOVES else ""))
+        if moves is not None and moves < SIM_STILL_MOVES:
+            out["pools_empty"] = True
+        return out
+    in_v4 = isinstance(s, V4Sim)
+    s.deadline = time.monotonic() + SIM_DEADLINE_SEC      # the search for pools does not eat the time of the test itself
+    pools = [x for x in pools if not skip or x.get("key", x["pool"]) != skip]
     if pools:
         out.update({"venue": pools[0]["venue"], "pool": pools[0]["pool"], "quote": s.label(pools[0]["quote"]),
                     "pool_quote_usd": pools[0]["quote_usd"]})
     usable = [p for p in pools if p["quote_usd"] >= SIM_MIN_POOL_USD]
     if not usable:
         out["why"] = ("the deepest pool holds under ${:,.0f} of {} or {}".format(SIM_MIN_POOL_USD, s.label("weth"), s.label("usdc")) if pools else
-                      "no pool against {} or {} on the exchanges we simulate (Uniswap v4 is not covered)".format(s.label("weth"), s.label("usdc")))
+                      "no pool against {} or {} on the exchanges we simulate{}".format(
+                          s.label("weth"), s.label("usdc"), " (on Uniswap v4 only the usual pool types are found)" if chain in V4_CHAINS else " (Uniswap v4 is not covered)"))
         return out
-    out["chain"] = chain
     try:
-        out["pool_money_age"] = pool_money_age(s, pools)
-    except Exception as exc:  # noqa: BLE001 - an unknown age is said as unknown, it never stops the trade test
+        out["pool_money_age"] = s.money_age(usable[0]) if isinstance(s, V4Sim) else pool_money_age(s, pools)
+    except Exception as exc:  # noqa: BLE001 - an unread age never stops the trade test
         print("pool age {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
-        out["pool_money_age"] = None
     p, amount, usdc_in, buy = usable[0], 0, 0, {}
     # a refused purchase is tried in the second pool, and then 20 times smaller: some tokens cap a purchase or a wallet
     for i, p in enumerate(usable[:2] + usable[:1]):
         if i == len(usable[:2]):
             s.size, usdc_in = s.size // 20, usdc_in // 20
-        if p["quote"] == "usdc" and not usdc_in:
+        if in_v4:
+            usdc_in = s.quote_in(p, s.size / 1e18 * (s.eth_usd or 0.0))
+        elif p["quote"] == "usdc" and not usdc_in:
             usdc_in = s.fund_usd()
             if not usdc_in:
                 raise RuntimeError("the simulated wallet could not get {}".format(s.label("usdc")))
@@ -5039,16 +5544,19 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
     if not out["buy_ok"]:
         out["buy_error"] = _sim_error(buy)
         return out
-    left = _sim_moved(buy, s.token, frm=p["pool"])
+    bought, left = amount, _sim_moved(buy, s.token, frm=p["pool"])
+    spent = usdc_in if in_v4 or p["quote"] == "usdc" else s.size
     out["buy_tax_pct"] = round(max(0.0, 100 * (1 - amount / left)), 2) if left else None
     r = s.round_trip(p, amount, usdc_in)
     if not r["ok"]:
         # 3.115.4: some tokens refuse the sale of a whole balance or of more than a set amount. That is not "cannot be sold".
-        for share in SIM_SMALLER_SALES:
+        # On v4 a token that rounds its transfers fails for some amounts and works for others: also not a trap.
+        rounds = in_v4 and _sim_raw(r["sell"]) == V4_NOT_SETTLED
+        for share in SIM_SMALLER_SALES + ((0.98, 0.97, 0.95, 0.9) if rounds else ()):
             part = s.round_trip(p, int(amount * share), usdc_in)
             if part["ok"]:
                 amount, r = int(amount * share), dict(part, got=int(part["got"] / share))
-                if share < 0.99:
+                if share < 0.99 and not rounds:
                     out["largest_sale_that_worked_pct"] = round(100 * share)
                 break
     if not r["ok"]:
@@ -5066,8 +5574,6 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
                 out["sell_stops_later"], r = True, later[-1]
         except Exception:  # noqa: BLE001
             out["sell_stops_later"] = None               # not tested; the immediate sale did work
-    if not r["ok"] and not r["bought"]:
-        return {"tested": False, "size": out["size"], "method": out["method"], "why": "the simulated purchase worked once and then failed, so a sale could not be tried"}
     out["sell_ok"] = r["ok"]
     try:
         out["code_fingerprint"] = code_fingerprint(str(s.rpc("eth_getCode", [code_at or token, "latest"]) or ""))
@@ -5075,12 +5581,37 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
         out["code_fingerprint"] = None
     if not r["ok"]:
         out["sell_error"] = _sim_error(r["sell"]) + (" (a sale right after the purchase works, an hour later it does not)" if out.get("sell_stops_later") else "")
-        return out
+        if not skip and len(usable) > 1:         # one bad pool is not a bad token: the sale must fail in a second pool too
+            try:
+                other = build_trade_sim(token, owner, code_at, chain, p.get("key", p["pool"]))
+            except Exception:  # noqa: BLE001
+                other = {}
+            if other.get("sell_ok"):
+                return dict(other, refused_in_other_pool=p["pool"])
+        if not skip and not again:               # one run can fail for its own reasons (seen with MUSD): a refusal must happen twice
+            time.sleep(0.5)
+            fresh = _sim_uint(s.run([s.buy_block(p, usdc_in)])[0]["calls"][-1])
+            if fresh and s.round_trip(p, fresh, usdc_in)["ok"]:
+                return build_trade_sim(token, owner, code_at, chain, again=True)
+        # Two refusals that can come from our route instead of the token are "not tested", never "cannot be sold".
+        if not r["bought"]:
+            why = "the test purchase did not give the same result twice, so the sale after it proves nothing"
+        elif in_v4 and _sim_raw(r["sell"]) == V4_NOT_SETTLED:
+            why = "the token delivers less than is sent, which our test route on Uniswap v4 cannot handle"
+        elif in_v4 and "0x" + p["key"][-40:] in s.odd:
+            why = "the pool in use has rules of its own (a hook) that our test sale did not get through"
+        else:
+            return out
+        return {k: out[k] for k in ("size", "method", "venue", "pool", "quote", "pool_quote_usd")} | {"tested": False, "why": why}
     arrived = _sim_moved(r["sell"], s.token, to=p["pool"])
     out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / amount)), 2) if arrived else None
-    out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / (usdc_in if p["quote"] == "usdc" else s.size)), 2)
+    out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / spent), 2)
     try:
-        out["earlier_buyers"] = buyers_test(s, p, amount)
+        out["size_test"] = s.size_test(p, spent, bought)
+    except Exception:  # noqa: BLE001
+        out["size_test"] = None
+    try:
+        out["earlier_buyers"] = None if in_v4 else buyers_test(s, p, amount)      # v4 pools share one address, so their buyers cannot be listed this way
     except Exception as exc:  # noqa: BLE001
         print("buyers test {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
         out["earlier_buyers"] = None
@@ -5437,14 +5968,7 @@ def sim_buyers_share(sim: Optional[Dict[str, Any]]) -> Optional[float]:
 
 
 def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
-    """Trading level from a finished simulation, and how old the money in the pool is. Pure."""
-    d, (level, why) = _sim_sale_dim(sim), pool_age_level(sim)
-    if not level or d["level"] == "critical":
-        return d
-    return _dim(level if _LVL[level] > _LVL[d["level"]] else d["level"], why + "; " + d["why"])
-
-
-def _sim_sale_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
+    """Trading level from a finished simulation. Pure."""
     where = "on {} ({})".format(sim.get("venue"), sim.get("size") or "0.005 ETH")
     if not sim.get("buy_ok"):
         return _dim("elevated", "a simulated purchase failed {}: {}".format(where, sim.get("buy_error")))
@@ -5494,6 +6018,100 @@ def _sim_sale_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     return _dim("low", "bought and sold in simulation {}: {}".format(where, cost))
 
 
+def sim_sale_fine(sim: Optional[Dict[str, Any]]) -> bool:
+    """Our test sale worked at normal cost, and no owner action we tried stopped or taxed it."""
+    s = sim or {}
+    worst = max(s.get("buy_tax_pct") or 0.0, s.get("sell_tax_pct") or 0.0, s.get("round_trip_loss_pct") or 0.0)
+    return bool(s.get("tested") and s.get("buy_ok") and s.get("sell_ok") and not s.get("largest_sale_that_worked_pct") and worst < SIM_TAX_ELEVATED
+                and not (s.get("owner_test") or {}).get("can_trap_buyers"))
+
+
+# 3.118.0: WHY a token is not clean. One word, "Caution", covered 98% of the small Base tokens in our accuracy test of 2026-12-22.
+# "kind" names the strongest evidence, in this order; the decision values stay as they were.
+VERDICT_RULES = "2026-12-23"                     # raise it when the rules change: tracking then starts a new baseline
+EVIDENCE_SMALL_PCT = 5.0                         # a $1,000 purchase moves the price this much or more = small market
+EVIDENCE_KINDS = {
+    "measured_problem": ("Measured problem", "Our test trade failed, was refused or cost far more than normal."),
+    "owner_can_hurt": ("Owner can hurt you", "Trading works today, but one owner action we could show or calculate would block, tax or empty your sale."),
+    "owner_powers": ("Owner keeps control", "Trading works today. The owner has powers in the code that could be used against holders; we did not see them used."),
+    "no_market": ("No working market found", "The pools we found hold next to nothing and the token hardly moved in the last hour. A holder may not be able to sell, unless it trades where we do not read."),
+    "new_market": ("Money in the pool is new", "The money behind this market came in recently. New pools are often emptied again soon, and then nobody can sell."),
+    "small_market": ("Small market", "Nothing found against the token itself, but larger trades move the price a lot."),
+    "usual_powers": ("Powers that are usual", "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep."),
+    "not_measured": ("Not tested", "We could not run a test trade, so this rests on the code and the pools alone."),
+    "nothing_found": ("Nothing found", "None of the checks run found a problem. This is not a safety guarantee."),
+}
+
+
+def verdict_evidence(dims: Dict[str, Dict[str, Any]], flags: List[str], owner_kind: Optional[str], sim: Optional[Dict[str, Any]],
+                     liq: Optional[Dict[str, Any]], recognized: bool, chain: str = "base") -> Dict[str, Any]:
+    """Three separate lists: what we measured, what the owner could still do, what is usual for established tokens. Pure."""
+    s, measured, could, usual = sim or {}, [], [], []
+    size = s.get("size_test") or {}
+    impact, depth = size.get("price_impact_pct"), (liq or {}).get("depth_usd")
+    small = impact >= EVIDENCE_SMALL_PCT if impact is not None else (not recognized and (size.get("ok") is False or (depth or 0.0) < VERDICT_LIQ_THIN_USD))
+    age, age_why = (None, "") if recognized or not liq else pool_age_level(chain, liq.get("money_age"))
+    fresh = age in ("elevated", "critical") and age_why in dims["trading"]["why"]
+    problem = dims["trading"]["level"] == "critical" and not fresh
+    if s.get("tested"):
+        if not s.get("buy_ok"):
+            problem = True
+            measured.append("a test purchase was refused")
+        elif not s.get("sell_ok"):
+            problem = True
+            measured.append("a test purchase worked, the sale did not")
+        else:
+            loss = s.get("round_trip_loss_pct") or 0.0
+            problem = problem or max(s.get("buy_tax_pct") or 0.0, s.get("sell_tax_pct") or 0.0, loss) >= SIM_TAX_ELEVATED or bool(s.get("cooldown_after_buy"))
+            measured.append("a test purchase and sale worked and cost {:.1f}% together{}".format(
+                loss, "; selling right after buying was refused" if s.get("cooldown_after_buy") else ""))
+            if s.get("largest_sale_that_worked_pct"):
+                problem = True
+                measured.append("the whole purchase could not be sold at once, a sale of {}% of it went through".format(s["largest_sale_that_worked_pct"]))
+            share = sim_buyers_share(s)
+            if share is not None:
+                measured.append("{} of {} earlier buyers we tested can still sell".format(s["earlier_buyers"]["can_sell"], s["earlier_buyers"]["tested"]))
+                problem = problem or share < SIM_BUYERS_SOME
+            if s.get("purchase_refused_above"):
+                measured.append("only a purchase of {} went through; a larger one was refused".format(s["purchase_refused_above"]))
+            if impact is not None:
+                measured.append("buying for ${:,.0f} moves the price about {:.1f}%{}".format(size["usd"], impact, "; about ${:,.0f} stays under 5%".format(
+                    size["usd_at_5pct"]) if small and size.get("usd_at_5pct") is not None else ""))
+            elif size.get("ok") is False:
+                measured.append("a purchase for ${:,.0f} was refused; the token may cap the size of a trade".format(size["usd"]))
+    elif s.get("pools_empty"):
+        measured.append(str(s.get("why")))
+    elif dims["trading"]["level"] == "elevated" and not dims["trading"].get("admin_only") and not fresh:
+        problem = True
+        measured.append(dims["trading"]["why"])
+    if fresh or (age == "unknown" and age_why in dims["liquidity"]["why"]):
+        measured.append(age_why)
+    trap, (left, way) = s.get("owner_test") or {}, sim_worst_exit(s)
+    if trap.get("can_trap_buyers"):
+        could.append("stop or tax your sale, shown in simulation ({})".format(", ".join(trap["how"])))
+    if left is not None and left <= SIM_EXIT_LEFT_PCT:
+        could.append("cut your sale to {:g}% of today's value: the owner {}".format(left, way))
+    fam = s.get("family") or {}
+    bad = (fam.get("cannot_sell_or_high_tax") or 0) + (fam.get("owner_can_trap") or 0)
+    if fam.get("enough_to_judge") and bad >= 0.3 * fam["other_tokens_tested"]:
+        could.append("do what {} of {} tokens with the same code did: block or tax sales".format(bad, fam["other_tokens_tested"]))
+    proven = bool(could)
+    in_code = [EVIDENCE_POWER_TEXT[f] for f in VERDICT_HONEYPOT + VERDICT_ADMIN if f in flags and f in EVIDENCE_POWER_TEXT]
+    switches = [f for f in VERDICT_HONEYPOT if f in flags]
+    deep = recognized or (not small and (impact is not None or (depth or 0.0) >= VERDICT_LIQ_THIN_USD))
+    normal = deep and not switches and owner_kind != "wallet"
+    (usual if normal else could).extend(in_code)
+    kind = ("measured_problem" if problem else "owner_can_hurt" if proven else "no_market" if s.get("pools_empty") else "new_market" if fresh else "not_measured" if not recognized and not s.get("tested")
+            else "owner_powers" if in_code and not normal else "small_market" if small else "usual_powers" if in_code else "nothing_found")
+    return {"kind": kind, "label": EVIDENCE_KINDS[kind][0], "meaning": EVIDENCE_KINDS[kind][1], "measured": measured,
+            "owner_could": could, "usual_for_established": usual, "usd_at_5pct_impact": size.get("usd_at_5pct"), "rules": VERDICT_RULES}
+
+
+EVIDENCE_POWER_TEXT = {"can_change_fees": "change the trading fee", "can_limit_tx": "limit trade size", "trading_switch": "switch trading on or off",
+                       "upgradeable_proxy": "replace the token's code", "upgradeable_by_function": "replace the token's code by a function",
+                       "can_mint": "create new tokens", "can_pause": "pause transfers", "has_blacklist": "block wallets"}
+
+
 def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The few numbers of a simulation that go into the short answers and the verdict log."""
     if sim is None:
@@ -5506,11 +6124,9 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     out["owner_can_trap_buyers"] = (sim.get("owner_test") or {}).get("can_trap_buyers")
     out["sale_left_after_owner_exit_pct"] = sim_worst_exit(sim)[0]
     out["largest_sale_that_worked_pct"] = sim.get("largest_sale_that_worked_pct")
+    size = sim.get("size_test") or {}
+    out["price_impact_1000_usd_pct"], out["usd_at_5pct_impact"] = size.get("price_impact_pct"), size.get("usd_at_5pct")
     out["earlier_buyers"] = sim.get("earlier_buyers") if sim_buyers_share(sim) is not None else None
-    a = sim.get("pool_money_age") or {}
-    level, _ = pool_age_level(sim)
-    out["pool_money_newer_than"] = None if a.get("hour_ago") is None and a.get("day_ago") is None else "1 hour" if (a.get("hour_ago") is not None and a["hour_ago"] < POOL_AGE_NEW) \
-        else "1 day" if level else "older"
     if sim.get("purchase_refused_above"):
         out["purchase_refused_above"] = sim["purchase_refused_above"]
     fam = sim.get("family") or {}
@@ -5520,11 +6136,6 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 def sim_sentence(tt: Optional[Dict[str, Any]]) -> str:
     """Plain line for the public page, from sim_brief()."""
-    new = (tt or {}).get("pool_money_newer_than")
-    return _sim_sale_sentence(tt) + (" The money in this pool came in less than {} ago and can be gone just as fast.".format(new) if new in ("1 hour", "1 day") and (tt or {}).get("tested") else "")
-
-
-def _sim_sale_sentence(tt: Optional[Dict[str, Any]]) -> str:
     if not (tt or {}).get("tested"):
         return ""
     if not tt.get("buy_ok"):
@@ -5554,7 +6165,7 @@ def verdict_not_checked(sim: Optional[Dict[str, Any]]) -> List[str]:
     return ["trades larger than " + (sim.get("size") or "0.005 ETH") + ", other pools, and changes the token makes later (the simulation is one small trade now)",
             "owner powers behind custom functions or other roles than owner()",
             "large holders and liquidity owners other than owner()"] + [
-        "liquidity on venues other than Uniswap v2 and v3, PancakeSwap v2 and v3, QuickSwap v2, Aerodrome and Velodrome, or SunSwap v2 on Tron (Uniswap v4, SushiSwap, Curve and others are not read)" if x.startswith("liquidity on")
+        "liquidity on venues other than Uniswap v2, v3 and the usual v4 pools, PancakeSwap v2 and v3, QuickSwap v2, Aerodrome and Velodrome, or SunSwap v2 on Tron (SushiSwap, Curve and others are not read)" if x.startswith("liquidity on")
         else x for x in VERDICT_NOT_CHECKED[1:]]
 
 
@@ -5611,9 +6222,29 @@ def _verdict_inputs(chain: str, token: str) -> Dict[str, Any]:
                 out["sim"] = {"tested": False, "why": "the simulation service did not answer, try again later"}
         if out["sim"]:
             seen = 2 * (out["sim"].get("pool_quote_usd") or 0.0)
+            if out["sim"].get("venue") == "Uniswap v4":      # one contract holds all v4 pools: what a $1,000 purchase does to the price tells the depth
+                hit = (out["sim"].get("size_test") or {}).get("price_impact_pct")
+                seen = 0.0 if hit is None else min(seen, 2 * SIM_SIZE_USD * (100 - hit) / max(hit, 0.1))
             if seen > ((out["liq"] or {}).get("depth_usd") or 0.0):
                 out["liq"] = {"pool": out["sim"]["pool"], "quote": out["sim"]["quote"], "venue": out["sim"]["venue"],
                               "depth_usd": round(seen, 2)}
+        if out["liq"]:
+            age = (out["sim"] or {}).get("pool_money_age")
+            if (age or {}).get("hour_ago") is None and out["liq"].get("venue") != "Uniswap v4":     # all v4 pools share one address
+                q = str(out["liq"].get("quote") or "")
+                if chain == "tron":
+                    try:
+                        out["liq"]["money_age"] = alt_pool_age(chain, out["liq"]["pool"])
+                    except Exception:  # noqa: BLE001 - unread, and then never a clean answer
+                        out["liq"]["money_age"] = None
+                    return out
+                at = SIM_CHAINS.get(chain) or {}
+                addr = at.get("weth" if q == "W" + at.get("native", "ETH") else "usdc") or _pool_token(chain, q)
+                try:
+                    age = pool_age_from_nodes(chain, out["liq"]["pool"], addr.lower()) if addr else None
+                except Exception:  # noqa: BLE001
+                    age = None
+            out["liq"]["money_age"] = age
     return out
 
 
@@ -5643,15 +6274,15 @@ def build_verdict_token(chain: str, token: str) -> Dict[str, Any]:
         d["recognized_protocol_reserve"] = True
     sym = ((inp["risk"] or {}).get("erc20") or {}).get("symbol") or (inp["listing"][0] if inp["listing"] else None)
     verdict_log({"subject": "token", "chain": chain, "token": token, "decision": d["decision"], "confidence": d["confidence"],
-                 "dims": {k: v["level"] for k, v in d["dimensions"].items()}, "factors": d["factors"]})
+                 "dims": {k: v["level"] for k, v in d["dimensions"].items()}, "factors": d["factors"], "evidence": d["evidence"]["kind"], "rules": VERDICT_RULES})
     return {"feed": "verdict", "query": {"token": token, "chain": chain},
             "answer": _verdict_answer("token", sym, chain, d, "now"),
-            "dimensions": d["dimensions"], "factors": d["factors"], "liquidity": inp["liq"], "trade_simulation": inp.get("sim"),
+            "evidence": d["evidence"], "dimensions": d["dimensions"], "factors": d["factors"], "liquidity": inp["liq"], "trade_simulation": inp.get("sim"),
             "inputs": ["token-risk (bytecode and owner flags)", "owner type", "Aave V3 listing and reserve (context)",
                        "Chainlink peg for stablecoins", "pool depth", "simulated buy, sell and owner powers (Base, Ethereum, Arbitrum, Robinhood Chain)"],
             "not_checked": verdict_not_checked(inp.get("sim")) + ([chain_note(chain)] if chain_note(chain) else []), "sources": VERDICT_SOURCES, "as_of": int(time.time()),
             "note": "Decision from on-chain facts and fixed, published rules; not a prediction or advice. "
-                    "NO_MATERIAL_RED_FLAGS_DETECTED never means safe: see not_checked. INSUFFICIENT_DATA means we could "
+                    "NO_MATERIAL_RED_FLAGS_DETECTED never means safe: see not_checked. evidence.kind says why a token is not clean. INSUFFICIENT_DATA means we could "
                     "not read enough to judge. Thresholds are assumptions and not yet backtested."}
 
 
@@ -5794,6 +6425,7 @@ def build_token_check(params: Dict[str, str]) -> Dict[str, Any]:
     return {"feed": "token_check", "query": v.get("query"),
             "answer": {"decision": a.get("decision"), "confidence": a.get("confidence"),
                        "reason": (a.get("reason") or "")[:240]},
+            "evidence": v.get("evidence"),
             "levels": {k: (dims.get(k) or {}).get("level") for k in ("contract", "trading", "liquidity")},
             "liquidity_usd": f.get("pool_depth_usd"), "flags": f.get("flags"),
             "recognized_protocol_reserve": a.get("recognized_protocol_reserve"), "peg": f.get("peg_label"),
@@ -7021,10 +7653,12 @@ def alt_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], liq: 
     else:
         liquidity = _dim("unknown", "pools could not be read" if liq_failed else "no pool found on {}; it may trade elsewhere".format(where))
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
+    dims = with_pool_age(chain, dims, bool(known), liq)
     decision, why = verdict_decide(dims, bool(known))
     read = (risk is not None) + (liq is not None or bool(known))
     return {"decision": decision, "confidence": round(0.7 * read / 2, 2), "reason": why, "dimensions": dims, "recognized_protocol_reserve": bool(known),
             "factors": {"flags": flags, "transfer_fee_pct": (risk or {}).get("transfer_fee_pct"), "trade_test": sim_brief(sim),
+                        "pool_money_newer_than": money_newer_than(chain, liq.get("money_age")) if liq else None,
                         "pool_depth_usd": (liq or {}).get("depth_usd"), "peg_label": None}}
 
 
@@ -7032,6 +7666,11 @@ def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
     res, errs = _parallel({"risk": lambda: build_alt_risk(chain, token),
                            "liq": lambda: {"solana": solana_liquidity, "sui": sui_liquidity, "ton": ton_liquidity}[chain](token)}, workers=2)
     risk, sim = res.get("risk"), None
+    if res.get("liq") and token not in ALT_KNOWN:
+        try:
+            res["liq"]["money_age"] = alt_pool_age(chain, res["liq"]["pool"])
+        except Exception:  # noqa: BLE001 - unread, and then never a clean answer
+            res["liq"]["money_age"] = None
     if TRADE_SIM and token not in (SOL_WRAPPED, SUI_COIN) and risk and "no_contract_code" not in risk["flags"] and "liq" not in errs:
         try:
             if chain == "ton":
@@ -7133,7 +7772,9 @@ def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
     return {"key": key, "subject": ans.get("subject"), "symbol": ans.get("symbol"), "decision": checker_view(resp),
             "confidence": ans.get("confidence"), "reason": str(ans.get("reason") or "")[:300],
             "dims": {k: (dims[k] or {}).get("level") for k in ("contract", "trading", "liquidity", "economic") if k in dims},
-            "trade": (resp.get("factors") or {}).get("trade_test"), "query": resp.get("query"), "ts": int(time.time())}
+            "trade": (resp.get("factors") or {}).get("trade_test"),
+            "pool_money": (resp.get("factors") or {}).get("pool_money_newer_than"), "query": resp.get("query"), "ts": int(time.time()),
+            "evidence": {k: resp["evidence"].get(k) for k in ("kind", "label", "meaning", "measured", "owner_could", "usual_for_established")} if resp.get("evidence") else None}
 
 
 # 3.114.0: findings of our own scan of Base (every Uniswap v2 pair, 2026-12-22), so that their pages exist before the first
@@ -7258,7 +7899,19 @@ def census_results() -> Dict[str, Dict[str, Any]]:
             "key": checker_key("token", "base", tok), "subject": "token", "symbol": sym, "decision": dec, "confidence": conf, "reason": reason,
             "dims": dict(zip(("contract", "trading", "liquidity"), lv), economic="n/a"), "trade": dict(zip(CENSUS_TRADE_KEYS, trade)),
             "query": {"token": tok, "chain": "base"}, "ts": ts, "scan": True}
+        checker_upgrade(out[checker_key("token", "base", tok)])
     return out
+
+
+def checker_upgrade(r: Dict[str, Any]) -> Dict[str, Any]:
+    """Rows stored before 3.118.0: AVOID that rested only on switches in the code, while the test sale worked, becomes CAUTION."""
+    t = r.get("trade") or {}
+    worst = max(t.get("buy_tax_pct") or 0.0, t.get("sell_tax_pct") or 0.0, t.get("round_trip_loss_pct") or 0.0)
+    if (not r.get("evidence") and r.get("subject") == "token" and r.get("decision") == "AVOID" and t.get("sell_ok") and worst < SIM_TAX_ELEVATED
+            and not t.get("owner_can_trap_buyers") and [k for k, v in (r.get("dims") or {}).items() if v == "critical"] == ["contract"]):
+        r.update(decision="CAUTION", dims=dict(r["dims"], contract="elevated"),
+                 reason=str(r.get("reason") or "").replace("on a token with no vetted listing", "in the code, but our test sale worked"))
+    return r
 
 
 def _checker_load() -> None:
@@ -7269,6 +7922,11 @@ def _checker_load() -> None:
         _CHECKER_STATE["results"] = _load_json(CHECKER_PATH).get("results") or {}
     except Exception:  # noqa: BLE001
         _CHECKER_STATE["results"] = {}
+    # 3.115.5: clean answers from before the check on the age of the pool's money are not shown again, they are computed anew
+    _CHECKER_STATE["results"] = {k: v for k, v in _CHECKER_STATE["results"].items()
+                                 if v.get("subject") != "token" or v.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED" or "pool_money" in v}
+    for v in _CHECKER_STATE["results"].values():
+        checker_upgrade(v)
     for k, v in census_results().items():
         _CHECKER_STATE["results"].setdefault(k, v)
 
@@ -7407,7 +8065,7 @@ def checker_json(s: Dict[str, Any]) -> Dict[str, Any]:
     q, lab = s.get("query") or {}, CHECKER_LABEL[s["decision"]]
     chain = q.get("chain") or "base"
     return {"decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
-            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "checked_at": s["ts"], "accuracy_tested": chain_tested(chain), "accuracy_note": chain_note(chain) or None,
+            "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "evidence": s.get("evidence"), "checked_at": s["ts"], "accuracy_tested": chain_tested(chain), "accuracy_note": chain_note(chain) or None,
             "url": _checker_url(s["subject"], chain, q.get("token") or q.get("pool"))}
 
 
@@ -8174,6 +8832,13 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
     if subj == "pool":
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
+    ev = s.get("evidence")
+    if ev:
+        if s["decision"] == "CAUTION":
+            lab, expl = "{}: {}".format(lab, ev["label"].lower()), ev["meaning"]
+        lists = "".join("<p><b>{}</b></p><ul>{}</ul>".format(h, "".join("<li>{}</li>".format(e(x)) for x in ev.get(k) or []))
+                        for k, h in (("measured", "What we measured"), ("owner_could", "What the owner could still do"),
+                                     ("usual_for_established", "Allowed by the code, usual for established tokens")) if ev.get(k))
     if subj != "token" or chain_tested(chain):
         price = "0.02" if subj == "token" else "0.05"
         offer = ('<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
@@ -8182,12 +8847,12 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     else:                                                # nothing is for sale here, so no price either: the free things that do work
         offer = telegram_card() + ('<div class="card"><b>More free checks</b><br><a href="/check">Check another token</a>, or see '
                                    '<a href="/check/wallet">how close a wallet is to liquidation on Aave</a>.</div>')
-    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>{tt}{un}'
+    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p>{r}{tt}{un}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
             '{offer}<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
-        n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]),
-        tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
+        n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=lists if ev else "<p>{}</p>".format(e(s["reason"])),
+        tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) and not ev else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
         un='<p class="amber">{}</p>'.format(e(chain_note(chain))) if subj == "token" and chain_note(chain) else "", chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         u=e(url), offer=offer)
     return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"))
@@ -13250,7 +13915,7 @@ def _track_active_keys(db: Dict[str, Any], now: int) -> set:
 
 def track_snap(data: Dict[str, Any], now: int) -> Dict[str, Any]:
     a = data.get("answer") or {}
-    return {"ts": now, "decision": a.get("decision"), "confidence": a.get("confidence"),
+    return {"ts": now, "decision": a.get("decision"), "confidence": a.get("confidence"), "rules": VERDICT_RULES,
             "dims": {k: (v or {}).get("level") for k, v in (data.get("dimensions") or {}).items()},
             "liquidity_usd": (data.get("liquidity") or {}).get("depth_usd") or data.get("pool_depth_usd"),
             "factors": (data.get("factors") or {}).get("flags") or []}
@@ -13275,6 +13940,8 @@ def track_diff(old: Dict[str, Any], new: Dict[str, Any]) -> Optional[Dict[str, A
     ch = {k: [old["dims"].get(k), v] for k, v in new["dims"].items() if old["dims"].get(k) != v}
     added = sorted(set(new["factors"]) - set(old["factors"]))
     removed = sorted(set(old["factors"]) - set(new["factors"]))
+    if old.get("rules") != new.get("rules"):     # our rules changed, not the token: only what we read from the chain counts
+        old, ch = dict(old, decision=new.get("decision")), {}
     if old.get("decision") == new.get("decision") and not ch and not added and not removed:
         return None
     return {"ts": new["ts"], "decision": [old.get("decision"), new.get("decision")], "dimensions": ch,
@@ -19236,8 +19903,10 @@ def watchdog_uptime(st: Dict[str, Any], days: int, now: Optional[float] = None, 
     start = max(since, now - days * 86400)
     first_day = time.strftime("%Y-%m-%d", time.gmtime(start))
     ok = sum(v for k, v in per_day.items() if k >= first_day)
-    # whole first day counted in `ok`, so expected starts at that day's midnight (or uptime_since, if later)
-    start_exp = max(since, calendar.timegm(time.strptime(first_day, "%Y-%m-%d")))
+    # whole first day counted in `ok`, so expected starts at that day's midnight (or uptime_since, if later). A 30-day
+    # window touches 31 calendar days; pay_tick kept only 30, so a day it had deleted was counted as a day of downtime.
+    # Never expect ticks from before the oldest day still kept.
+    start_exp = max(since, calendar.timegm(time.strptime(max(first_day, min(per_day)), "%Y-%m-%d")))
     expected = max(1, int((now - start_exp) // (tick_min * 60)) + 1)
     return min(100.0, round(100.0 * ok / expected, 2))
 

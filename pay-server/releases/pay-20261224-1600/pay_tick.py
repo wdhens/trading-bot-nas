@@ -536,12 +536,14 @@ def uptime_note(st, ok, now):
     days = st.setdefault("uptime", {})
     today = now.date().isoformat()
     days[today] = days.get(today, 0) + (1 if ok else 0)
-    for k in sorted(days)[:-30]:
+    for k in sorted(days)[:-32]:  # a 30-day window touches 31 calendar days; keep one spare
         del days[k]
     first = st.setdefault("uptime_since", now.isoformat())
     start = max(dt.datetime.fromisoformat(first), now - dt.timedelta(days=30))
+    first_day = max(start.date().isoformat(), min(days))  # whole first day is counted, so expect it from midnight
+    start = max(dt.datetime.fromisoformat(first), dt.datetime.fromisoformat(first_day + "T00:00:00+00:00"))
     expected = max(1, int((now - start).total_seconds() // (TICK_MIN * 60)) + 1)
-    return min(100.0, round(100.0 * sum(days.values()) / expected, 1))
+    return min(100.0, round(100.0 * sum(v for k, v in days.items() if k >= first_day) / expected, 1))
 
 
 def stats_note(st, today):
