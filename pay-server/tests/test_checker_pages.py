@@ -106,6 +106,12 @@ class Pages(unittest.TestCase):
         self.assertIn(m.html_escape(m.CHECK_UNTESTED_NOTE), page)
         self.assertNotIn('class="paybox"', page)
 
+    def test_age_of_pool_money_is_listed_when_read(self):
+        r = row(A, "USDC")
+        self.assertNotIn("How long the money", m.checker_result_page(r))
+        self.assertIn("more than an hour", m.checker_result_page(dict(r, pool_money="older")))
+        self.assertIn("less than an hour before", m.checker_result_page(dict(r, pool_money="1 hour")))
+
     def test_noindex_results_stay_out_of_hub(self):
         r = row("0x" + "2" * 40, "GONE", dec="NO_CONTRACT")
         m._CHECKER_STATE["results"][r["key"]] = r
@@ -149,6 +155,8 @@ class Coverage(unittest.TestCase):
             r = rows.get(m.checker_key("token", chain, addr))
             self.assertIsNotNone(r, sym)
             self.assertEqual(r["symbol"].upper(), sym)
+        for r in m.census_results(m.COVERAGE_FINDINGS).values():
+            self.assertIn("pool_money", r)                 # else the clean ones would count as answers from before 3.115.5
         for r in rows.values():
             self.assertEqual(r["query"]["token"], r["query"]["token"].lower())
             self.assertIn(r["decision"], ("AVOID", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"))
