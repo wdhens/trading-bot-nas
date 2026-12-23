@@ -1,7 +1,7 @@
 # agent-data-desk
 
-Data tools for the Vercel AI SDK: token checks, European power prices and package
-vulnerabilities. You pay per call, and the first answers are free.
+Vercel AI SDK tools that check a token for red flags before a trade, and show what its owner can still do to it.
+You pay per call, and the first answers are free.
 
 ```
 npm install agent-data-desk ai
@@ -28,14 +28,10 @@ browser, because the wallet key must stay private.
 |---|---|---|
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
-| `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
-| `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
-| `list_data_feeds` | Which other feeds exist, at what price? | free |
-| `call_data_feed` | Any feed from that list | as listed |
 
-The packages also contain a few crypto market, event and pool tools. We don't promote those while we check the reuse terms
-of their data sources.
+The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
+any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
+their sources allow resale.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 
@@ -53,4 +49,4 @@ one client object, so it starts again when your program restarts. With a prepaid
 Failed answers are not charged. The data is not investment advice.
 
 To change the limits: `dataDeskTools({ maxPriceUsd: 0.02, budgetUsd: 0.25 })`. To call a feed yourself, use
-`new DataDeskClient().get("/v1/fx", { from: "USD", to: "EUR" })`.
+`new DataDeskClient().get("/v1/token-check", { token: "0x...", chain: "base" })`.
