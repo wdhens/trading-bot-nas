@@ -8956,7 +8956,8 @@ def checker_sitemap() -> str:
     out = ['<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
            "<url><loc>{0}/</loc></url><url><loc>{0}/check</loc></url><url><loc>{0}/check/wallet</loc></url>".format(html_escape(PUBLIC_BASE_URL))
            + "".join("<url><loc>{}/check/tokens/{}</loc><lastmod>{}</lastmod></url>".format(html_escape(PUBLIC_BASE_URL), html_escape(c), time.strftime("%Y-%m-%d", time.gmtime()))
-                     for c in checker_hub_chains())]
+                     for c in checker_hub_chains())
+           + "".join("<url><loc>{}</loc></url>".format(html_escape(PUBLIC_BASE_URL + u)) for u in DUTCH_PAGES if ENERGY_LIVE or not u.startswith("/energie/"))]
     for r in items:
         q = r["query"]
         out.append("<url><loc>{}</loc><lastmod>{}</lastmod></url>".format(
@@ -9005,6 +9006,8 @@ CHECK_PAGES_KEEP = 300
 _CHECK_VISITS: Dict[str, Any] = {"days": {}, "pages": {}, "ok": False}
 _CHECK_VISITS_LOCK = threading.Lock()
 _CHECK_DIRTY = [False]
+# Dutch pages for people: in the sitemap and counted here too (30-day test of the home battery page: 100 visits that are not *_bot).
+DUTCH_PAGES = {"/energie/thuisbatterij-na-saldering": "battery_nl", "/stroomprijs-vandaag": "power_price_nl"}
 
 
 def clean_symbol(sym: Any) -> str:
@@ -9131,6 +9134,8 @@ def check_source_class(ua: Optional[str], referer: Optional[str]) -> str:
         if b in ("gptbot", "claudebot", "perplexity"):
             return "ai_bot"
         return "other_bot"
+    if fam != "browser" or any(t in (ua or "").lower() for t in OBSERVER_TOKENS):
+        return "script_bot"                          # curl, python and the like, and clients without a name: not a person reading a page
     host = (urllib.parse.urlparse(referer or "").hostname or "").lower()
     if not host:
         return "direct"
@@ -9145,7 +9150,7 @@ def check_source_class(ua: Optional[str], referer: Optional[str]) -> str:
 def check_visit(path: str, ua: Optional[str], referer: Optional[str]) -> None:
     """Count one page view: per UTC day by kind and source class, and per page (humans and crawlers apart). No IP, no client id."""
     kind = ("token" if path.startswith("/check/token/") else "pool" if path.startswith("/check/pool/") else
-            "hub" if path.startswith("/check/tokens") else "home" if path == "/check" else "")
+            "hub" if path.startswith("/check/tokens") else "home" if path == "/check" else DUTCH_PAGES.get(path, ""))
     if not kind:
         return
     cls = check_source_class(ua, referer)
@@ -9154,7 +9159,7 @@ def check_visit(path: str, ua: Optional[str], referer: Optional[str]) -> None:
         row = _CHECK_VISITS["days"].setdefault(day, {})
         k = "{}|{}".format(kind, cls)
         row[k] = row.get(k, 0) + 1
-        if kind in ("token", "pool", "hub"):
+        if kind != "home":
             pg = path[:120]
             if pg in _CHECK_VISITS["pages"] or len(_CHECK_VISITS["pages"]) < CHECK_PAGES_KEEP:
                 ent = _CHECK_VISITS["pages"].setdefault(pg, {"human": 0, "crawler": 0})
@@ -9188,9 +9193,9 @@ def check_visits_save() -> None:
 def check_visits_summary() -> Dict[str, Any]:
     with _CHECK_VISITS_LOCK:
         pages = sorted(_CHECK_VISITS["pages"].items(), key=lambda kv: -(kv[1]["human"] + kv[1]["crawler"]))[:25]
-        return {"by_day": {d: dict(v) for d, v in sorted(_CHECK_VISITS["days"].items())[-30:]},
+        return {"by_day": {d: dict(v) for d, v in sorted(_CHECK_VISITS["days"].items())[-45:]},
                 "top_pages": {k: dict(v) for k, v in pages},
-                "rule": "page views of /check pages by kind|source class; source class from the user agent and Referer host; "
+                "rule": "page views of the /check pages and two Dutch pages (battery_nl, power_price_nl) by kind|source class; classes ending in _bot are not people; source class from the user agent and Referer host; "
                         "no IP or client id kept. Judge 2027-01-12: indexed pages, human visits per page from search/ai, clicks on the paid link."}
 
 
@@ -19468,6 +19473,8 @@ class Handler(BaseHTTPRequestHandler):
                     "free_page" if path in ("/stroomprijs-vandaag", "/stablecoin-watch", "/check/wallet") or path.startswith(("/connectors/", "/check/tokens")) else "")
             if step:
                 record_step(step, self.headers.get("User-Agent"), self._client_ip())
+            if path in DUTCH_PAGES and (ENERGY_LIVE or not path.startswith("/energie/")) and client_family(self.headers.get("User-Agent")) != "adt-selftest":
+                check_visit(path, self.headers.get("User-Agent"), self.headers.get("Referer"))
         if path in DISCOVERY_DOCS:
             fam = client_family(self.headers.get("User-Agent"))
             with _STATS_LOCK:

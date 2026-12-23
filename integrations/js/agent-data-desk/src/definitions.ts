@@ -71,8 +71,20 @@ export const toolDefinitions: ToolDefinition[] = [
     (client) => answer(client, "/v1/event-risk"),
   ),
   define(
+    "token_check",
+    "Check an EVM token for red flags right before buying, swapping or accepting it. Returns a decision (AVOID, " +
+      "CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason, and what was not checked. A " +
+      "result without red flags does not mean the token is safe, and on a new token it can change within minutes. " +
+      "Not investment advice. Costs about $0.005.",
+    {
+      token: z.string().describe("Contract address: 0x and 40 hex characters."),
+      chain: z.string().default("base").describe("Chain name, such as base, ethereum, arbitrum, polygon or bnb."),
+    },
+    (client, { token, chain }) => answer(client, "/v1/token-check", { token, chain }),
+  ),
+  define(
     "token_risk",
-    "Read risk flags of an EVM token contract from the chain before buying or accepting the token. Shows whether it " +
+    "List the powers an EVM token contract gives its owner, in more detail than token_check. Shows whether it " +
       "is upgradeable, who owns it, and whether it can mint, pause, blacklist or change fees. Also lists what was " +
       "not checked. Costs about $0.01.",
     {

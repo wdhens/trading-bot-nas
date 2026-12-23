@@ -124,6 +124,27 @@ class Pages(unittest.TestCase):
         code, _, h = self.get("/check/token/base/aero")
         self.assertEqual((code, h["Location"]), (302, "/check/token/base/" + B))
 
+    def test_dutch_pages_in_sitemap_counted_and_kept_over_a_restart(self):
+        import tempfile
+        from unittest import mock
+        page = "/energie/thuisbatterij-na-saldering"
+        with mock.patch.object(m, "ENERGY_LIVE", True):
+            self.assertIn("https://example.test" + page + "<", m.checker_sitemap())
+            self.assertIn("https://example.test/stroomprijs-vandaag<", m.checker_sitemap())
+        with mock.patch.object(m, "ENERGY_LIVE", False):
+            self.assertNotIn(page, m.checker_sitemap())
+        with mock.patch.object(m, "CHECK_VISITS_PATH", os.path.join(tempfile.mkdtemp(), "v", "visits.json")):
+            m._CHECK_VISITS.update(days={}, pages={}, ok=True)
+            m.check_visit(page, "Mozilla/5.0", "https://www.google.nl/")
+            m.check_visit(page, "python-requests/2", None)
+            m.check_visit(page, None, None)
+            m.check_visits_save()
+            m._CHECK_VISITS.update(days={}, pages={}, ok=False)
+            m.check_visits_load()
+        s = m.check_visits_summary()
+        self.assertEqual(list(s["by_day"].values()), [{"battery_nl|search": 1, "battery_nl|script_bot": 2}])
+        self.assertEqual(s["top_pages"][page], {"human": 1, "crawler": 2})
+
     def test_visit_classes(self):
         c = m.check_source_class
         self.assertEqual(c("Mozilla/5.0 (compatible; Googlebot/2.1)", None), "search_bot")
