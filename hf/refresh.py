@@ -9,19 +9,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = "https://strawberryking.synology.me"
 CATALOG_REPO = "agentdatadesk/x402-feed-catalog"
 SAMPLES_REPO = "agentdatadesk/agent-data-samples"
-SAMPLE_FEEDS = ["eu-energy", "fx", "security-changes"]  # Energy-Charts CC BY, ECB, CISA KEV/EPSS/GHSA
+SAMPLE_FEEDS = ["fx", "security-changes"]  # ECB, CISA KEV/EPSS/GHSA; "eu-energy" is paused until its source terms are confirmed
 KEEP_DAYS = 30
 # Since 2026-12-23 the catalogue is only published when the workflow is started by hand, because the feed list is being
 # cleaned up after reading the terms of our data sources. Once the list is final, set this to True for daily copies.
 DAILY_CATALOG = False
 # Not published in the catalogue: feeds that use data of exchanges, CoinGecko or DefiLlama, directly or partly.
-# Last line: feeds whose source terms are not confirmed yet, and token-track until its alerts are proven live.
+# Last two lines: feeds whose source terms are not confirmed yet, and token-track until its alerts are proven live.
 NOT_LISTED = {"/v1/" + f for f in (
     "funding funding-arb funding-history crowding positioning liquidation-levels liquidations "
     "lighter-markets lighter-funding lighter-depth lighter-pool park-usd regime brief as-of ask "
     "verdict pool-verdict pool-check pool-track impermanent-loss aerodrome-pool "
     "signal global trending defi yields stablecoins dex-volume fees event-risk "
-    "gas-pulse btc-network nl-today fear-greed token-track").split()}
+    "gas-pulse btc-network nl-today fear-greed eu-warnings ns-trains nl-energy nl-energy-cost eu-energy "
+    "opportunity/cross-market battery-report payments token-track").split()}
 
 def get(path, trial=False):
     req = urllib.request.Request(BASE + path, headers={"User-Agent": "hf-refresh/1", **({"X-Trial": "1"} if trial else {})})
@@ -35,7 +36,7 @@ def refresh_catalog(api, today):
              "optional_params": json.dumps(e.get("optional_query_parameters") or e.get("query_parameters") or {}),
              "sources": "; ".join(e.get("card", {}).get("sources", []))} for e in feeds["endpoints"]
             if e["path"] not in NOT_LISTED]
-    if len(rows) < 20:
+    if len(rows) < 15:
         sys.exit(f"catalog suspiciously small ({len(rows)}), not uploading")
     jsonl = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode()
     buf = io.StringIO(); w = csv.DictWriter(buf, fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
@@ -61,12 +62,13 @@ def main():
         if "data" not in d:
             print("skip", f, "no data"); continue
         ops.append(CommitOperationAdd(f"snapshots/{f}_{today}.json", body))
-    # drop snapshots older than KEEP_DAYS to keep the repo small
+    # drop snapshots older than KEEP_DAYS to keep the repo small, and those of feeds we no longer sample
     from huggingface_hub import CommitOperationDelete
     cutoff = (datetime.date.fromisoformat(today) - datetime.timedelta(days=KEEP_DAYS)).isoformat()
     for p in api.list_repo_files(SAMPLES_REPO, repo_type="dataset"):
-        if p.startswith("snapshots/") and p[-15:-5] < cutoff:
+        if p.startswith("snapshots/") and (p[-15:-5] < cutoff or p[10:-16] not in SAMPLE_FEEDS):
             ops.append(CommitOperationDelete(p))
+            print("delete", p)
     if ops:
         api.create_commit(SAMPLES_REPO, repo_type="dataset", commit_message=f"Snapshots {today}", operations=ops)
     print("ok", today, len(ops), "sample ops")
