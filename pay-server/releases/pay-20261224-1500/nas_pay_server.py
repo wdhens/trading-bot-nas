@@ -6762,18 +6762,44 @@ CENSUS_FINDINGS = r"""
 ["0xf90a3c8d69c3e537cfa1450ca2d67a995ea773ad","SHIBC","AVOID",0.9,"trading: in simulation the token can be bought but not sold on Uniswap v2 (0.005 ETH): the token refused the transfer",["elevated","critical","elevated"],[true,"Uniswap v2",true,false,0.0,null,null,null,null],1797965635]
 ["0xfc91c7441b9e0ab347fdecbfde3732ee448a62fd","BZIL","CAUTION",0.9,"contract: admin powers: active_owner; owner is a single wallet; trading: the token sells today, but if the owner takes out its liquidity first, your sale brings in 27% of what it does now; buy tax 0%, sell tax 0%, buying and selling back costs 0.6%",["elevated","elevated","low"],[true,"Uniswap v2",true,true,0.0,0.0,0.6,null,27.0],1797965451]
 """
+# 3.117.0: well-known Base names, checked with this version on 2026-12-23 so that a page exists before the first visitor. From 336
+# Base tokens (Optimism superchain token list plus a few well-known names): readable result, at least about $40k of pool depth or a
+# large Aave reserve, on-chain symbol as expected. Tokens whose only Caution reason is can_mint (AERO, VIRTUAL, UNI, USDT, DOLA) are in, with the mint note on the
+# page; obscure names are out. Row format of CENSUS_FINDINGS plus the age of the
+# pool's money (null for tokens in the Aave list, where it is not used). A visitor's check replaces the row.
+COVERAGE_FINDINGS = r"""
+["0x940181a94a35a4569e4529a3cdfb74e38fd98631", "AERO", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797987322, "older"]
+["0xc3de830ea07524a0761646a6a4e4be0e114a3c83", "UNI", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797987321, "older"]
+["0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "USDT", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.02, null, null], 1797987321, "older"]
+["0x4621b7a9c75199271f773ebd9a499dbd165c3191", "DOLA", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 0.6, null, null], 1797987326, "older"]
+["0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b", "VIRTUAL", "CAUTION", 0.9, "contract: admin powers: can_mint", ["elevated", "low", "low"], [true, "Uniswap v2", true, true, 0.0, 0.0, 0.6, null, null], 1797987326, "older"]
+["0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf", "cbBTC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797987323, null]
+["0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22", "cbETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_mint", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797987325, null]
+["0x4200000000000000000000000000000000000006", "WETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run", ["low", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797987327, null]
+["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "USDC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "low", "low"], [false, null, null, null, null, null, null, null, null], 1797987327, null]
+["0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452", "wstETH", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: upgradeable_proxy", ["elevated", "not_tested", "low"], [false, null, null, null, null, null, null, null, null], 1797987328, null]
+["0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42", "EURC", "NO_MATERIAL_RED_FLAGS_DETECTED", 0.9, "no material red flags in the checks run; context: admin powers: active_owner, upgradeable_by_function; owner is a single wallet", ["elevated", "low", "low"], [false, null, null, null, null, null, null, null, null], 1797987329, null]
+["0x532f27101965dd16442e59d40670faf5ebb142e4", "BRETT", "CAUTION", 0.9, "contract: trading switches present (trading_switch)", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 1.99, null, null], 1797987332, "older"]
+["0xbaa5cc21fd487b8fcc2f632f3f4e8d37262a0842", "MORPHO", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner, can_mint, upgradeable_by_function; owner is a contract (multisig or timelock not identified); trading: the token sells today, but if the owner sells its tokens first, your sale brings in 0% of what it does now; buy tax 0%, sell tax 0%, buying ", ["elevated", "elevated", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, 0.0], 1797987333, "older"]
+["0x50da645f148798f68ef2d7db7c1cb22a6819bb2c", "SPX", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner; owner is a contract (multisig or timelock not identified)", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 1.99, null, null], 1797987333, "older"]
+["0x4ed4e862860bed51a9570b96d89af5e1b0efefed", "DEGEN", "CAUTION", 0.9, "contract: admin powers: active_owner, can_pause; owner is a contract (multisig or timelock not identified); trading: the token sells today, but the simulation shows its owner can stop or tax your sale (pause all transfers); buy tax 0%, sell tax 0%, buying and selling back costs 0.6%", ["elevated", "elevated", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, true, 35.0], 1797987337, "older"]
+["0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825", "AIXBT", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner; owner is a single wallet", ["elevated", "low", "low"], [true, "Uniswap v3", true, true, 0.0, 0.0, 0.6, null, null], 1797987338, "older"]
+["0xa88594d404727625a9437c3f886c7643872296ae", "WELL", "CAUTION", 0.9, "contract: admin powers: upgradeable_proxy, active_owner, can_mint, can_pause; owner is a contract (multisig or timelock not identified)", ["elevated", "low", "low"], [true, "Aerodrome", true, true, 0.0, 0.0, 1.99, null, null], 1797987338, "older"]
+"""
 CENSUS_TRADE_KEYS = ("tested", "venue", "buy_ok", "sell_ok", "buy_tax_pct", "sell_tax_pct", "round_trip_loss_pct",
                      "owner_can_trap_buyers", "sale_left_after_owner_exit_pct")
 
 
-def census_results() -> Dict[str, Dict[str, Any]]:
+def census_results(text: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     out = {}
-    for line in CENSUS_FINDINGS.strip().splitlines():
-        tok, sym, dec, conf, reason, lv, trade, ts = json.loads(line)
+    for line in (CENSUS_FINDINGS if text is None else text).strip().splitlines():
+        tok, sym, dec, conf, reason, lv, trade, ts, *money = json.loads(line)
         out[checker_key("token", "base", tok)] = {
             "key": checker_key("token", "base", tok), "subject": "token", "symbol": sym, "decision": dec, "confidence": conf, "reason": reason,
             "dims": dict(zip(("contract", "trading", "liquidity"), lv), economic="n/a"), "trade": dict(zip(CENSUS_TRADE_KEYS, trade)),
             "query": {"token": tok, "chain": "base"}, "ts": ts, "scan": True}
+        if money:
+            out[checker_key("token", "base", tok)]["pool_money"] = money[0]
         checker_upgrade(out[checker_key("token", "base", tok)])
     return out
 
@@ -6802,7 +6828,7 @@ def _checker_load() -> None:
                                  if v.get("subject") != "token" or v.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED" or "pool_money" in v}
     for v in _CHECKER_STATE["results"].values():
         checker_upgrade(v)
-    for k, v in census_results().items():
+    for k, v in {**census_results(), **census_results(COVERAGE_FINDINGS)}.items():
         _CHECKER_STATE["results"].setdefault(k, v)
 
 
@@ -7596,18 +7622,19 @@ CARD_OF = {"AVOID": "avoid", "CAUTION": "caution", "THIN_POOL": "caution", "FEES
            "NO_MATERIAL_RED_FLAGS_DETECTED": "clear", "INSUFFICIENT_DATA": "nodata", "NO_CONTRACT": "nodata"}
 
 
-def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool, card: str = "check") -> str:
+def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool, card: str = "check", head_extra: str = "") -> str:
     e = html_escape
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>{t}</title><meta name="description" content="{d}"><meta name="robots" content="{r}">{c}'
             '<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website">'
             '<meta property="og:site_name" content="{s}"><meta property="og:image" content="{base}/check/card/{k}.png">'
-            '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">'
+            '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">{x}'
             '<style>{css}</style></head><body><main>{b}<footer><p>Free check by {s}. Built from on-chain reads (pools also use public price history) and fixed rules; '
             'not financial advice, not a prediction, and never a safety guarantee. '
-            '<a href="{base}/check">Check another</a> · <a href="{base}/llms.txt">For AI agents</a></p></footer></main></body></html>').format(
+            '<a href="{base}/check">Check another</a> · <a href="{base}/check/tokens/base">Checked tokens</a> · <a href="{base}/llms.txt">For AI agents</a></p></footer></main></body></html>').format(
+        x=head_extra,
         t=e(title), d=e(desc), r="index,follow" if index else "noindex,follow",
-        c='<link rel="canonical" href="{}">'.format(e(canonical)) if canonical else "", css=_CHECKER_CSS, b=body, k=card, s=e(SERVICE_NAME), base=PUBLIC_BASE_URL)
+        c='<link rel="canonical" href="{}">'.format(e(canonical)) if canonical else "", css=_CHECKER_CSS, b=body, k=card, s=e(HUMAN_NAME), base=PUBLIC_BASE_URL)
 
 
 TG_STATUS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot", "status.json")
@@ -7639,6 +7666,44 @@ def telegram_card() -> str:
             'send <code>/check</code> and an address, or <a href="https://t.me/{0}?startgroup=check">add it to a group</a>.</div>').format(t["username"])
 
 
+HUMAN_NAME = "Agent Data Desk"   # the name on X, Telegram and the newsletter
+
+
+def front_page() -> str:
+    """3.116.0: / for a person. Starts at the question they have, not at our products; every term is explained."""
+    e, b = html_escape, PUBLIC_BASE_URL
+    check = ("" if not CHECKER_ENABLED else
+             '<div class="card"><h2>Someone told me to buy a coin</h2><p>Paste the coin\'s contract address. You see who can change '
+             'the coin, how much money is in its market and, on some networks, whether a small test purchase could be sold again.</p>'
+             '<form method="get" action="/check"><label for="t">Contract address</label><br><input id="t" type="text" name="token" required '
+             'placeholder="for example 0x833589fC..."><input type="hidden" name="chain" value="auto"> <button type="submit">Check it</button></form>'
+             '<details><summary>I only know the name. Where is the address?</summary><p>Look the coin up on a public site such as CoinGecko and copy the '
+             'address listed there as "Contract". Don\'t use an address from a private message: anyone can copy a name, but not an address.</p>'
+             '<p>Bitcoin and a few other big coins have no contract address, so this check doesn\'t cover them.</p>'
+             '<p><b>No public site lists the coin, and you can only buy it on the seller\'s own website or app?</b> Then nobody outside can check it. '
+             'Don\'t send money because of a message or a call.</p></details></div>')
+    body = ('<h1>Quick answers before you spend money</h1><p>Pick the question you have. These answers are free and need no account.</p>' + check
+            + '<div class="card"><h2>When is electricity cheapest today?</h2><p><a href="/stroomprijs-vandaag">Netherlands: prices per hour today</a> (in Dutch). '
+              'For other European countries, ask your AI assistant with the free connector below.</p></div>'
+              '<div class="card"><h2>I use an AI assistant such as Claude</h2><p>Add one of our free connectors and ask in your own words:</p>'
+              '<ul><li><a href="/connectors/energy">European power prices</a>: "When should I charge my car tonight?"</li>'
+              '<li><a href="/connectors/patch">Security updates</a>: "Which of these known software flaws should I fix first?"</li></ul></div>'
+              '<div class="card"><h2>I trade or lend crypto</h2><p><a href="/check">Check a token or a pool</a>, or <a href="/check/wallet">see how close an '
+              'Aave loan is to being sold off</a>.</p></div>' + telegram_card()
+            + '<div class="card cta"><h2>I build software or AI agents</h2><p>{n} data feeds, paid per call, most of them for a cent or less. The first 5 answers are free: '
+              '<a href="/v1/regime?trial=1">try one now</a>. Then: <a href="/llms.txt">how it works</a> and <a href="/v1/feeds">all feeds with prices</a>.</p></div>'.format(n=len(FEEDS))
+            + '<div class="card"><h2>New to these words?</h2>'
+              '<details><summary>Coin or token</summary><p>A digital item you can buy and sell. Anyone can make one in minutes and give it any name, so a familiar name proves nothing.</p></details>'
+              '<details><summary>Contract address</summary><p>The unique code of one coin, usually starting with 0x. Two coins can share a name, never an address.</p></details>'
+              '<details><summary>DeFi</summary><p>Trading and lending crypto through programs instead of a bank. There is no helpdesk that can undo a mistake.</p></details>'
+              '<details><summary>AI agent</summary><p>A program that carries out a task for you with the help of an AI model. Some can buy data themselves, for cents.</p></details>'
+              '<p><b>Never give anyone your wallet\'s recovery words</b>, also not to us. We never ask for them.</p></div>')
+    page = _checker_page("Quick answers before you spend money", "Check a coin before you buy it, see the cheapest electricity hours, or use our data in your own AI assistant. Free, no account.",
+                         body, b + "/", True)
+    return page.replace('Free check by {}. Built from on-chain reads (pools also use public price history) and fixed rules; not financial advice, not a prediction, '
+                        'and never a safety guarantee.'.format(e(HUMAN_NAME)), "{}. Automated information, not financial advice.".format(e(HUMAN_NAME)))
+
+
 def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # error pages are noindex
     e = html_escape
     chains = "".join('<option value="{0}"{1}>{0}</option>'.format(e(c), " selected" if c == "base" else "") for c in LEND_RPCS if c != "ethereum-prime")
@@ -7655,6 +7720,7 @@ def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # er
                   ch=chains, tch=chains.replace(" selected", "") + "".join('<option value="{0}">{0}</option>'.format(c) for c in ALT_CHAINS))
             + ('<div class="card"><b>Recent checks</b><ul>{}</ul></div>'.format(rows) if rows else "")
             + telegram_card()
+            + ('<div class="card"><b>Checked tokens</b><br>{}</div>'.format(" · ".join('<a href="/check/tokens/{0}">{1}</a>'.format(e(c), e(chain_label(c))) for c in checker_hub_chains())) if checker_hub_chains() else "")
             + '<div class="card"><b>Borrowing on Aave?</b><br><a href="/check/wallet">Check how close a wallet is to liquidation</a>, free, on all Aave V3 markets.</div>'
             + '<div class="card cta"><b>Want the full answer inside your bot or agent?</b><br>The paid call returns every reason, the factors, '
               'the liquidity read, what was not checked and the sources, as JSON: token $0.02, pool $0.05, pay per call in USDC (x402), no signup. '
@@ -7673,11 +7739,13 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     url = _checker_url(subj, chain, ident)
     chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k) or "not rated").replace("_", " "))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
     paid = "{}/v1/{}-verdict?{}".format(PUBLIC_BASE_URL, subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
-    name = s.get("symbol") if s.get("symbol") not in (None, "", "?") else ident
+    name = clean_symbol(s.get("symbol")) or ident
     short = "{}...{}".format(ident[:6], ident[-4:]) if subj == "token" else ""     # symbols can be faked: always show the address
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
     if subj == "pool":
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
+    else:
+        title = checker_question_title(s, chain, name, short)
     tested = subj != "token" or chain in CHECK_TESTED_CHAINS
     ev = s.get("evidence")
     if ev:
@@ -7686,18 +7754,20 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         lists = "".join("<p><b>{}</b></p><ul>{}</ul>".format(h, "".join("<li>{}</li>".format(e(x)) for x in ev.get(k) or []))
                         for k, h in (("measured", "What we measured"), ("owner_could", "What the owner could still do"),
                                      ("usual_for_established", "Allowed by the code, usual for established tokens")) if ev.get(k))
-    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p>{r}{tt}{un}'
+    body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div>{tt}<p>{expl}</p>{r}{mint}{un}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
             '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
             '{box}<small>For a bot or agent, the same answer as JSON: <a href="{p}">{p}</a> (x402, ${price}).</small></div><script src="/check/pay.js" defer></script>'
-            '<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
+            '{tested}<p><small>Share this result: <a href="{u}">{u}</a> · <a href="/check/tokens/{c}">All checked tokens on {cl}</a></small></p>').format(
+        tested=checker_tested_html(s), cl=e(chain_label(chain)),
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=lists if ev else "<p>{}</p>".format(e(s["reason"])),
-        tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) and not ev else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
+        mint=checker_mint_note(s), tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
         un="" if tested else '<p class="amber">{}</p>'.format(e(CHECK_UNTESTED_NOTE)), chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
         p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05",
         box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05") if tested else "<br>")
-    return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"))
+    desc = "{}. {}".format(lab, s["reason"])[:300]
+    return _checker_page(title, desc, body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"), checker_jsonld(title, desc, url, s["ts"]))
 
 
 def checker_sitemap() -> str:
@@ -7705,7 +7775,9 @@ def checker_sitemap() -> str:
         _checker_load()
         items = sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r)), key=lambda r: -r["ts"])[:CHECKER_SITEMAP_MAX]
     out = ['<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-           "<url><loc>{0}/check</loc></url><url><loc>{0}/check/wallet</loc></url>".format(html_escape(PUBLIC_BASE_URL))]
+           "<url><loc>{0}/</loc></url><url><loc>{0}/check</loc></url><url><loc>{0}/check/wallet</loc></url>".format(html_escape(PUBLIC_BASE_URL))
+           + "".join("<url><loc>{}/check/tokens/{}</loc><lastmod>{}</lastmod></url>".format(html_escape(PUBLIC_BASE_URL), html_escape(c), time.strftime("%Y-%m-%d", time.gmtime()))
+                     for c in checker_hub_chains())]
     for r in items:
         q = r["query"]
         out.append("<url><loc>{}</loc><lastmod>{}</lastmod></url>".format(
@@ -7719,6 +7791,228 @@ def checker_recent(n: int = 10) -> List[Dict[str, Any]]:
     with _CHECKER_LOCK:
         _checker_load()
         return sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r) and not r.get("scan")), key=lambda r: -r["ts"])[:n]
+
+
+# ─────────────────────────────────────────────────────────────
+# 3.117.0 TOKEN PAGES THAT CAN BE FOUND. People look a token up by name ("can I sell X", "is X a honeypot"), not by address, and
+# our pages had the address only, no list a crawler could follow and no text on what was and was not tested. Now: a title in
+# the question we answer (only where a sale was really simulated), a dated tested / not tested list from the stored result,
+# hub pages /check/tokens/<chain> (a crawl path and internal links), JSON-LD, a hand-checked symbol -> address table
+# (302, never "unique in our data": copies of known symbols exist) and visit counts per page and source class. Symbols come
+# from the contract, so they are cleaned before use. Nothing here changes a grade or adds an RPC read.
+# ─────────────────────────────────────────────────────────────
+CHECKER_SYMBOLS: Dict[Tuple[str, str], str] = {
+    ("base", "UNI"): "0xc3de830ea07524a0761646a6a4e4be0e114a3c83",
+    ("base", "USDT"): "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+    ("base", "DOLA"): "0x4621b7a9c75199271f773ebd9a499dbd165c3191",
+    ("base", "AERO"): "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+    ("base", "VIRTUAL"): "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
+    ("base", "AIXBT"): "0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825",
+    ("base", "BRETT"): "0x532f27101965dd16442e59d40670faf5ebb142e4",
+    ("base", "CBBTC"): "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
+    ("base", "CBETH"): "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22",
+    ("base", "DEGEN"): "0x4ed4e862860bed51a9570b96d89af5e1b0efefed",
+    ("base", "EURC"): "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42",
+    ("base", "MORPHO"): "0xbaa5cc21fd487b8fcc2f632f3f4e8d37262a0842",
+    ("base", "SPX"): "0x50da645f148798f68ef2d7db7c1cb22a6819bb2c",
+    ("base", "USDC"): "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    ("base", "WELL"): "0xa88594d404727625a9437c3f886c7643872296ae",
+    ("base", "WETH"): "0x4200000000000000000000000000000000000006",
+}     # (chain, SYMBOL) -> address, only entries a person checked against the project's own site
+CHECKER_HUB_MAX = 500
+CHECK_VISITS_PATH = os.path.join(DATA_DIR, "checker", "visits.json")
+CHECK_VISITS_KEEP = 120
+CHECK_PAGES_KEEP = 300
+_CHECK_VISITS: Dict[str, Any] = {"days": {}, "pages": {}, "ok": False}
+_CHECK_VISITS_LOCK = threading.Lock()
+_CHECK_DIRTY = [False]
+
+
+def clean_symbol(sym: Any) -> str:
+    """Symbols are written by whoever deployed the contract: letters, digits and . _ - $ only, at most 12 characters."""
+    t = str(sym or "").strip()
+    return t if re.fullmatch(r"[A-Za-z0-9._$-]{1,12}", t) else ""
+
+
+def chain_label(chain: str) -> str:
+    return {"bnb": "BNB Chain", "xlayer": "X Layer", "zksync": "zkSync", "megaeth": "MegaETH"}.get(chain, chain[:1].upper() + chain[1:])
+
+
+def checker_question_title(s: Dict[str, Any], chain: str, name: str, short: str) -> str:
+    """'Can you sell X (0x1234...abcd)?' only where a sale was simulated; otherwise a plain description. Never says safe or scam.
+    The short address stays in the title because symbols can be faked."""
+    day = time.strftime("%-d %b %Y", time.gmtime(s["ts"]))
+    sym = clean_symbol(s.get("symbol"))
+    who = "{} ({})".format(sym, short) if sym else short
+    if sym and (s.get("trade") or {}).get("tested"):
+        return "Can you sell {}? {} token check, {}".format(who, chain_label(chain), day)
+    return "{} token risk check on {}, {}".format(who, chain_label(chain), day)
+
+
+def checker_mint_note(s: Dict[str, Any]) -> str:
+    """Plain words for the can_mint finding. 'Often by design' is said only for the hand-picked names in COVERAGE_FINDINGS, and the
+    line about selling only where a simulated sale went through: on an unknown token the same power is a real risk."""
+    if "can_mint" not in str(s.get("reason") or ""):
+        return ""
+    q, tt = s.get("query") or {}, s.get("trade") or {}
+    txt = "More of this token can be created by an address with minting rights, which would dilute holders. We did not verify who holds that right."
+    if q.get("chain") == "base" and '["{}"'.format(q.get("token")) in COVERAGE_FINDINGS:
+        txt += " For many established tokens this is by design, for example reward emissions or issuer-controlled supply."
+    if tt.get("tested") and tt.get("sell_ok") and not tt.get("largest_sale_that_worked_pct"):
+        txt += " This finding is about supply: the simulated sale above went through."
+    return "<p>{}</p>".format(html_escape(txt))
+
+
+def checker_tested_html(s: Dict[str, Any]) -> str:
+    """Dated list of what the stored result covers and what it does not. Built only from the stored summary."""
+    e = html_escape
+    tt = s.get("trade") or {}
+    dims = s.get("dims") or {}
+    done: List[str] = []
+    if "contract" in dims:
+        done.append("Who controls the contract: owner, upgrade, pause, mint, fee and blacklist powers, read from the chain.")
+    if tt.get("tested"):
+        done.append("A buy of 0.005 ETH and a sale back, simulated on {}: {}; the round trip cost {:.1f}%.".format(
+            e(str(tt.get("venue"))), "only a sale of {}% of the purchase went through".format(tt["largest_sale_that_worked_pct"]) if tt.get("largest_sale_that_worked_pct") else
+            "both went through" if tt.get("buy_ok") and tt.get("sell_ok") else
+            ("the buy failed" if not tt.get("buy_ok") else "the sale failed"), float(tt.get("round_trip_loss_pct") or 0.0)))
+        if tt.get("owner_can_trap_buyers") is not None:
+            done.append("Whether the owner powers we tried could stop or tax a sale: {}.".format("yes" if tt.get("owner_can_trap_buyers") else "not in our simulation"))
+        if tt.get("sale_left_after_owner_exit_pct") is not None:
+            done.append("What a sale brings in if the owner first takes out its liquidity: {:g}% of today's.".format(tt["sale_left_after_owner_exit_pct"]))
+    if tt.get("price_impact_1000_usd_pct") is not None:
+        done.append("How far a purchase of $1,000 moves the price: {:g}%.".format(tt["price_impact_1000_usd_pct"]))
+    if s.get("pool_money"):
+        done.append({"older": "How long the money has been in the pool: more than an hour.",
+                     "1 hour": "How long the money has been in the pool: most of it came in less than an hour before the check."}.get(
+                         s["pool_money"], "How long the money has been in the pool: most of it came in less than a day before the check."))
+    if "liquidity" in dims:
+        done.append("Depth of the pools we read (level: {}).".format(e(str(dims.get("liquidity") or "not rated").replace("_", " "))))
+    todo = ["Pools and exchanges we do not read (the token may trade mostly elsewhere)."]
+    if not tt.get("tested"):
+        todo.insert(0, "A simulated buy and sale: not run for this token or chain.")
+    todo += ["Selling more than 0.005 ETH at once, and behaviour that changes over time.",
+             "Who is behind the project, audits, website and social accounts.",
+             "Anything the owner does after this check. Run the free check again before you buy."]
+    return ('<div class="card"><b>What this check covered ({d})</b><ul>{a}</ul><b>What it did not cover</b><ul>{b}</ul></div>'.format(
+        d=time.strftime("%-d %b %Y", time.gmtime(s["ts"])), a="".join("<li>{}</li>".format(x) for x in done) or "<li>Very little could be read.</li>",
+        b="".join("<li>{}</li>".format(x) for x in todo)))
+
+
+def checker_jsonld(title: str, desc: str, url: str, ts: int) -> str:
+    d = {"@context": "https://schema.org", "@type": "WebPage", "name": title, "description": desc, "url": url,
+         "dateModified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)), "inLanguage": "en",
+         "isPartOf": {"@type": "WebSite", "name": HUMAN_NAME, "url": PUBLIC_BASE_URL}}
+    return '<script type="application/ld+json">{}</script>'.format(json.dumps(d).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+
+
+def checker_hub_rows(chain: Optional[str]) -> List[Dict[str, Any]]:
+    with _CHECKER_LOCK:
+        _checker_load()
+        rows = [r for r in _CHECKER_STATE["results"].values()
+                if r.get("subject") == "token" and checker_indexable(r) and (not chain or (r.get("query") or {}).get("chain") == chain)]
+    return sorted(rows, key=lambda r: (clean_symbol(r.get("symbol")).lower() or "~", -r["ts"]))[:CHECKER_HUB_MAX]
+
+
+def checker_hub_chains() -> List[str]:
+    with _CHECKER_LOCK:
+        _checker_load()
+        return sorted({(r.get("query") or {}).get("chain") or "base" for r in _CHECKER_STATE["results"].values()
+                       if r.get("subject") == "token" and checker_indexable(r)})
+
+
+def checker_hub_page(chain: Optional[str]) -> Tuple[int, str]:
+    e = html_escape
+    if chain and chain not in checker_hub_chains():
+        return 404, checker_home_page(checker_recent(), "No checked tokens on that chain yet.")
+    rows = checker_hub_rows(chain)
+    trs = "".join('<tr><td><a href="{u}">{n}</a></td><td><code>{a}</code></td><td class="{c}">{g}</td><td>{d}</td></tr>'.format(
+        u=e(_checker_url("token", (r["query"].get("chain") or "base"), r["query"]["token"])), n=e(clean_symbol(r.get("symbol")) or "token"),
+        a=e("{}...{}".format(r["query"]["token"][:6], r["query"]["token"][-4:])), c=CHECKER_LABEL[r["decision"]][1],
+        g=e(CHECKER_LABEL[r["decision"]][0]), d=time.strftime("%Y-%m-%d", time.gmtime(r["ts"]))) for r in rows)
+    where = chain_label(chain) if chain else "all chains"
+    others = " · ".join('<a href="/check/tokens/{0}">{1}</a>'.format(e(c), e(chain_label(c))) for c in checker_hub_chains() if c != chain)
+    title = "Token checks on {}: grade and date for each checked token".format(where)
+    desc = "Free on-chain risk checks of {} tokens on {}. Each page shows the grade, the date, what was tested and what was not.".format(len(rows), where)
+    body = ('<h1>Checked tokens on {w}</h1><p>{n} tokens with a stored result. Each page lists what the check covered and what it did not. '
+            'Grades describe the checks run on the date shown, not the future; a symbol is chosen by the deployer, so compare the address.</p>'
+            '<div class="card"><table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Token</th><th align="left">Address</th>'
+            '<th align="left">Grade</th><th align="left">Checked</th></tr></thead><tbody>{t}</tbody></table></div>'
+            '<p>{o}</p><p><a href="/check">Check a token that is not listed</a> · <a href="/">What else we offer</a></p>').format(w=e(where), n=len(rows), t=trs, o=others)
+    canon = PUBLIC_BASE_URL + "/check/tokens" + ("/" + chain if chain else "")
+    return 200, _checker_page(title, desc, body, canon, bool(rows), "check")
+
+
+def check_source_class(ua: Optional[str], referer: Optional[str]) -> str:
+    fam = client_family(ua)
+    if fam.startswith("bot:"):
+        b = fam[4:]
+        if b in ("googlebot", "bingbot"):
+            return "search_bot"
+        if b in ("gptbot", "claudebot", "perplexity"):
+            return "ai_bot"
+        return "other_bot"
+    host = (urllib.parse.urlparse(referer or "").hostname or "").lower()
+    if not host:
+        return "direct"
+    for cls, keys in (("search", ("google.", "bing.", "duckduckgo.", "yahoo.", "ecosia.", "brave.", "yandex.", "baidu.")),
+                      ("ai", ("chatgpt.com", "openai.com", "perplexity.", "claude.ai", "gemini.google", "copilot.microsoft", "you.com", "phind.")),
+                      ("social", ("x.com", "twitter.com", "t.co", "t.me", "telegram.", "reddit.", "discord.", "farcaster", "warpcast"))):
+        if any(k in host for k in keys):
+            return cls
+    return "other"
+
+
+def check_visit(path: str, ua: Optional[str], referer: Optional[str]) -> None:
+    """Count one page view: per UTC day by kind and source class, and per page (humans and crawlers apart). No IP, no client id."""
+    kind = ("token" if path.startswith("/check/token/") else "pool" if path.startswith("/check/pool/") else
+            "hub" if path.startswith("/check/tokens") else "home" if path == "/check" else "")
+    if not kind:
+        return
+    cls = check_source_class(ua, referer)
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    with _CHECK_VISITS_LOCK:
+        row = _CHECK_VISITS["days"].setdefault(day, {})
+        k = "{}|{}".format(kind, cls)
+        row[k] = row.get(k, 0) + 1
+        if kind in ("token", "pool", "hub"):
+            pg = path[:120]
+            if pg in _CHECK_VISITS["pages"] or len(_CHECK_VISITS["pages"]) < CHECK_PAGES_KEEP:
+                ent = _CHECK_VISITS["pages"].setdefault(pg, {"human": 0, "crawler": 0})
+                ent["crawler" if cls.endswith("_bot") else "human"] += 1
+        _CHECK_DIRTY[0] = True
+
+
+def check_visits_load() -> None:
+    try:
+        with open(CHECK_VISITS_PATH, encoding="utf-8") as fh:
+            d = json.load(fh)
+        with _CHECK_VISITS_LOCK:
+            _CHECK_VISITS.update(days=dict(d.get("days") or {}), pages=dict(d.get("pages") or {}), ok=True)
+    except FileNotFoundError:
+        _CHECK_VISITS["ok"] = True
+    except (OSError, ValueError, TypeError) as exc:
+        print("check visits not loaded, keeping the file as it is:", exc)
+
+
+def check_visits_save() -> None:
+    with _CHECK_VISITS_LOCK:
+        if not (_CHECK_VISITS["ok"] and _CHECK_DIRTY[0]):
+            return
+        days = {d: _CHECK_VISITS["days"][d] for d in sorted(_CHECK_VISITS["days"])[-CHECK_VISITS_KEEP:]}
+        snap = {"days": days, "pages": dict(_CHECK_VISITS["pages"])}
+        _CHECK_DIRTY[0] = False
+    os.makedirs(os.path.dirname(CHECK_VISITS_PATH), exist_ok=True)
+    _save_json(CHECK_VISITS_PATH, snap)
+
+
+def check_visits_summary() -> Dict[str, Any]:
+    with _CHECK_VISITS_LOCK:
+        pages = sorted(_CHECK_VISITS["pages"].items(), key=lambda kv: -(kv[1]["human"] + kv[1]["crawler"]))[:25]
+        return {"by_day": {d: dict(v) for d, v in sorted(_CHECK_VISITS["days"].items())[-30:]},
+                "top_pages": {k: dict(v) for k, v in pages},
+                "rule": "page views of /check pages by kind|source class; source class from the user agent and Referer host; "
+                        "no IP or client id kept. Judge 2027-01-12: indexed pages, human visits per page from search/ai, clicks on the paid link."}
 
 
 # ─────────────────────────────────────────────────────────────
@@ -7923,6 +8217,17 @@ def checker_route(path: str, query: Dict[str, List[str]], ip: str, bot: bool = F
         return 404, b"Not found", "text/plain", {}
     if path == "/check/sitemap.xml":
         return 200, checker_sitemap().encode("utf-8"), "application/xml", {"Cache-Control": "public, max-age=3600"}
+    if path == "/check/tokens" or path.startswith("/check/tokens/"):
+        ch = path[len("/check/tokens"):].strip("/") or None
+        if ch is not None and not re.fullmatch(r"[a-z0-9-]{2,20}", ch):
+            return 404, b"Not found", "text/plain", {}
+        code, page = checker_hub_page(ch)
+        return code, page.encode("utf-8"), html_t, {"Cache-Control": "public, max-age=900" if code == 200 else "no-store"}
+    parts_ = path.split("/")
+    if len(parts_) == 5 and parts_[2] == "token" and not parts_[4].lower().startswith(("0x",)):
+        target = CHECKER_SYMBOLS.get((parts_[3].lower(), parts_[4].upper()))
+        if target:
+            return 302, b"", html_t, {"Location": "/check/token/{}/{}".format(parts_[3].lower(), target)}
     if path == "/check/pay.js":
         return 200, pay_js().encode("utf-8"), "text/javascript; charset=utf-8", {"Cache-Control": "public, max-age=300"}
     if path == "/check/wallet":
@@ -13970,7 +14275,9 @@ SELF_WALLETS = {w.strip().lower() for w in os.getenv("PAY_SELF_WALLETS", "").spl
 OWN_AGENT_SHORT = {"0xef15...266b"}   # our own test-buy wallet (agent-wallet/)
 # Catalogue testers: public payment history on x402scan shows each paid 180+ different sellers (checked 2026-12-22;
 # 0x171d...0fca by its client name and sweep pattern).
-TESTER_SHORT = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3"}
+TESTER_SHORT = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3",
+                # 3.116.0: full addresses read from the chain, each paid 45 to 2,143 different sellers (x402scan, 2026-12-22)
+                "0xc9c7...1670", "0x7722...5e4a", "0x3ed9...430e", "0x5b7a...7a3f", "0x6585...f704", "0x54e1...f4e0"}
 REGULAR_DAYS, REGULAR_WINDOW = 3, 30   # a regular buyer paid on 3+ different days in the last 30 days
 
 
@@ -14147,6 +14454,100 @@ def view_days_save() -> None:
         with _STATS_LOCK:
             days = view_days()
         _save_json(VIEW_DAYS_PATH, days)
+
+
+# 3.116.0: one count per step on the way from stranger to regular buyer, so a fix can be judged on the step it is for.
+# Per UTC day the number of different clients per step. Left out: known bots, raters, clients that priced SWEEP_PATHS+
+# feeds that day, and our own checks (User-Agent "adt-selftest"). Only daily totals are stored: no client id, no IP.
+JOURNEY_PATH = os.path.join(DATA_DIR, "journey-days.json")
+JOURNEY_STEPS = ("front_page", "check_page", "check_result", "free_page", "read_docs", "preview", "asked_price",
+                 "free_answer", "free_answer_2_feeds", "free_used_up", "prepaid_call")
+JOURNEY_MAX_CLIENTS = 5000   # per step and day: keeps memory bounded on the NAS
+_JOURNEY: Dict[str, Dict[str, Dict[str, set]]] = {}   # day -> step -> client hash -> feeds
+_JOURNEY_BASE: Dict[str, Any] = {"days": {}, "ok": False}
+
+
+def record_step(step: str, ua: Optional[str], ip: Optional[str], feed: str = "") -> None:
+    try:
+        fam = client_family(ua)
+        if fam.startswith("bot:") or fam == "adt-selftest" or any(t in fam for t in OBSERVER_TOKENS):
+            return
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        cid = hashlib.sha256((_LOOK_SALT + day + (ip or "") + "|" + (ua or "")).encode()).hexdigest()[:16]   # same id as record_looker
+        with _STATS_LOCK:
+            row = _JOURNEY.setdefault(day, {}).setdefault(step, {})
+            if cid in row or len(row) < JOURNEY_MAX_CLIENTS:
+                feeds = row.setdefault(cid, set())
+                if feed and len(feeds) < 40:
+                    feeds.add(feed)
+            for old in sorted(_JOURNEY)[:-14]:
+                del _JOURNEY[old]
+    except Exception:  # noqa: BLE001 - counting must never break an answer
+        return
+
+
+def _journey_day(day: str) -> Dict[str, int]:
+    seen = _LOOKERS.get(day) or {}
+    sweep = {c for c, p in (seen.get("client_paths") or {}).items() if len(p) >= SWEEP_PATHS}
+    steps = {k: {c: f for c, f in v.items() if c not in sweep} for k, v in _JOURNEY.get(day, {}).items()}
+    steps["asked_price"] = {c: set() for c, p in (seen.get("client_paths") or {}).items()
+                            if quote_class(seen["client_fam"].get(c, "none"), len(p)) == "likely_buyer"
+                            and seen["client_fam"].get(c) != "adt-selftest"}
+    out = {k: len(steps.get(k) or {}) for k in JOURNEY_STEPS}
+    out["free_answer_2_feeds"] = sum(1 for f in (steps.get("free_answer") or {}).values() if len(f) >= 2)
+    return out
+
+
+def journey_days() -> Dict[str, Dict[str, int]]:
+    """Earlier runs plus this run. Call under _STATS_LOCK."""
+    out = {d: dict(v) for d, v in _JOURNEY_BASE["days"].items()}
+    for d in set(_JOURNEY) | set(_LOOKERS):
+        row = out.setdefault(d, {})
+        for k, n in _journey_day(d).items():
+            row[k] = row.get(k, 0) + n
+    return {d: out[d] for d in sorted(out)[-VIEW_DAYS_KEEP:]}
+
+
+def journey_load() -> None:
+    try:
+        with open(JOURNEY_PATH, encoding="utf-8") as fh:
+            _JOURNEY_BASE.update(days=dict(json.load(fh)), ok=True)
+    except FileNotFoundError:
+        _JOURNEY_BASE["ok"] = True
+    except (OSError, ValueError, TypeError) as exc:
+        print("journey-days not loaded, keeping the file as it is:", exc)
+
+
+def journey_save() -> None:
+    if _JOURNEY_BASE["ok"]:
+        with _STATS_LOCK:
+            days = journey_days()
+        _save_json(JOURNEY_PATH, days)
+
+
+HEAVY_CALLS, HEAVY_FEEDS = 50, 3
+
+
+def buyer_journey() -> Dict[str, Any]:
+    """Call under _STATS_LOCK."""
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - REGULAR_WINDOW * 86400))
+    by_wallet: Dict[str, Dict[str, Any]] = {}
+    for payer, day, path, usd in _organic_rows()[0]:
+        if day >= since:
+            w = by_wallet.setdefault(payer, {"n": 0, "days": set(), "feeds": set()})
+            w["n"] += 1
+            w["days"].add(day)
+            w["feeds"].add(path)
+    b = list(by_wallet.values())
+    return {"clients_per_day": dict(list(journey_days().items())[-30:]),
+            "buyers_last_30_days": {"paid_once_or_more": len(b), "came_back_another_day": sum(1 for w in b if len(w["days"]) >= 2),
+                                    "regular": sum(1 for w in b if len(w["days"]) >= REGULAR_DAYS),
+                                    "bought_2_feeds_or_more": sum(1 for w in b if len(w["feeds"]) >= 2),
+                                    "heavy": sum(1 for w in b if w["n"] >= HEAVY_CALLS and len(w["feeds"]) >= HEAVY_FEEDS)},
+            "rule": "Different clients per step per UTC day, without known bots, raters, clients pricing {}+ feeds a day and our own "
+                    "checks. Disguised bots remain, so read it as an upper limit. A client can count again after a restart or on "
+                    "another day. Buyers: x402 wallets that are not known testers; heavy = {}+ paid calls on {}+ feeds. Prepaid "
+                    "calls are counted per day under prepaid_call.".format(SWEEP_PATHS, HEAVY_CALLS, HEAVY_FEEDS)}
 
 
 def view_funnel() -> Dict[str, Any]:
@@ -14360,6 +14761,7 @@ def public_stats() -> Dict[str, Any]:
                 "last_sale_ts": _SALES["last_ts"],
                 "sales_by_path": _SALES["by_path"],
                 "quotes_since_start_by_path": dict(_QUOTES),
+                "buyer_journey": buyer_journey(),
                 "view_funnel": view_funnel(),   # replaces conversion_by_path: that divided all-time sales by views since the restart
                 "lookers_by_day": lookers_summary(),
                 "quote_classes": quote_classes(),
@@ -14375,6 +14777,7 @@ def public_stats() -> Dict[str, Any]:
                 "history_archive": archive_summary(),
                 "mcp_tool_calls": dict(_MCP_CALLS),
                 "free_page_hits": dict(_FREE_HITS),
+                "check_visits": check_visits_summary(),
                 "src_hits": {k: {r: list(v) for r, v in rows.items()} for k, rows in _SRC_HITS.items()},
                 "home_readings": home_readings_summary(),
                 "discovery_doc_reads": {k: dict(v) for k, v in _DOC_READS.items()},
@@ -14521,6 +14924,11 @@ def _icon_url() -> str:
 
 def _resource_url(feed: Dict) -> str:
     return PUBLIC_BASE_URL + feed["path"]
+
+
+def trial_link(feed: Dict) -> str:
+    q = dict(feed["params"]) if feed.get("params") and feed.get("qbuilder") else {}
+    return _resource_url(feed) + "?" + urllib.parse.urlencode(dict(q, trial=1))
 
 
 def _b64json(obj: Any) -> str:
@@ -15271,12 +15679,13 @@ def mcp_tool_get_data(args: Dict) -> Dict:
                 "paid_url": url, "price_usd": price / 1e6, "network": NETWORK}
     else:
         ok, left, terr = trial_take(getattr(_MCP_CTX, "ip", "") or "mcp")
+        record_step("free_answer" if ok else "free_used_up", getattr(_MCP_CTX, "ua", ""), getattr(_MCP_CTX, "ip", ""), feed["path"])
         if not ok:
             return {"feed": feed["path"], "paid": False, "reason": terr, "paid_url": url, "price_usd": price / 1e6,
                     "network": NETWORK, "how_to_pay": "GET paid_url; HTTP 402 returns x402 requirements (USDC on Base). "
                     "Or buy credit at /v1/credit ($0.50 buys $0.60) and pass credit_token."}
         out["trial"] = {"free_answers_left": left}
-    out.update(answer_extras(feed))
+    out.update(answer_extras(feed, params))
     return out
 
 
@@ -16013,7 +16422,7 @@ def llms_txt() -> str:
         "3. Price: `accepts[0].amount` in the 402, in USDC atomic units (6 decimals; 5000 = $0.005). Fixed per call.",
         "4. Call: GET the endpoint; on 402 sign the payment with any x402 client and retry with `PAYMENT-SIGNATURE`. "
         "The answer arrives with a `PAYMENT-RESPONSE` receipt header.",
-        "Try first: header `X-Trial: 1` returns up to 5 free answers per client. Daily use: pay $0.50 once at "
+        "Try first: header `X-Trial: 1`, or `trial=1` in the URL if you cannot set headers, returns up to 5 free answers per client. Daily use: pay $0.50 once at "
         "/v1/credit for a token worth $0.60 of calls and send `Authorization: Bearer <token>`; answers carry "
         "`schema_version` (bumped only on breaking changes). Alerts: with a credit token, POST /alerts "
         "{preset, params, value} (ready-made triggers with a 7-day 'would have fired' count at GET /alerts/presets, "
@@ -16099,7 +16508,7 @@ def skill_md() -> str:
         "- Security: /v1/cve-risk?cve=CVE-2021-44228, /v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20",
         "- Any one fact: /v1/ask?q=fx USD JPY 100", "",
         "## Call it", "",
-        "1. Try free: `curl -H 'X-Trial: 1' {}/v1/regime` (5 free answers per client).".format(b),
+        "1. Try free: `curl -H 'X-Trial: 1' {}/v1/regime` (5 free answers per client). Cannot set headers? Open {}/v1/regime?trial=1".format(b, b),
         "2. Pay per call (x402, USDC on Base): the 402 response carries the requirements; any x402 client pays and retries.",
         "   Python: `pip install 'x402[evm,requests]'`, then wrap a requests session with x402_requests and your wallet account.",
         "3. Daily use: buy a token once at {}/v1/credit ($0.50 buys $0.60 of calls, 180 days), then send "
@@ -17267,9 +17676,11 @@ def payload_amount(payload: Optional[Dict]) -> str:
 # ── 3.37.0: keep agents coming back: related feeds + refresh time in every answer; A2A agent card; MCP get_data ──
 # 3.48.0: outside buyers (11 Dec 2026) mostly buy crypto context: defi, signal, regime. Point these at each other
 # first, then fill by tag overlap.
-# 3.76.0: the one daily repeat buyer pattern (14 Dec) pulls cve-risk, fees and defi together: link them.
-RELATED_PINNED = {"/v1/signal": ["/v1/regime", "/v1/defi"], "/v1/defi": ["/v1/regime", "/v1/fees", "/v1/cve-risk"],
-                  "/v1/fees": ["/v1/defi", "/v1/cve-risk"], "/v1/cve-risk": ["/v1/defi", "/v1/fees"],
+# 3.116.0: the cve-risk/fees/defi link of 3.76.0 came from a wallet that turned out to be a catalogue tester: removed.
+RELATED_PINNED = {"/v1/signal": ["/v1/regime", "/v1/defi"], "/v1/defi": ["/v1/regime", "/v1/yields"],
+                  "/v1/fees": ["/v1/defi", "/v1/dex-volume"], "/v1/cve-risk": ["/v1/package-risk", "/v1/security-changes"],
+                  "/v1/package-risk": ["/v1/dependency-risk", "/v1/cve-risk"],
+                  "/v1/yields": ["/v1/pool-verdict", "/v1/stablecoins"],
                   "/v1/regime": ["/v1/defi", "/v1/signal"], "/v1/global": ["/v1/regime"],
                   "/v1/fear-greed": ["/v1/regime"], "/v1/stablecoins": ["/v1/regime"],
                   # 3.106.0: only token-risk and impermanent-loss are found by search so far, so they lead to the rest
@@ -17280,23 +17691,46 @@ RELATED_PINNED = {"/v1/signal": ["/v1/regime", "/v1/defi"], "/v1/defi": ["/v1/re
                   "/v1/impermanent-loss": ["/v1/pool-verdict"], "/v1/aerodrome-pool": ["/v1/pool-verdict"]}
 
 
-def related_feeds(path: str, n: int = 3) -> List[Dict[str, Any]]:
+def _carry_url(target: Dict, params: Optional[Dict[str, str]]) -> str:
+    """Ready-to-call URL of a related feed about the same coin, token or pool; "" if it needs something we don't know."""
+    keep = {k: str(v) for k, v in (params or {}).items() if k in ("coin", "token", "pool", "chain", "zone", "address") and v}
+    url = _resource_url(target)
+    if not target.get("validate"):
+        return url
+    tries = [keep] + ([{k: v} for k, v in keep.items() if k != "chain"] if len(keep) > 1 else []) + [{}]
+    for q in tries:
+        try:
+            ok, _err = target["validate"]({k: [v] for k, v in q.items()})
+        except Exception:  # noqa: BLE001 - a hint must never break an answer
+            continue
+        if ok is not None and (q or target.get("builder")):
+            return url + ("?" + urllib.parse.urlencode(q) if q else "")
+    return ""
+
+
+def related_feeds(path: str, n: int = 3, params: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     f = FEEDS_BY_PATH.get(path) or {}
     tags = set(f.get("tags") or [])
     pinned = [p for p in RELATED_PINNED.get(path, []) if p in FEEDS_BY_PATH and p != path]
     scored = sorted(((len(tags & set(g.get("tags") or [])), g["path"]) for g in FEEDS
                      if g["path"] != path and g["path"] not in pinned and g["key"] not in NO_TOKEN_KEYS), reverse=True)
-    paths = (pinned + [p for sc, p in scored if sc > 0])[:n]
-    return [{"path": p, "title": FEEDS_BY_PATH[p]["title"], "price_usd": int(FEEDS_BY_PATH[p]["price"]) / 1e6}
-            for p in paths]
+    out = []
+    for p in (pinned + [p for sc, p in scored if sc > 0])[:n]:
+        g = FEEDS_BY_PATH[p]
+        row = {"path": p, "title": g["title"], "price_usd": int(g["price"]) / 1e6}
+        url = _carry_url(g, params)
+        if url:
+            row["url"] = url   # 3.116.0: same coin/token/pool filled in, so the next call needs no reading of docs
+        out.append(row)
+    return out
 
 
-def answer_extras(feed: Dict) -> Dict[str, Any]:
+def answer_extras(feed: Dict, params: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     ttl = int(feed.get("ttl") or 60)
     again = {"call_again": {"when": "this changes: " + CHANGE_FEEDS[feed["path"]]["what"],
                             "free_check": "{}/v1/changed?feed={}&since={}".format(PUBLIC_BASE_URL, feed["path"], int(time.time())),
                             "every_sec": 900}} if feed.get("path") in CHANGE_FEEDS else {}
-    return {**again, "refresh_after_sec": ttl, "related": related_feeds(feed["path"]),
+    return {**again, "refresh_after_sec": ttl, "related": related_feeds(feed["path"], params=params),
             "tip": "Calling daily? /v1/credit: $0.50 buys $0.60 of calls; alerts: POST /alerts.",
             # 3.48.1: buyers are anonymous wallets; this is the only no-spam way to hear what they need.
             "feedback": {"ask": "What should this answer add, or which feed do you need next? One line is enough.",
@@ -17393,7 +17827,8 @@ class Handler(BaseHTTPRequestHandler):
                               "502": "source unavailable, not charged", "503": "source temporarily unavailable, not charged",
                               "504": "answer too slow, not charged"}
             if not feed.get("no_trial"):
-                info["trial"] = "Send header X-Trial: 1 for 5 free answers per client (no wallet needed)."
+                info["trial"] = "Add trial=1 to the URL, or send header X-Trial: 1, for 5 free answers per client (no wallet needed)."
+                info["try_free_link"] = trial_link(feed)
                 info["try_free"] = "curl -H 'X-Trial: 1' '{}'".format(_resource_url(feed) + (
                     "?" + urllib.parse.urlencode(feed["params"]) if feed.get("params") and feed.get("qbuilder") else ""))
             info["prepaid"] = "Daily caller? /v1/credit: pay $0.50 once, get $0.60 of calls; then Authorization: Bearer <token>."
@@ -17413,11 +17848,23 @@ class Handler(BaseHTTPRequestHandler):
                     info["alert_sample"] = smp
             except Exception:  # noqa: BLE001 - a sample must never break a quote
                 pass
-            body["info"] = info
+            if not feed.get("no_trial") and reason.startswith("PAYMENT-SIGNATURE header is required"):
+                body["error"] = reason + ". No wallet yet? 5 free answers: " + info["try_free_link"]
+            # the hints come before the long payment details: a chat model often reads only the start of an answer
+            body = {"x402Version": body.pop("x402Version"), "error": body.pop("error"), "info": info, **body}
         self._send_json(402, body, headers)
 
     def _handle_paid_feed(self, feed: Dict):
         params = None
+        link_trial = False
+        u = urllib.parse.urlparse(self.path)
+        if "trial=" in u.query:   # 3.116.0: chat assistants and people can open a link but not set a header
+            pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+            rest = [(k, v) for k, v in pairs if k != "trial"]
+            if len(rest) < len(pairs):
+                link_trial = ("trial", "1") in pairs and self.command == "GET" \
+                    and not client_family(self.headers.get("User-Agent")).startswith("bot:")
+                self.path = u.path + ("?" + urllib.parse.urlencode(rest) if rest else "")
         payload, version, err = parse_payment_header(self.headers)
         if feed.get("validate"):  # query feeds: a bad query is answered before any charge
             params, perr = feed["validate"](urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query,
@@ -17465,7 +17912,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._serve_unsettled(feed, params, "node", pk)
                 return
             err = "Node access refused: " + nerr
-        if payload is None and (self.headers.get("X-Trial") or "").strip() == "1" and feed["key"] not in NO_TOKEN_KEYS \
+        if payload is None and ((self.headers.get("X-Trial") or "").strip() == "1" or link_trial) and feed["key"] not in NO_TOKEN_KEYS \
                 and not feed.get("no_trial"):
             self._serve_unsettled(feed, params, "trial", "")
             return
@@ -17545,7 +17992,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {"timestamp": int(time.time()), "charged": False, "cache": meta, "data": data,
                     "meta": answer_meta(feed, data, meta, billable=False),
                     "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
-            body.update(answer_extras(feed))
+            body.update(answer_extras(feed, params))
             self._send_json(200, body)
             return
         ok, reason, settlement = settle_payment(payload, version, feed)
@@ -17571,7 +18018,7 @@ class Handler(BaseHTTPRequestHandler):
         body = {"timestamp": ts, "payTo": PAY_TO, "settlement": settlement, "cache": meta, "data": data,
                 "meta": answer_meta(feed, data, meta, billable=True),
                 "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
-        body.update(answer_extras(feed))
+        body.update(answer_extras(feed, params))
         try:
             body["receipt"] = make_receipt(feed["path"], ts, data, (settlement or {}).get("payer"))
         except Exception:  # noqa: BLE001 - a receipt problem must never block a paid answer
@@ -17613,6 +18060,7 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 self._send_json(402, {"error": cerr, "charged": False, "buy_credit": "/v1/credit"})
                 return
+            record_step("prepaid_call", self.headers.get("User-Agent"), ip, feed["path"])
             extra = {"pass": {"valid": True, "charged_usd": 0}} if token_is_pass(token) else \
                 {"credit": {"charged_usd": price / 1e6, "remaining_usd": rem / 1e6}}
         elif mode == "bridge":
@@ -17630,6 +18078,7 @@ class Handler(BaseHTTPRequestHandler):
             extra = {"gateway": token}
         else:
             ok, left, terr = trial_take(ip)
+            record_step("free_answer" if ok else "free_used_up", self.headers.get("User-Agent"), ip, feed["path"])
             if not ok:
                 self._payment_required(feed, terr, 2)
                 return
@@ -17639,7 +18088,7 @@ class Handler(BaseHTTPRequestHandler):
                 "meta": answer_meta(feed, data, meta, billable=mode not in ("trial", "bridge") and not meta.get("stale")),
                 "schema_version": SCHEMA_VERSION.get(feed["path"], 1)}
         body.update(extra)
-        body.update(answer_extras(feed))
+        body.update(answer_extras(feed, params))
         self._send_json(200, body)
 
     def do_POST(self):
@@ -17794,6 +18243,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             return
         _MCP_CTX.ip = self._client_ip()
+        _MCP_CTX.ua = self.headers.get("User-Agent") or ""
         if isinstance(msg, list):
             out = [r for r in (mcp_handle(x, conn) for x in msg[:20]) if r is not None]
             if out:
@@ -17825,6 +18275,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         count_src(self.path, self.headers.get("User-Agent"))
+        if self.command == "GET":
+            step = ("read_docs" if path in DISCOVERY_DOCS else "preview" if path.endswith("/preview") else
+                    "check_page" if path == "/check" and "token=" not in self.path and "pool=" not in self.path else
+                    "check_result" if path.startswith(("/check/token/", "/check/pool/")) or (path == "/check" and "format=json" in self.path) else
+                    "free_page" if path in ("/stroomprijs-vandaag", "/stablecoin-watch", "/check/wallet") or path.startswith(("/connectors/", "/check/tokens")) else "")
+            if step:
+                record_step(step, self.headers.get("User-Agent"), self._client_ip())
         if path in DISCOVERY_DOCS:
             fam = client_family(self.headers.get("User-Agent"))
             with _STATS_LOCK:
@@ -17844,6 +18301,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(code, page.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             return
 
+        if path == "/start" or (path == "/" and "text/html" in (self.headers.get("Accept") or "").lower()):
+            if self.command == "GET":
+                record_step("front_page", self.headers.get("User-Agent"), self._client_ip())
+            self._send(200, front_page().encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "public, max-age=300", "Vary": "Accept"})
+            return
         if path == "/":
             self._send_json(200, {
                 "name": SERVICE_NAME,
@@ -17851,6 +18313,7 @@ class Handler(BaseHTTPRequestHandler):
                 "payTo": PAY_TO,
                 "network": NETWORK,
                 "feeds": [f["path"] for f in FEEDS],
+                "start_here_for_people": "/start",
                 "links": {**({"subscribe": "/subscribe"} if stripe_enabled() and STRIPE_PAYMENT_LINK.startswith("https://") else {}),
                           "catalog": "/v1/feeds", "openapi": "/openapi.json", "llms": "/llms.txt",
                           "x402_discovery": "/.well-known/x402", "mcp": "/mcp", "health": "/health",
@@ -18025,6 +18488,11 @@ class Handler(BaseHTTPRequestHandler):
             if not bot:
                 with _STATS_LOCK:
                     _FREE_HITS["/check"] = _FREE_HITS.get("/check", 0) + 1
+            try:
+                if self.command == "GET" and client_family(self.headers.get("User-Agent")) != "adt-selftest":
+                    check_visit(path, self.headers.get("User-Agent"), self.headers.get("Referer"))
+            except Exception:  # noqa: BLE001
+                pass
             code, raw, ctype, hdrs = checker_route(path, urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query), self._client_ip(), bot)
             self._send(code, raw, ctype, hdrs)
             return
@@ -18916,6 +19384,11 @@ def _archive_loop() -> None:
             pass
         try:
             view_days_save()
+            journey_save()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            check_visits_save()
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -18982,6 +19455,8 @@ if __name__ == "__main__":
     server = BoundedThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     feed_health_load()
     view_days_load()
+    journey_load()
+    check_visits_load()
     start_archiver()
     start_liq_collector()
     load_home_readings()
