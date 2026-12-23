@@ -152,10 +152,10 @@ def test(m, a):
             params = [hex(now.at) if p == "latest" else p for p in params]
         return real(m.SIM_RPCS[CHAIN][0], method, params, timeout=20)
     m._rpc, m.recent_buyers = old, lambda chain, token, pool, n=100: now.row["earlier"][:n]
-    out = {}
+    out, (part, of) = {}, map(int, a.part.split("/"))
     for name in ("trap", "normal"):
         rows = []
-        for r in sets[name][:a.limit]:
+        for r in sets[name][:a.limit][part::of]:
             now.at, now.row = r["at"], r
             verdict, detail = acc.ours(m, CHAIN, r["token"])
             no_pool = verdict == "not_tested" and any(w in str(detail) for w in ("no pool", "holds under"))
@@ -164,17 +164,32 @@ def test(m, a):
             print(name, r["token"], r["at"], r["buyers"], r["buyers_who_sold"], verdict, str(detail)[:70], flush=True)
         out[name] = rows
     m._rpc, m.recent_buyers = real, buyers
+    score(m.VERSION, out, a.out)
+
+
+def score(version, out, path):
     t, n = [r for r in out["trap"] if r["counts"]], [r for r in out["normal"] if r["counts"]]
-    res = {"chain": CHAIN, "server": m.VERSION, "traps": len(t), "caught": sum(r["alarm"] for r in t), "normal": len(n), "false_alarms": sum(r["alarm"] for r in n)}
+    res = {"chain": CHAIN, "server": version, "traps": len(t), "caught": sum(r["alarm"] for r in t), "normal": len(n), "false_alarms": sum(r["alarm"] for r in n)}
     res["passed"] = len(t) >= 20 and res["caught"] >= 0.9 * len(t) and len(n) >= 40 and res["false_alarms"] <= 0.05 * len(n)
-    with open(a.out, "w") as fh:
+    with open(path, "w") as fh:
         json.dump({"result": res, "rows": out}, fh, indent=1)
     print(json.dumps(res))
 
 
+def merge(m, a):
+    """Puts the parts <file>.0, <file>.1 ... of a test that ran in parallel together."""
+    out, i = {"trap": [], "normal": []}, 0
+    while os.path.exists("%s.%d" % (a.file, i)):
+        with open("%s.%d" % (a.file, i)) as fh:
+            rows = json.load(fh)["rows"]
+        out = {k: out[k] + rows[k] for k in out}
+        i += 1
+    score(m.VERSION, out, a.file)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=("pools", "label", "test"))
+    ap.add_argument("what", choices=("pools", "label", "test", "merge"))
     ap.add_argument("file")
     ap.add_argument("out", nargs="?")
     ap.add_argument("--from-back", type=int, default=11_500_000)
@@ -182,6 +197,7 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--want", type=int, default=40)
     ap.add_argument("--minutes", type=float, default=60)
+    ap.add_argument("--part", default="0/1", help="2/4 = every fourth token, starting at the third")
     ap.add_argument("--limit", type=int, default=80)
     args = ap.parse_args()
-    {"pools": pools, "label": label, "test": test}[args.what](acc.server(), args)
+    {"pools": pools, "label": label, "test": test, "merge": merge}[args.what](acc.server(), args)

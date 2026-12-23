@@ -4945,6 +4945,58 @@ def buyers_test(s: TradeSim, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
     return out
 
 
+# 3.119.0 HOW OLD IS THE MONEY IN THE POOL? Many frauds block no sale at all: someone makes a token, puts real money next to it, fakes buyers and takes
+# the money out again within the hour. Measured on 2026-12-23 on Base (tools/pool_age.py): of 888 random new pools with $250 or more after five
+# minutes, 881 were emptied by 90% or more a day later. So we ask an old block whether the money was already there.
+POOL_AGE_NEW = 0.10                             # under 10% of today's money an hour (or a day) ago = it came in since
+POOL_AGE_MEASURED = {"base": "in our count of 888 such new pools on Base, 881 were emptied within a day"}
+
+
+def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Share of today's pool money that was there an hour and a day ago (None = could not be read), and whether the token existed a day ago."""
+    pools = [p for p in pools if p["quote_usd"] > 0 and re.fullmatch(r"0x[0-9a-f]{40}", str(p["pool"]))][:6]
+    if not pools:
+        return None
+    head = s.rpc("eth_getBlockByNumber", ["latest", False])
+    n, ts = int(head["number"], 16), int(head["timestamp"], 16)
+    step = (ts - int(s.rpc("eth_getBlockByNumber", [hex(n - 2000), False])["timestamp"], 16)) / 2000.0      # block times change: Base went from 2 to 0.2 seconds
+    calls = [s.call(s.at["weth"], "18160ddd"), s.call(s.token, "18160ddd")] + [s.call(s.at[p["quote"]], "70a08231" + _addr_arg(p["pool"])) for p in pools]
+
+    def read(at: str) -> Optional[List[int]]:
+        try:
+            v = [_sim_uint(c) for c in s.run([{"calls": calls}], at)[0]["calls"]]
+        except Exception:  # noqa: BLE001 - many free nodes keep no old state
+            return None
+        return v if v[0] else None                   # an old block without any wrapped coin is a node without that state, not an empty pool
+    now = read(hex(n))
+    if not now or step <= 0:
+        return None
+    out: Dict[str, Any] = {"hour_ago": None, "day_ago": None, "token_day_ago": None}
+    for key, sec in (("hour_ago", 3600), ("day_ago", 86400)):
+        old = read(hex(max(1, n - int(sec / step))))
+        if old:
+            total = sum(p["quote_usd"] for p in pools)
+            out[key] = round(sum(p["quote_usd"] * min(1.0, o / float(v)) for p, o, v in zip(pools, old[2:], now[2:]) if v) / total, 3)
+            if key == "day_ago":
+                out["token_day_ago"] = old[1] > 0
+        if out["hour_ago"] is not None and out["hour_ago"] < POOL_AGE_NEW and key == "day_ago":
+            out[key] = min(out[key], out["hour_ago"]) if out[key] is not None else None
+    return out
+
+
+def pool_age_level(sim: Optional[Dict[str, Any]]) -> Tuple[Optional[str], str]:
+    a = (sim or {}).get("pool_money_age") or {}
+    if a.get("hour_ago") is not None and a["hour_ago"] < POOL_AGE_NEW:
+        why = "the money in this pool came in less than an hour ago, and whoever put it in can often take it out again at once"
+        if a.get("token_day_ago"):
+            return "elevated", why
+        note = POOL_AGE_MEASURED.get(str((sim or {}).get("chain")))
+        return "critical", why + ("; " + note if note else "")
+    if a.get("day_ago") is not None and a["day_ago"] < POOL_AGE_NEW:
+        return "elevated", "the money in this pool came in less than a day ago; new pools are often emptied within days"
+    return None, ""
+
+
 def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", chain: str = "base") -> Dict[str, Any]:
     """Buy and sell token on live chain state in simulation. code_at = contract that holds the logic (proxy target)."""
     s = TradeSim(token, chain)
@@ -4959,6 +5011,12 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
         out["why"] = ("the deepest pool holds under ${:,.0f} of {} or {}".format(SIM_MIN_POOL_USD, s.label("weth"), s.label("usdc")) if pools else
                       "no pool against {} or {} on the exchanges we simulate (Uniswap v4 is not covered)".format(s.label("weth"), s.label("usdc")))
         return out
+    out["chain"] = chain
+    try:
+        out["pool_money_age"] = pool_money_age(s, pools)
+    except Exception as exc:  # noqa: BLE001 - an unknown age is said as unknown, it never stops the trade test
+        print("pool age {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
+        out["pool_money_age"] = None
     p, amount, usdc_in, buy = usable[0], 0, 0, {}
     # a refused purchase is tried in the second pool, and then 20 times smaller: some tokens cap a purchase or a wallet
     for i, p in enumerate(usable[:2] + usable[:1]):
@@ -5378,7 +5436,14 @@ def sim_buyers_share(sim: Optional[Dict[str, Any]]) -> Optional[float]:
 
 
 def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
-    """Trading level from a finished simulation. Pure."""
+    """Trading level from a finished simulation, and how old the money in the pool is. Pure."""
+    d, (level, why) = _sim_sale_dim(sim), pool_age_level(sim)
+    if not level or d["level"] == "critical":
+        return d
+    return _dim(level if _LVL[level] > _LVL[d["level"]] else d["level"], why + "; " + d["why"])
+
+
+def _sim_sale_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     where = "on {} ({})".format(sim.get("venue"), sim.get("size") or "0.005 ETH")
     if not sim.get("buy_ok"):
         return _dim("elevated", "a simulated purchase failed {}: {}".format(where, sim.get("buy_error")))
@@ -5441,6 +5506,10 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     out["sale_left_after_owner_exit_pct"] = sim_worst_exit(sim)[0]
     out["largest_sale_that_worked_pct"] = sim.get("largest_sale_that_worked_pct")
     out["earlier_buyers"] = sim.get("earlier_buyers") if sim_buyers_share(sim) is not None else None
+    a = sim.get("pool_money_age") or {}
+    level, _ = pool_age_level(sim)
+    out["pool_money_newer_than"] = None if a.get("hour_ago") is None and a.get("day_ago") is None else "1 hour" if (a.get("hour_ago") is not None and a["hour_ago"] < POOL_AGE_NEW) \
+        else "1 day" if level else "older"
     if sim.get("purchase_refused_above"):
         out["purchase_refused_above"] = sim["purchase_refused_above"]
     fam = sim.get("family") or {}
@@ -5450,6 +5519,11 @@ def sim_brief(sim: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 def sim_sentence(tt: Optional[Dict[str, Any]]) -> str:
     """Plain line for the public page, from sim_brief()."""
+    new = (tt or {}).get("pool_money_newer_than")
+    return _sim_sale_sentence(tt) + (" The money in this pool came in less than {} ago and can be gone just as fast.".format(new) if new in ("1 hour", "1 day") and (tt or {}).get("tested") else "")
+
+
+def _sim_sale_sentence(tt: Optional[Dict[str, Any]]) -> str:
     if not (tt or {}).get("tested"):
         return ""
     if not tt.get("buy_ok"):
