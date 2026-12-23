@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-data-desk"
-version = "0.1.4"
+version = "0.1.5"
 description = "Data tools for AI agents: token check before a trade, EU power prices, package vulnerabilities. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"

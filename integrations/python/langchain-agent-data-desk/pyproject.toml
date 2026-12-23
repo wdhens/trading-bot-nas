@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "langchain-agent-data-desk"
-version = "0.1.4"
+version = "0.1.5"
 description = "LangChain tools for token checks, EU power prices and package vulnerabilities. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"
