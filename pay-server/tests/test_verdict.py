@@ -33,9 +33,9 @@ class TokenDims(unittest.TestCase):
     def test_recognized_but_other_findings_still_count(self):
         peg = {"answer": {"label": "watch"}, "deviation_bps": -70}
         self.assertEqual(dims([], ("USDC", A), OKRES, peg)["decision"], "CAUTION")
-        self.assertEqual(dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -300})["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -300})["decision"], "AVOID")
         paused = dict(OKRES, reserve_flags={"active": True, "frozen": False, "paused": True})
-        self.assertEqual(dims([], ("USDC", A), paused)["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(dims([], ("USDC", A), paused)["decision"], "AVOID")
         thin = dict(OKRES, available_usd=5e5)  # 3.115.2: thin Aave lending liquidity is context, not a token warning
         self.assertEqual(dims([], ("USDC", A), thin)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
         self.assertEqual(dims(["can_change_fees"], ("USDC", A), OKRES)["decision"], "CAUTION")
@@ -75,11 +75,11 @@ class PoolDims(unittest.TestCase):
         return dims([], ("USDC", A), OKRES, **k)
 
     def test_economics_and_legs(self):
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "fees > IL"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "fees > IL"}}
         legs = {"ETH": self.leg(), "USDC": self.leg()}
         self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
-        pc2 = {"answer": {"label": "fees_below_loss", "confidence": 0.65, "reason": "IL > fees"}}
-        self.assertEqual(m.verdict_pool_dims(pc2, legs, 5e6)["decision"], "HIGH_RISK_FOUND")
+        pc2 = {"answer": {"label": "avoid", "confidence": 0.65, "reason": "IL > fees"}}
+        self.assertEqual(m.verdict_pool_dims(pc2, legs, 5e6)["decision"], "AVOID")
         pc3 = {"answer": {"label": "caution", "confidence": 0.55, "reason": "thin margin"}}
         self.assertEqual(m.verdict_pool_dims(pc3, legs, 5e6)["decision"], "CAUTION")
 
@@ -87,14 +87,14 @@ class PoolDims(unittest.TestCase):
         pc = {"answer": {"label": "unknown", "confidence": 0.3, "reason": "no history"}}
         legs = {"ETH": self.leg()}
         self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "INSUFFICIENT_DATA")
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "x"}}
         self.assertEqual(m.verdict_pool_dims(pc, legs, None)["decision"], "INSUFFICIENT_DATA")
-        self.assertEqual(m.verdict_pool_dims(pc, legs, 500)["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(m.verdict_pool_dims(pc, legs, 500)["decision"], "AVOID")
 
     def test_bad_leg_drives_pool(self):
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "x"}}
         bad = dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -400})
-        self.assertEqual(m.verdict_pool_dims(pc, {"ETH": self.leg(), "USDC": bad}, 5e6)["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(m.verdict_pool_dims(pc, {"ETH": self.leg(), "USDC": bad}, 5e6)["decision"], "AVOID")
 
 
 class Validation(unittest.TestCase):
@@ -147,7 +147,7 @@ class Logger(unittest.TestCase):
             self.assertEqual(line["decision"], "CAUTION")
             self.assertIn("ts", line)
             m.VERDICT_LOG_MAX = 1
-            m.verdict_log({"subject": "token", "decision": "HIGH_RISK_FOUND"})
+            m.verdict_log({"subject": "token", "decision": "AVOID"})
             self.assertEqual(len(open(m.VERDICT_LOG_PATH).read().strip().splitlines()), 1)
         finally:
             m.VERDICT_LOG_PATH, m.VERDICT_LOG_MAX = old, oldmax
@@ -207,7 +207,7 @@ class FalseWarningFixes(unittest.TestCase):
 
     def test_paused_reserve_still_avoid_and_real_depeg_still_works(self):
         res = {"reserve_flags": {"active": True, "frozen": False, "paused": True}, "available_usd": 5e7}
-        self.assertEqual(dims([], listing=self.LISTED, reserve=res)["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(dims([], listing=self.LISTED, reserve=res)["decision"], "AVOID")
 
     def test_thin_pool_on_unlisted_token_still_caution(self):
         d = dims([], liq={"depth_usd": 5000.0, "venue": "Uniswap v3"})

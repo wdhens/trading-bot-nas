@@ -2334,14 +2334,14 @@ def build_fees_revenue() -> Dict:
 
 
 def build_yields() -> Dict:
-    """Without parameters: the best safe place to lend USDC, read on-chain (same answer as ?asset=USDC)."""
+    """Without parameters: the best rate without a warning to lend USDC, read on-chain (same answer as ?asset=USDC)."""
     return _cached("best:USDC:supply", 600, lambda: build_best_place("USDC", "supply"))[0]
 
 
 # ─────────────────────────────────────────────────────────────
 # 3.41.0 /v1/yields parameters (person "Build the updates", 2026-12-08):
 #  ?protocol=aave|compound&chain=... : lending safety answer for a stablecoin (USDC; USDT0 on Plasma), read on-chain via free public
-#    RPC (no DefiLlama): supply APR/APY, utilization, available liquidity, supply-cap headroom, a 7-day "safe to park"
+#    RPC (no DefiLlama): supply APR/APY, utilization, available liquidity, supply-cap headroom, a 7-day "no warning found"
 #    label with confidence and evidence. $0.01.
 #  ?pool=ETH-USDC[&chain=] : pool entry check: expected 7-day impermanent loss from 30-day price volatility
 #    (E[IL] ~ sigma^2 * T / 8 for a 50/50 constant-product pool), fee APR vs reward APR, TVL, label. $0.02.
@@ -2645,7 +2645,7 @@ def _words(hexdata: str) -> List[int]:
 
 
 def lend_label(util: float, avail_usd: float, cap_headroom_pct: Optional[float]) -> Tuple[str, str]:
-    """safe_to_park | caution | withdrawal_risk, with the reason. Thresholds from the research write-up."""
+    """no_warning_found | caution | withdrawal_risk, with the reason. Thresholds from the research write-up."""
     if util > 0.95:
         return "withdrawal_risk", "utilization above 95%: withdrawals can be blocked until borrowers repay"
     reasons = []
@@ -2657,7 +2657,7 @@ def lend_label(util: float, avail_usd: float, cap_headroom_pct: Optional[float])
         reasons.append("supply cap almost full ({:.1f}% headroom): new deposits may be refused".format(cap_headroom_pct))
     if reasons:
         return "caution", "; ".join(reasons)
-    return "safe_to_park", "utilization below 85%, over $1M withdrawable" + (
+    return "no_warning_found", "utilization below 85%, over $1M withdrawable" + (
         ", supply cap headroom {:.0f}%".format(cap_headroom_pct) if cap_headroom_pct is not None else "")
 
 
@@ -2749,12 +2749,12 @@ def build_aave_loop(chain: str, collateral: str, borrow: str, ltv_pct: Optional[
                            "borrow": b["asset"], "max_ltv_pct": max_ltv, "liquidation_threshold_pct": lt,
                            "liquidation_bonus_pct": rp["liquidation_bonus_pct"]}
     if max_ltv <= 0 or lt <= 0:
-        out["answer"] = {"label": "not_allowed", "confidence": 0.9,
-                         "reason": "{} cannot be used as collateral on Aave {} (LTV 0)".format(c["asset"], chain)}
+        out["answer"] = with_finding({"label": "not_allowed", "confidence": 0.9,
+                         "reason": "{} cannot be used as collateral on Aave {} (LTV 0)".format(c["asset"], chain)})
         return out
     if not b["reserve_flags"].get("borrowing_enabled", True) or b["reserve_flags"].get("frozen") or b["reserve_flags"].get("paused"):
-        out["answer"] = {"label": "not_allowed", "confidence": 0.9,
-                         "reason": "{} borrowing is disabled, frozen or paused on Aave {}".format(b["asset"], chain)}
+        out["answer"] = with_finding({"label": "not_allowed", "confidence": 0.9,
+                         "reason": "{} borrowing is disabled, frozen or paused on Aave {}".format(b["asset"], chain)})
         return out
     used = min(ltv_pct, max_ltv) if ltv_pct else round(max_ltv * LOOP_DEFAULT_BUFFER, 2)
     dist = 1 - used / lt
@@ -2773,9 +2773,10 @@ def build_aave_loop(chain: str, collateral: str, borrow: str, ltv_pct: Optional[
     elif (b.get("rate_kink") or {}).get("distance_to_kink_pts", 99) < 3:
         label, why = "caution", "borrow market is near its rate kink: borrow cost can jump"
     else:
-        label, why = "viable", "net {:.2f}% vs {:.2f}% plain, {:.1f}% price buffer to liquidation".format(
+        label, why = "gain_above_cost", "net {:.2f}% vs {:.2f}% plain, {:.1f}% price buffer to liquidation".format(
             net, c["supply_apy_pct"], dist * 100)
-    out["answer"] = {"label": label, "confidence": 0.6, "horizon": "now; rates are variable", "reason": why}
+    out["answer"] = with_finding({"label": label, "confidence": 0.6, "horizon": "now; rates are variable", "reason": why})
+    out["renamed_values"] = renamed_values("viable")
     out["yield_quality"] = yield_quality(
         round(net, 3), "now", "current on-chain rates at the LTV used (variable)", windows={"now": {"pct": round(net, 3)}},
         worst_drawdown_pct=100.0, drawdown_basis="liquidation: a {:.1f}% adverse price move triggers it and the "
@@ -2935,7 +2936,7 @@ def morpho_label(util: float, avail_usd: Optional[float]) -> Tuple[str, str]:
         reasons.append("less than $1M available to withdraw")
     if reasons:
         return "caution", "; ".join(reasons)
-    return "safe_to_park", "utilization at or below 92%" + (", over $1M withdrawable" if avail_usd is not None else
+    return "no_warning_found", "utilization at or below 92%" + (", over $1M withdrawable" if avail_usd is not None else
                                                              " (USD liquidity not checked: no price for the loan token)")
 
 
@@ -2986,7 +2987,7 @@ def build_morpho_safety(chain: str, market_id: str) -> Dict[str, Any]:
         conf -= 0.1
     return {"feed": "yields", "query": {"protocol": "morpho", "chain": chain, "market": r["market_id"]}, "answer": {
                 "label": label, "confidence": round(conf, 2), "horizon": "7 days", "reason": why,
-                "supply_apy_pct": r["supply_apy_pct"]},
+                "supply_apy_pct": r["supply_apy_pct"]}, "renamed_values": renamed_values("safe_to_park"),
             "evidence": r, "source": "on-chain read via public RPC (Morpho Blue market(), idToMarketParams(), "
                                      "AdaptiveCurveIrm borrowRateView(), latest block)",
             "method": "utilization = borrowed / supplied; supply APY = (e^borrow APR - 1) x utilization x (1 - fee). "
@@ -3006,7 +3007,7 @@ def build_lending_safety(protocol: str, chain: str, asset: str = "") -> Dict[str
         if r["available_usd"] is None:
             why += " (USD liquidity not checked: no oracle price)"
         if fl.get("frozen"):
-            label, why = ("caution" if label == "safe_to_park" else label), why + "; reserve is frozen: no new deposits"
+            label, why = ("caution" if label == "no_warning_found" else label), why + "; reserve is frozen: no new deposits"
     sane = 0 <= r["supply_apr_pct"] < 50 and r["total_supplied_usd"] > 0
     conf = 0.85 if sane else 0.4
     if label == "caution":
@@ -3017,15 +3018,15 @@ def build_lending_safety(protocol: str, chain: str, asset: str = "") -> Dict[str
     r["yield_quality"] = lending_quality(r["protocol"], chain, r["asset"], r.get("supply_apy_pct"), r.get("available_usd"))
     return {"feed": "yields", "query": q, "answer": {
                 "label": label, "confidence": round(conf, 2), "horizon": "7 days", "reason": why,
-                "supply_apy_pct": r["supply_apy_pct"]},
+                "supply_apy_pct": r["supply_apy_pct"]}, "renamed_values": renamed_values("safe_to_park"),
             "evidence": r, "source": "on-chain read via public RPC (eth_call, latest block)",
             "method": "utilization = (supplied - asset held by the pool) / supplied; USD via the market's Aave oracle; >95% withdrawal_risk, 85-95% or "
                       "<$1M withdrawable or <5% cap headroom = caution. Not financial advice; smart-contract risk not rated."}
 
 
 # 3.53.0 ?asset=USDC[&side=supply|borrow]: best place across every Aave V3 market and Compound (person: "DeFi one
-# stop shop", stablecoin yield rates). Winner = highest supply APY among safe_to_park markets with >= $1M withdrawable;
-# borrow side = cheapest variable borrow APR with >= $1M borrowable; carry = best safe supply APY - cheapest borrow.
+# stop shop", stablecoin yield rates). Winner = highest supply APY among markets without a warning with >= $1M withdrawable;
+# borrow side = cheapest variable borrow APR with >= $1M borrowable; carry = best supply APY without a warning - cheapest borrow.
 BEST_MIN_USD = 1_000_000
 
 
@@ -3060,7 +3061,7 @@ def build_best_place(asset: str, side: str = "supply") -> Dict[str, Any]:
                      "util_after_10pct_outflow_pct": _withdrawal_stress(e), "label": r["answer"]["label"],
                      "reason": r["answer"]["reason"], "yield_quality": e.get("yield_quality")})
     deep = [x for x in rows if (x["available_usd"] or 0) >= BEST_MIN_USD]
-    safe = sorted((x for x in deep if x["label"] == "safe_to_park" and x["supply_apy_pct"] is not None),
+    safe = sorted((x for x in deep if x["label"] == "no_warning_found" and x["supply_apy_pct"] is not None),
                   key=lambda x: x["supply_apy_pct"], reverse=True)
     cheap = sorted((x for x in deep if x["borrow_apr_pct"] is not None and x["label"] != "withdrawal_risk"),
                    key=lambda x: x["borrow_apr_pct"])
@@ -3071,8 +3072,8 @@ def build_best_place(asset: str, side: str = "supply") -> Dict[str, Any]:
                if win else "no market with at least $1M borrowable answered")
     else:
         win, runner = best_supply, (safe[1] if len(safe) > 1 else None)
-        why = ("highest supply APY among {} safe_to_park markets with at least $1M withdrawable".format(len(safe))
-               if win else "no market is safe_to_park with at least $1M withdrawable right now")
+        why = ("highest supply APY among {} markets without a warning with at least $1M withdrawable".format(len(safe))
+               if win else "every market with at least $1M withdrawable has a warning right now, or none answered")
     carry = (round(best_supply["supply_apy_pct"] - best_borrow["borrow_apr_pct"], 3)
              if best_supply and best_borrow else None)
     rows.sort(key=lambda x: (x["supply_apy_pct"] or -1), reverse=(side != "borrow"))
@@ -3080,12 +3081,13 @@ def build_best_place(asset: str, side: str = "supply") -> Dict[str, Any]:
         rows.sort(key=lambda x: (x["borrow_apr_pct"] if x["borrow_apr_pct"] is not None else 1e9))
     return {"feed": "yields", "query": {"asset": asset.upper(), "side": side}, "mica": mica_tag(asset),
             "answer": {"winner": win, "runner_up": runner, "reason": why,
-                       "carry_pct": carry, "carry_note": "best safe supply APY minus cheapest borrow APR for this asset "
+                       "carry_pct": carry, "carry_note": "best supply APY without a warning minus cheapest borrow APR for this asset "
                                                           "(different markets; bridging and gas not included)"},
+            "renamed_values": renamed_values("safe_to_park"),
             "markets_checked": len(mkts), "markets_answered": len(rows), "markets": rows[:40],
             "skipped": {k: str(v)[:120] for k, v in list(errs.items())[:20]},
             "source": "on-chain reads via public RPC: every Aave V3 market (aave-address-book) and Compound v3 USDC",
-            "method": "per market: the /v1/yields lending safety answer; winner needs safe_to_park and $1M+ "
+            "method": "per market: the /v1/yields lending safety answer; winner needs no_warning_found and $1M+ "
                       "liquidity. Smart-contract, bridge and oracle risk are not rated. Not financial advice."}
 
 
@@ -3505,7 +3507,7 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
     for k, v in res.items():
         if k.startswith("lend:"):
             for x in (v.get("markets") or []):
-                if x.get("label") == "safe_to_park" and (x.get("available_usd") or 0) >= min_usd:
+                if x.get("label") == "no_warning_found" and (x.get("available_usd") or 0) >= min_usd:
                     rows.append({"kind": "lending", "name": "{} {}".format(x["protocol"], x["asset"]),
                                  "chain": x["chain"], "asset": x["asset"], "apy_pct": x["supply_apy_pct"],
                                  "risk_tier": "low", "exit": "withdraw anytime ({} withdrawable)".format(
@@ -3533,7 +3535,7 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
             "answer": {"best_risk_adjusted": best_adj, "best_low_risk": best_low, "best_any_risk": best_any,
                        "risk_premium_pct": premium,
                        "reason": why if best_any else "no option answered",
-                       "decision_hint": "low-risk = withdraw-anytime lending marked safe_to_park with $1M+ liquidity, "
+                       "decision_hint": "low-risk = withdraw-anytime lending marked no_warning_found with $1M+ liquidity, "
                                         "or Sky/Spark savings; medium = Ethena or Maple (funding or credit risk, "
                                         "slower exit); high = market-making vaults (Lighter LLP, Hyperliquid HLP: "
                                         "can lose money). best_risk_adjusted ranks by APY minus 2 pts for medium "
@@ -3825,17 +3827,18 @@ def build_pool_check(pool: str, chain: str = "", range_pct: Optional[float] = No
         rew = (best or {}).get("apy_reward") or 0.0
         out["reward_share_pct"] = round(100 * rew / (fee + rew), 1) if best and (fee + rew) > 0 else None
         if fee7 < il7:
-            label, why = "fees_below_loss", "expected 7-day IL ({:.2f}%) exceeds 7-day fee income ({:.2f}%)".format(il7, fee7)
+            label, why = "avoid", "expected 7-day IL ({:.2f}%) exceeds 7-day fee income ({:.2f}%)".format(il7, fee7)
         elif (best or {}).get("spike") or (out.get("reward_share_pct") or 0) > 50:
             label, why = "caution", "fees cover expected IL, but most yield is rewards or a temporary spike"
         elif range_pct and out.get("out_of_range_risk") == "high":
             label, why = "caution", "fees cover IL, but a normal 7-day move leaves this range (no fees while out of range)"
         elif fee7 > 1.5 * il7:
-            label, why = "enter_ok", "7-day fees ({:.2f}%) clearly exceed expected IL ({:.2f}%)".format(fee7, il7)
+            label, why = "fees_above_loss", "7-day fees ({:.2f}%) clearly exceed expected IL ({:.2f}%)".format(fee7, il7)
         else:
             label, why = "caution", "fees only just cover expected IL"
         conf = 0.65 if onchain and windows else 0.55
-    out["answer"] = {"label": label, "confidence": conf, "horizon": "7 days", "reason": why}
+    out["answer"] = with_finding({"label": label, "confidence": conf, "horizon": "7 days", "reason": why})
+    out["renamed_values"] = renamed_values("enter_ok")
     out["sources"] = "IL: Chainlink daily prices read on-chain; fees: Uniswap v3 feeGrowthGlobal read on-chain (public RPC)"
     out["note"] = ("Estimate, not financial advice; excludes smart-contract and depeg risk. Range figures assume the "
                    "price stays in range; out of range a position earns no fees.")
@@ -4432,11 +4435,10 @@ def build_token_risk_query(params: Dict[str, str]) -> Dict[str, Any]:
 # ?token=0x..&chain= ($0.02) and ?pool=ETH-USDC[&chain=][&range=] ($0.05).
 # Four independent dimensions, each low / elevated / critical / unknown (economic: favourable / mixed / unfavourable /
 # unknown; n/a or not_tested = neutral): contract, trading, liquidity, economic. Decision, never "safe":
-#   HIGH_RISK_FOUND                any critical or unfavourable dimension
+#   AVOID                          any critical or unfavourable dimension
 #   INSUFFICIENT_DATA              contract or liquidity (or pool economics) could not be read
 #   CAUTION                        any elevated dimension, except admin powers on a recognized Aave V3 reserve
 #   NO_MATERIAL_RED_FLAGS_DETECTED none of the above, in the checks listed under not_checked
-# 3.125.0: HIGH_RISK_FOUND was called AVOID. A grade says what was found; it never tells anybody what to do.
 # Aave listing is CONTEXT (recognized_protocol_reserve), not a free pass: admin powers (proxy, owner, mint, pause,
 # blacklist) are always listed as elevated; on a recognized reserve they alone do not move the decision to CAUTION,
 # but every other finding (peg, frozen reserve, thin liquidity, honeypot-style switches) still does. Confidence =
@@ -4478,14 +4480,38 @@ def _dim(level: str, why: str, **extra: Any) -> Dict[str, Any]:
     return dict({"level": level, "why": why}, **extra)
 
 
-HIGH_RISK, HIGH_RISK_OLD = "HIGH_RISK_FOUND", "AVOID"      # the old name is still in stored rows
+# 3.125.0: an answer says what was found and never what to do. Warnings keep their old code in the old field, because a program
+# that refuses on AVOID must keep refusing; the new word stands in `finding`. The other words are replaced at once: a program that
+# waits for them stops acting, it never starts. The old codes stay at least until OLD_CODES_UNTIL.
+OLD_CODES_UNTIL = "2027-03-31"
+FINDING_OF = {"AVOID": "HIGH_RISK_FOUND", "avoid": "fees_below_loss", "not_worth_it": "cost_above_gain"}
+RENAMED_LABELS = {"safe_to_park": "no_warning_found", "enter_ok": "fees_above_loss", "stake": "staked_above_loss",
+                  "provide_unstaked": "unstaked_above_loss", "viable": "gain_above_cost"}
+
+
+def finding_of(code: Any) -> Any:
+    return FINDING_OF.get(code, code) if isinstance(code, str) else code
+
+
+def with_finding(answer: Dict[str, Any], field: str = "label") -> Dict[str, Any]:
+    """The answer with `finding` in front, and a note where the code beside it is an old one."""
+    code = answer.get(field)
+    out = dict({"finding": finding_of(code)}, **answer)
+    if out["finding"] != code:
+        out["finding_note"] = ("{} is the old code for {}. It says what was found and is not advice. It stays in '{}' at least until {}; "
+                               "read 'finding' in new programs.".format(code, out["finding"], field, OLD_CODES_UNTIL))
+    return out
+
+
+def renamed_values(*old: str) -> Dict[str, str]:
+    return {k: RENAMED_LABELS[k] for k in old}
 
 
 def verdict_decide(dims: Dict[str, Dict[str, Any]], recognized: bool) -> Tuple[str, str]:
     """(decision, one-line reason) from the four dimensions. Pure."""
     bad = [k for k, d in dims.items() if _LVL.get(d["level"], 0) == 2]
     if bad:
-        return HIGH_RISK, "; ".join("{}: {}".format(k, dims[k]["why"]) for k in bad)
+        return "AVOID", "; ".join("{}: {}".format(k, dims[k]["why"]) for k in bad)
     unk = [k for k in ("contract", "liquidity", "economic") if k in dims and dims[k]["level"] == "unknown"]
     if unk:
         return "INSUFFICIENT_DATA", "; ".join("{}: {}".format(k, dims[k]["why"]) for k in unk)
@@ -4524,7 +4550,7 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
                 contract = _dim("elevated", "the code has owner switches ({}), but our test sale worked and the owner powers we could try did not block it".format(listed))
             elif (sim or {}).get("tested"):
                 contract = _dim("critical", "owner-controlled trading switches ({}) and a test trade that went wrong or cost too much".format(listed))
-            else:                                # the switches alone gave a wrong HIGH_RISK_FOUND on tokens that many people sell every day
+            else:                                # the switches alone gave a wrong AVOID on tokens that many people sell every day
                 contract = _dim("elevated", "the code has owner switches ({}) and we could not run a test sale".format(listed))
         elif hp:
             contract = _dim("elevated", "trading switches present ({})".format(", ".join(hp)))
@@ -6436,9 +6462,9 @@ def verdict_log(entry: Dict[str, Any]) -> None:
 
 
 def _verdict_answer(subject: str, name: Optional[str], where: str, d: Dict[str, Any], horizon: str) -> Dict[str, Any]:
-    return {"subject": subject, "symbol": name, "decision": d["decision"], "confidence": d["confidence"],
-            "reason": d["reason"], "horizon": horizon, "recognized_protocol_reserve": d.get("recognized_protocol_reserve"),
-            "headline": "{} on {}: {}. {}".format(name or subject, where, d["decision"], d["reason"])}
+    return with_finding({"subject": subject, "symbol": name, "decision": d["decision"], "confidence": d["confidence"],
+                         "reason": d["reason"], "horizon": horizon, "recognized_protocol_reserve": d.get("recognized_protocol_reserve"),
+                         "headline": "{} on {}: {}. {}".format(name or subject, where, finding_of(d["decision"]), d["reason"])}, "decision")
 
 
 def earlier_trap(chain: str, token: str, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -6447,7 +6473,7 @@ def earlier_trap(chain: str, token: str, now: Optional[float] = None) -> Optiona
     t = r.get("trade") or {}
     if t.get("earlier_trap"):
         found = t["earlier_trap"]
-    elif r.get("decision") in (HIGH_RISK, HIGH_RISK_OLD) and t.get("tested") and t.get("buy_ok") and (not t.get("sell_ok") or (t.get("round_trip_loss_pct") or 0.0) >= SIM_TAX_CRITICAL):
+    elif r.get("decision") == "AVOID" and t.get("tested") and t.get("buy_ok") and (not t.get("sell_ok") or (t.get("round_trip_loss_pct") or 0.0) >= SIM_TAX_CRITICAL):
         found = {"ts": r["ts"], "what": "our test of {} {}".format(time.strftime("%Y-%m-%d", time.gmtime(r["ts"])), (
             "found that the token could be bought but not sold" if not t.get("sell_ok") else "lost {:.0f}% on buying and selling back".format(t["round_trip_loss_pct"])))}
     else:
@@ -6489,9 +6515,9 @@ def verdict_pool_dims(pc: Dict[str, Any], legs: Dict[str, Dict[str, Any]], depth
         admin = all(x.get("admin_only") for x in ds if x["level"] == "elevated")
         return dict(w, admin_only=bool(admin and w["level"] == "elevated"))
     econ = pc.get("answer") or {}
-    emap = {"enter_ok": ("favourable", "7-day fees clearly exceed expected IL"),
+    emap = {"fees_above_loss": ("favourable", "7-day fees clearly exceed expected IL"),
             "caution": ("mixed", econ.get("reason") or "fees only just cover expected IL or are reward-driven"),
-            "fees_below_loss": ("unfavourable", econ.get("reason") or "expected IL exceeds fee income")}
+            "avoid": ("unfavourable", econ.get("reason") or "expected IL exceeds fee income")}
     lvl, why = emap.get(econ.get("label"), ("unknown", econ.get("reason") or "pool economics unknown"))
     if depth is None:
         liquidity = _dim("unknown", "pool token balances could not be read")
@@ -6541,7 +6567,7 @@ def build_verdict_pool(pool: str, chain: str = "", range_pct: Optional[float] = 
             "dimensions": d["dimensions"],
             "economics": {k: pc.get(k) for k in ("expected_il_7d_pct", "fees_7d_pct", "net_7d_pct", "reward_share_pct",
                                                  "out_of_range_risk") if k in pc},
-            "pool_depth_usd": depth, "legs": {t: {"decision": l["decision"], "reason": l["reason"]} for t, l in legs.items()},
+            "pool_depth_usd": depth, "legs": {t: {"finding": finding_of(l["decision"]), "decision": l["decision"], "reason": l["reason"]} for t, l in legs.items()},
             "inputs": ["pool-check (fee APR vs expected IL)", "per-token dimensions for both legs", "pool token balances"],
             "not_checked": VERDICT_NOT_CHECKED + ["concentrated-liquidity range utilisation", "volume trend", "LVR and MEV"],
             "sources": VERDICT_SOURCES, "as_of": int(time.time()),
@@ -6641,8 +6667,8 @@ def build_token_check(params: Dict[str, str]) -> Dict[str, Any]:
     dims = v.get("dimensions") or {}
     a = v.get("answer") or {}
     return {"feed": "token_check", "query": v.get("query"),
-            "answer": {"decision": a.get("decision"), "confidence": a.get("confidence"),
-                       "reason": (a.get("reason") or "")[:240]},
+            "answer": with_finding({"decision": a.get("decision"), "confidence": a.get("confidence"),
+                                    "reason": (a.get("reason") or "")[:240]}, "decision"),
             "evidence": v.get("evidence"),
             "levels": {k: (dims.get(k) or {}).get("level") for k in ("contract", "trading", "liquidity")},
             "liquidity_usd": f.get("pool_depth_usd"), "flags": f.get("flags"),
@@ -6652,7 +6678,7 @@ def build_token_check(params: Dict[str, str]) -> Dict[str, Any]:
                         ["buy/sell simulation", "liquidity on Aerodrome, Uniswap v2 and other venues", "holders"]),
             "upgrade": {"path": "/v1/token-verdict", "adds": "four dimensions with reasons, owner type, not_checked list, sources"},
             "as_of": v.get("as_of"),
-            "note": "Quick pre-trade screen from on-chain reads; decisions HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or "
+            "note": "Quick pre-trade screen from on-chain reads; finding: HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or "
                     "NO_MATERIAL_RED_FLAGS_DETECTED. Information, not advice, and not a safety guarantee."}
 
 
@@ -7949,7 +7975,7 @@ _CHECKER_LOCK = threading.Lock()
 _CHECKER_SEM = threading.Semaphore(2)
 _CHECKER_STATE: Dict[str, Any] = {"loaded": False, "results": {}, "day": "", "used": 0, "ip": {}}
 CHECKER_LABEL = {
-    HIGH_RISK: ("High risk found", "red", "At least one critical finding in the checks run."),
+    "AVOID": ("High risk found", "red", "At least one critical finding in the checks run."),
     "CAUTION": ("Caution", "amber", "At least one elevated finding in the checks run."),
     "INSUFFICIENT_DATA": ("Not enough data", "grey", "We could not read enough on-chain data to judge."),
     "NO_MATERIAL_RED_FLAGS_DETECTED": ("No material red flags found", "green",
@@ -7973,11 +7999,11 @@ def checker_view(resp: Dict[str, Any]) -> str:
     dec = str((resp.get("answer") or {}).get("decision") or "INSUFFICIENT_DATA")
     if (resp.get("answer") or {}).get("subject") == "token" and "no_contract_code" in ((resp.get("factors") or {}).get("flags") or []):
         return "NO_CONTRACT"
-    if (resp.get("answer") or {}).get("subject") == "token" and dec == HIGH_RISK:
+    if (resp.get("answer") or {}).get("subject") == "token" and dec == "AVOID":
         crit = [k for k, d in (resp.get("dimensions") or {}).items() if (d or {}).get("level") in ("critical", "unfavourable")]
         if crit == ["liquidity"]:
             return "THIN_POOL"
-    if (resp.get("answer") or {}).get("subject") == "pool" and dec == HIGH_RISK:
+    if (resp.get("answer") or {}).get("subject") == "pool" and dec == "AVOID":
         if [k for k, d in (resp.get("dimensions") or {}).items() if (d or {}).get("level") in ("critical", "unfavourable")] == ["economic"]:
             return "FEES_BELOW_LOSS"
     return dec if dec in CHECKER_LABEL else "INSUFFICIENT_DATA"
@@ -7993,7 +8019,7 @@ def checker_sellable(r: Dict[str, Any]) -> bool:
         return True
     if r.get("subject") == "pool":
         return False
-    return (r.get("query") or {}).get("chain") not in ("solana", "sui", "tron", "ton") or r.get("decision") in (HIGH_RISK, HIGH_RISK_OLD)
+    return (r.get("query") or {}).get("chain") not in ("solana", "sui", "tron", "ton") or r.get("decision") == "AVOID"
 
 
 def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
@@ -8162,13 +8188,10 @@ def census_results(text: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
 
 
 def checker_upgrade(r: Dict[str, Any]) -> Dict[str, Any]:
-    """Older rows. The grade that was called AVOID gets its new name, and where it rested only on switches in the code, while the
-    test sale worked (before 3.118.0), it becomes CAUTION."""
-    if r.get("decision") == HIGH_RISK_OLD:
-        r["decision"] = HIGH_RISK
+    """Rows stored before 3.118.0: AVOID that rested only on switches in the code, while the test sale worked, becomes CAUTION."""
     t = r.get("trade") or {}
     worst = max(t.get("buy_tax_pct") or 0.0, t.get("sell_tax_pct") or 0.0, t.get("round_trip_loss_pct") or 0.0)
-    if (not r.get("evidence") and r.get("subject") == "token" and r.get("decision") == HIGH_RISK and t.get("sell_ok") and worst < SIM_TAX_ELEVATED
+    if (not r.get("evidence") and r.get("subject") == "token" and r.get("decision") == "AVOID" and t.get("sell_ok") and worst < SIM_TAX_ELEVATED
             and not t.get("owner_can_trap_buyers") and [k for k, v in (r.get("dims") or {}).items() if v == "critical"] == ["contract"]):
         r.update(decision="CAUTION", dims=dict(r["dims"], contract="elevated"),
                  reason=str(r.get("reason") or "").replace("on a token with no vetted listing", "in the code, but our test sale worked"))
@@ -8326,13 +8349,13 @@ def checker_json(s: Dict[str, Any]) -> Dict[str, Any]:
     """The free public result as data, for our own chat bot."""
     q, lab = s.get("query") or {}, CHECKER_LABEL[s["decision"]]
     chain = q.get("chain") or "base"
-    return {"decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
+    return {"finding": finding_of(s["decision"]), "decision": s["decision"], "label": lab[0], "meaning": lab[2], "reason": s["reason"], "symbol": s.get("symbol"), "chain": chain,
             "token": q.get("token"), "levels": s["dims"], "trade": sim_sentence(s.get("trade")) or None, "evidence": s.get("evidence"), "checked_at": s["ts"], "accuracy_tested": chain_tested(chain), "accuracy_note": chain_note(chain) or None,
             "url": _checker_url(s["subject"], chain, q.get("token") or q.get("pool"))}
 
 
 def checker_indexable(s: Dict[str, Any]) -> bool:
-    return bool(s) and s.get("decision") in (HIGH_RISK, "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED", "FEES_BELOW_LOSS")
+    return bool(s) and s.get("decision") in ("AVOID", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED", "FEES_BELOW_LOSS")
 
 
 def _checker_url(subject: str, chain: str, ident: str) -> str:
@@ -9005,7 +9028,8 @@ CARD_PNG = {
         "kYAlErBEApZIJGCJBCyRgCUSCVgiAUskYIlEApZIwBIJWCKRgCUSsEQClkgkYIkELJGAJRIJWCIBSyRgiUQClkjAEglYIpGAJRKwRAKWSCRgiQQskYAlEglYIgFLJGCJRAKWSMASCVgi"
         "kYAlErBEApZIwJIhEAlYIgFLJGCJRAKWSMASCVgikYAlErBEApZIJGCJBCyRgCUSCViiB1r/P62e0sNVepWgAAAAAElFTkSuQmCC"),
 }
-CARD_OF = {HIGH_RISK: "high_risk", "CAUTION": "caution", "THIN_POOL": "caution", "FEES_BELOW_LOSS": "caution",
+CARD_PNG["avoid"] = CARD_PNG["high_risk"]      # links that were shared before 3.125.0
+CARD_OF = {"AVOID": "high_risk", "CAUTION": "caution", "THIN_POOL": "caution", "FEES_BELOW_LOSS": "caution",
            "NO_MATERIAL_RED_FLAGS_DETECTED": "clear", "INSUFFICIENT_DATA": "nodata", "NO_CONTRACT": "nodata"}
 
 
@@ -9732,8 +9756,8 @@ def mcp_tool_check_token_or_pool(args: Dict) -> Dict:
         return {"available": False, "reason": why, "full_answer": full}
     label = CHECKER_LABEL[summ["decision"]]
     subject, chain, ident = summ["key"].split(":", 2)
-    return {"available": True, "subject": subject, "symbol": summ.get("symbol"), "decision": summ["decision"],
-            "meaning": label[2], "reason": summ["reason"], "confidence": summ["confidence"], "levels": summ["dims"],
+    return {"available": True, "subject": subject, "symbol": summ.get("symbol"), "finding": finding_of(summ["decision"]), "decision": summ["decision"],
+            "label": label[0], "meaning": label[2], "reason": summ["reason"], "confidence": summ["confidence"], "levels": summ["dims"],
             "trade_test": summ.get("trade"),
             "checked_at_utc": _utc(summ["ts"]), "share_url": _checker_url(subject, chain, ident), "full_answer": full,
             "note": "Automated on-chain screen. A buy and a sale are simulated for tokens on Base, Ethereum, Arbitrum, BNB Chain, Polygon, Optimism, Robinhood Chain, Solana, Tron and Sui, "
@@ -9745,7 +9769,8 @@ def mcp_tool_verdict_sample(args: Dict) -> Dict:
                         "answer": {"subject": "token", "symbol": "USDC", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
                                    "reason": "no material red flags in the checks run; context: admin powers: upgradeable_proxy, can_pause, has_blacklist"},
                         "dimensions": {"contract": "elevated (admin powers)", "trading": "low", "liquidity": "low", "economic": "n/a"}},
-            "decisions": [HIGH_RISK, "INSUFFICIENT_DATA", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"],
+            "findings": ["HIGH_RISK_FOUND", "INSUFFICIENT_DATA", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"],
+            "decisions": ["AVOID", "INSUFFICIENT_DATA", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"],
             "more": _upsell("/v1/verdict") + " Token ($0.02): ?token=0x...&chain=bnb. Pool ($0.05): ?pool=ETH-USDC. "
                     "Four dimensions (contract, trading, liquidity, economic), confidence, and a not_checked list. Information, not advice."}
 
@@ -10148,12 +10173,12 @@ def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, s
     conf = round(max(0.05, min(0.95, conf)), 2)
     confidence_band = "high" if conf >= 0.7 else "medium" if conf >= 0.45 else "low"
 
-    action_hint = {"risk_on": "Conditions support adding risk; size within your own limits.",
-                   "risk_off": "Conditions favour cutting or hedging risk.",
-                   "neutral": "No edge from the regime; let your own signal decide.",
-                   "liquidity_stress": "Reduce size and use limit orders; liquidity is thin or leaving.",
-                   "crowded_long": "Avoid chasing longs; tighten stops, watch for a flush.",
-                   "crowded_short": "Avoid new shorts; watch for a squeeze up."}[label]
+    action_hint = {"risk_on": "Most inputs point to rising risk appetite.",
+                   "risk_off": "Most inputs point to falling risk appetite.",
+                   "neutral": "The inputs do not point one way.",
+                   "liquidity_stress": "Liquidity is thin or leaving; larger orders move the price more.",
+                   "crowded_long": "Longs pay up; such periods can end in a fast fall.",
+                   "crowded_short": "Shorts pay up; such periods can end in a fast rise."}[label]
 
     out = {
         "feed": "regime",
@@ -12727,12 +12752,12 @@ def build_aero_pool(pool: str, range_pct: Optional[float] = None) -> Dict[str, A
         tb = AERO_TOKEN
     out: Dict[str, Any] = {"feed": "aerodrome_pool", "query": {"pool": "{}-{}".format(a, b), "range_pct": range_pct}}
     if not ta or not tb:
-        out["answer"] = {"label": "unknown", "confidence": 0.0,
-                         "reason": "token not in our verified Base token list (Aave Base reserves plus AERO)"}
+        out["answer"] = with_finding({"label": "unknown", "confidence": 0.0,
+                         "reason": "token not in our verified Base token list (Aave Base reserves plus AERO)"})
         return out
     st = aero_find_pool(ta, tb)
     if not st:
-        out["answer"] = {"label": "unknown", "confidence": 0.0, "reason": "no Slipstream pool for this pair on Base"}
+        out["answer"] = with_finding({"label": "unknown", "confidence": 0.0, "reason": "no Slipstream pool for this pair on Base"})
         return out
     now = int(time.time())
     try:
@@ -12782,12 +12807,13 @@ def build_aero_pool(pool: str, range_pct: Optional[float] = None) -> Dict[str, A
     else:
         k = max(opts, key=opts.get)
         if opts[k] <= 0:
-            label, why = "fees_below_loss", "expected 7-day IL ({:.2f}%) exceeds both fee and emission income".format(il7)
+            label, why = "avoid", "expected 7-day IL ({:.2f}%) exceeds both fee and emission income".format(il7)
         else:
-            label = "stake" if k == "staked" else "provide_unstaked"
+            label = "staked_above_loss" if k == "staked" else "unstaked_above_loss"
             why = "{} pays the most after expected IL: {:+.3f}% over 7 days".format(k, opts[k])
         conf = 0.55 if fee is not None and emis is not None else 0.45
-    out["answer"] = {"label": label, "confidence": conf, "horizon": "7 days", "reason": why}
+    out["answer"] = with_finding({"label": label, "confidence": conf, "horizon": "7 days", "reason": why})
+    out["renamed_values"] = renamed_values("stake", "provide_unstaked")
     out["method"] = {
         "unstaked_fees": "feeGrowthGlobal snapshots (fees per unit of unstaked liquidity), simple annualised",
         "staked_emissions": "pool rewardRate x AERO price x 1 year / (staked in-range liquidity x value of one unit)",
@@ -13951,9 +13977,9 @@ FEEDS: List[Dict[str, Any]] = [
      "optional_params": {"protocol": "aave", "chain": "base"},
      "title": "Stablecoin yields",
      "tags": ["yield apy", "stablecoin yield", "defi pool apy", "lending apy", "crypto interest rates"],
-     "description": "Stablecoin yield and best APY in DeFi, read on-chain: best safe place to lend USDC across Aave and Compound ($0.01). ?park=usd: where to park dollars now: lending, savings tokens (sUSDS, sUSDe, Spark, Maple) and LLP/HLP vaults, risk-adjusted ($0.02). ?asset=USDC[&side=borrow]: best safe market to lend or borrow ($0.01). ?protocol=aave&chain=&asset= (22 Aave markets), compound or morpho&market=: on-chain lending safety label ($0.01). ?pool=ETH-USDC[&range=10]: on-chain fee APR vs IL ($0.02).",
+     "description": "Stablecoin yield and best APY in DeFi, read on-chain: best USDC rate without a warning across Aave and Compound ($0.01). ?park=usd: where to park dollars now: lending, savings tokens (sUSDS, sUSDe, Spark, Maple) and LLP/HLP vaults, risk-adjusted ($0.02). ?asset=USDC[&side=borrow]: best market to lend or borrow ($0.01). ?protocol=aave&chain=&asset= (22 Aave markets), compound or morpho&market=: on-chain lending safety label ($0.01). ?pool=ETH-USDC[&range=10]: on-chain fee APR vs IL ($0.02).",
      "example": {"feed": "yields", "query": {"asset": "USDC", "side": "supply"}, "answer": {"winner": {"protocol": "aave", "chain": "base",
-                 "supply_apy": 4.9, "label": "safe_to_park"}}, "markets_answered": 17}},
+                 "supply_apy": 4.9, "label": "no_warning_found"}}, "markets_answered": 17}},
     # ── bundle ──
     {"path": "/v1/token-risk", "key": "token_risk", "ttl": 3600, "tier": "premium",
      "builder": lambda: build_token_risk("base", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
@@ -13971,7 +13997,7 @@ FEEDS: List[Dict[str, Any]] = [
      "optional_params": {},
      "title": "Token and pool verdict in four dimensions",
      "tags": ["token verdict", "token risk", "pool verdict", "lp risk", "defi risk"],
-     "description": "One decision instead of five calls. ?token=0x...&chain=bnb ($0.02) or ?pool=ETH-USDC ($0.05): HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED plus four dimensions (contract, trading, liquidity, economic), confidence and a not_checked list. Direct on-chain reads only; pools add fee APR vs expected impermanent loss. Not advice.",
+     "description": "One decision instead of five calls. ?token=0x...&chain=bnb ($0.02) or ?pool=ETH-USDC ($0.05): finding HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED plus four dimensions (contract, trading, liquidity, economic), confidence and a not_checked list. Direct on-chain reads only; pools add fee APR vs expected impermanent loss. Not advice.",
      "example": {"feed": "verdict", "query": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
                  "answer": {"subject": "token", "symbol": "Cake", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.9,
                             "reason": "no material red flags in the checks run; context: admin powers: active_owner, can_mint"},
@@ -13983,7 +14009,7 @@ FEEDS: List[Dict[str, Any]] = [
      "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "title": "Token quick check before a trade",
      "tags": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
-     "description": "Quick pre-trade token check, $0.005: ?token=ADDRESS&chain=bnb. Only on chains where our accuracy test passed; else refused, no charge. Pay USDC on any chain. Returns HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD, flags. Simulates a buy and a sale: honeypot, real taxes; on EVM chains also owner powers and liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
+     "description": "Quick pre-trade token check, $0.005: ?token=ADDRESS&chain=bnb. Only on chains where our accuracy test passed; else refused, no charge. Pay USDC on any chain. Returns finding HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED, confidence, contract, trading and liquidity levels, liquidity in USD, flags. Simulates a buy and a sale: honeypot, real taxes; on EVM chains also owner powers and liquidity pull. Upgrade: /v1/token-verdict. Not advice.",
      "example": {"feed": "token_check", "answer": {"decision": "CAUTION", "confidence": 0.55,
                  "reason": "liquidity: thin pool depth $8,200 (Uniswap v2)"},
                  "levels": {"contract": "low", "trading": "low", "liquidity": "elevated"}, "liquidity_usd": 8200,
@@ -14027,9 +14053,9 @@ FEEDS: List[Dict[str, Any]] = [
      "optional_params": {"pool": "ETH-USDC", "range": ""},
      "title": "Aerodrome pool: fees vs AERO emissions vs IL",
      "tags": ["aerodrome", "aerodrome apr", "base liquidity pool", "slipstream", "aero emissions"],
-     "description": "Should I stake or provide unstaked liquidity in an Aerodrome Slipstream pool on Base? ?pool=ETH-USDC (&range=10 for a +-10% range). Read on-chain: unstaked LP fee APR from fee growth (7/30/90d), staked LP AERO emissions APR from the pool reward rate, staked share, expected 7-day impermanent loss, net 7-day result per option and a verdict stake / provide_unstaked / fees_below_loss. $0.02.",
+     "description": "Staked or unstaked liquidity in an Aerodrome Slipstream pool on Base: which earns more after the expected loss. ?pool=ETH-USDC (&range=10 for a +-10% range). Read on-chain: unstaked LP fee APR from fee growth (7/30/90d), staked LP AERO emissions APR from the pool reward rate, staked share, expected 7-day impermanent loss, net 7-day result per option and a finding staked_above_loss / unstaked_above_loss / fees_below_loss. $0.02.",
      "example": {"feed": "aerodrome_pool", "staked_emissions_apr_pct": 31.5, "unstaked_fee_apr_windows": {"7d": {"pct": 12.4}},
-                 "expected_il_7d_pct": 0.29, "answer": {"label": "stake", "confidence": 0.55}}},
+                 "expected_il_7d_pct": 0.29, "answer": {"finding": "staked_above_loss", "label": "staked_above_loss", "confidence": 0.55}}},
     {"path": "/v1/liquidation-levels", "key": "liquidation_levels", "ttl": 900, "tier": "premium",
      "builder": lambda: build_liquidation_levels("BTC"), "validate": validate_liq_levels,
      "qbuilder": lambda p: build_liquidation_levels(p["coin"]), "optional_params": {"coin": "BTC"},
@@ -14069,7 +14095,7 @@ FEEDS: List[Dict[str, Any]] = [
      "example": {"feed": "regime",
                  "decision": {"label": "risk_on", "confidence": 0.62, "confidence_band": "medium",
                               "reason": "direction score 34.0 (>= 20)",
-                              "action_hint": "Conditions support adding risk; size within your own limits.", "scope": "crypto_market"},
+                              "action_hint": "Most inputs point to rising risk appetite.", "scope": "crypto_market"},
                  "horizon": {"horizon": "24-72h", "valid_for_sec": 3600},
                  "evidence": [{"component": "breadth", "value": "9/3", "reading": "9 of 12 large coins up in 24h",
                                "points_to": "risk_on", "source_feed": "/v1/lighter-markets", "age_sec": 40}],
@@ -14164,12 +14190,12 @@ ALIAS_FEEDS: List[Dict[str, Any]] = [
     _alias_feed("/v1/lending-rates", "lending_rates", "Best lending and borrowing rates: Aave and Compound, all chains",
                 "Lending rates: where to lend or borrow one asset now (USDC default; ?asset=USDT, GHO, WETH, wstETH; "
                 "?side=borrow) across all 22 Aave V3 markets and Compound v3, read on-chain. Per market: supply APY, "
-                "borrow APY, utilization, withdrawable USD, safe_to_park/caution/withdrawal_risk, frozen/paused. Winner = "
-                "best APY among safe markets with $1M+ withdrawable. Every rate: 7/30/90/365d windows, worst drawdown, "
+                "borrow APY, utilization, withdrawable USD, no_warning_found/caution/withdrawal_risk, frozen/paused. Winner = "
+                "best APY among markets without a warning and $1M+ withdrawable. Every rate: 7/30/90/365d windows, worst drawdown, "
                 "risk-adjusted yield, exit time and cost. $0.01.",
                 {}, {"asset": "USDC", "side": ""}, validate_yields_params, build_yields_query,
                 {"feed": "yields", "asset": "USDC", "side": "supply", "best": {"protocol": "aave", "chain": "base",
-                 "supply_apy": 4.9, "label": "safe_to_park", "withdrawable_usd": 41000000}},
+                 "supply_apy": 4.9, "label": "no_warning_found", "withdrawable_usd": 41000000}},
                 ["lending rates", "usdc lending rate", "aave apy", "borrow rate", "compound"]),
     _alias_feed("/v1/stablecoin-peg", "stablecoin_peg", "Stablecoin peg check on-chain (Chainlink)",
                 "Stablecoin peg check: is USDC, USDT, DAI, USDe, USDS, PYUSD, FDUSD, GHO or EURC on peg right now? "
@@ -14194,42 +14220,42 @@ ALIAS_FEEDS: List[Dict[str, Any]] = [
                 "Impermanent loss check for liquidity providers: ?pool=ETH-USDC (any pair, optional &chain=, &range=10 "
                 "for a +-10% concentrated range). Expected 7-day impermanent loss from realized volatility next to the "
                 "pool's realized fee APR read on-chain (Uniswap v3 fee growth, 7/30/90d), net 7-day result, out-of-range "
-                "risk and a verdict whether fees cover IL. Answers: should I provide liquidity to this pool now? $0.02.",
+                "risk and a verdict whether fees cover IL. Shows whether recent fees cover the expected loss. $0.02.",
                 {}, {"chain": "", "range": ""}, validate_yields_params, build_yields_query,
                 {"feed": "pool_check", "pool": "ETH-USDC", "expected_il_7d_pct": 0.31, "fee_apy": 18.2,
                  "verdict": "fees_cover_il"},
                 ["impermanent loss", "lp calculator", "liquidity pool", "il vs fees", "uniswap"],
                 required={"pool": "ETH-USDC"}),
     _alias_feed("/v1/pool-check", "pool_check", "LP pool check: fee APR vs impermanent loss, Base and Arbitrum",
-                "Should I provide liquidity to this pool? ?pool=ETH-USDC (any pair, optional &chain=base|arbitrum, "
+                "Do recent fees of this pool cover the expected loss? ?pool=ETH-USDC (any pair, optional &chain=base|arbitrum, "
                 "&range=10 for a +-10% range). Uniswap v3 fee APR read on-chain (7/30/90d) vs expected 7-day "
                 "impermanent loss, net result, out-of-range risk and a verdict whether fees cover IL. Same answer "
                 "as /v1/impermanent-loss under its own URL. $0.02.",
                 {}, {"chain": "", "range": ""}, validate_yields_params, build_yields_query,
                 {"feed": "pool_check", "pool": "ETH-USDC", "expected_il_7d_pct": 0.31, "fee_apy": 18.2,
                  "verdict": "fees_cover_il"},
-                ["lp pool apr", "uniswap v3 fee apr", "liquidity provider returns", "should i provide liquidity",
+                ["lp pool apr", "uniswap v3 fee apr", "liquidity provider returns", "lp fees vs loss",
                  "pool fee apr"],
                 required={"pool": "ETH-USDC"}),
     _alias_feed("/v1/aave", "aave_market", "Aave V3 APY and safety, any chain and asset",
                 "Aave APY and safety for one Aave V3 market: ?chain= (22 chains: ethereum, base, arbitrum, polygon, "
                 "avalanche, optimism, bnb, gnosis, linea, zksync, sonic, mantle, ...) &asset= (any reserve: USDC, USDT, "
                 "WETH, wstETH, GHO...). Supply APY, borrow APY, utilization, withdrawable liquidity, USD price from the "
-                "Aave oracle, frozen/paused flags, label safe_to_park/caution/withdrawal_risk, rate windows. $0.01.",
+                "Aave oracle, frozen/paused flags, label no_warning_found/caution/withdrawal_risk, rate windows. $0.01.",
                 {"protocol": "aave"}, {"chain": "ethereum", "asset": "USDC"}, validate_yields_params, build_yields_query,
                 {"feed": "lending_safety", "protocol": "aave", "chain": "ethereum", "asset": "USDC", "supply_apy": 4.2,
-                 "borrow_apy": 5.6, "utilization_pct": 81.0, "label": "safe_to_park"},
+                 "borrow_apy": 5.6, "utilization_pct": 81.0, "label": "no_warning_found"},
                 ["aave apy", "aave rates", "aave v3", "supply apy", "borrow apy"]),
     _alias_feed("/v1/liquidation-distance", "liquidation_distance", "Liquidation distance and looping yield on Aave",
                 "Liquidation distance and leverage loop check on Aave V3: ?collateral=wstETH&borrow=WETH&chain=ethereum "
                 "(any 22 Aave chains and assets, optional &ltv=60). Price fall to liquidation, starting health factor, "
                 "max LTV and liquidation threshold read on-chain, loop leverage, net loop APY vs plain supply, borrow "
-                "rate kink, and a viable / not_worth_it / caution / risky label. E-mode and LST staking yield are out "
+                "rate kink, and a gain_above_cost / cost_above_gain / caution / risky finding. E-mode and LST staking yield are out "
                 "of scope (said in the answer). $0.01.",
                 {}, {"collateral": "WETH", "borrow": "USDC", "chain": "ethereum", "ltv": ""}, validate_yields_params,
                 build_yields_query,
                 {"feed": "yields", "view": "loop", "collateral": "WETH", "borrow": "USDC", "ltv_used_pct": 64.0,
-                 "price_fall_to_liquidation_pct": 22.9, "loop_net_apy_pct": 1.2, "answer": {"label": "not_worth_it"}},
+                 "price_fall_to_liquidation_pct": 22.9, "loop_net_apy_pct": 1.2, "answer": {"finding": "cost_above_gain", "label": "not_worth_it"}},
                 ["liquidation price", "looping yield", "leverage loop", "health factor", "aave borrow"]),
     _alias_feed("/v1/stablecoin-supply", "stablecoin_supply", "Stablecoin supply by chain, native vs bridged",
                 "Stablecoin supply by chain, read on-chain: USDC, USDT, DAI, USDS, USDe, PYUSD, GHO, RLUSD, FDUSD and "
@@ -14421,7 +14447,7 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
      "params": {"token": "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "chain": "bnb"},
      "title": "Token risk verdict: high risk, caution or no red flags",
      "tags": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
-     "description": "What risks does this token show? ?token=ADDRESS&chain=bnb (only on chains where our accuracy test passed, else refused uncharged; pay USDC on any chain we accept). HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Simulates a buy and a sale (honeypot test, real taxes), on EVM chains also owner powers. Not advice. $0.02.",
+     "description": "Risks of a token: ?token=ADDRESS&chain=bnb (only on chains where our accuracy test passed, else refused uncharged; pay USDC on any chain we accept). Finding HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED with four dimensions (contract powers, trading, liquidity depth, peg), a confidence and a not_checked list. Simulates a buy and a sale (honeypot test, real taxes), on EVM chains also owner powers. Not advice. $0.02.",
      "example": {"feed": "verdict", "answer": {"subject": "token", "symbol": "Cake", "decision": "NO_MATERIAL_RED_FLAGS_DETECTED",
                                                 "confidence": 0.9}, "dimensions": {"contract": {"level": "elevated"}}}},
     {"path": "/v1/pool-verdict", "key": "pool_verdict", "ttl": 900, "tier": "premium", "heavy": True,
@@ -14429,8 +14455,8 @@ VERDICT_ALIASES: List[Dict[str, Any]] = [
      "validate": _verdict_kind_validator("pool"), "qbuilder": build_verdict_query,
      "params": {"pool": "ETH-USDC"}, "optional_params": {"chain": "base", "range": "10"},
      "title": "LP pool verdict: fees vs impermanent loss and token risk",
-     "tags": ["lp pool verdict", "should i provide liquidity", "defi pool risk", "uniswap pool risk", "impermanent loss"],
-     "description": "Do the fees of this pool cover the loss? ?pool=ETH-USDC[&chain=base][&range=10]. One decision (HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) from on-chain fee APR vs expected 7-day impermanent loss, pool depth and the contract, trading and liquidity dimensions of both tokens, with confidence and a not_checked list. Not advice. $0.05.",
+     "tags": ["lp pool verdict", "lp fees vs loss", "defi pool risk", "uniswap pool risk", "impermanent loss"],
+     "description": "Do the fees of this pool cover the loss? ?pool=ETH-USDC[&chain=base][&range=10]. One finding (HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) from on-chain fee APR vs expected 7-day impermanent loss, pool depth and the contract, trading and liquidity dimensions of both tokens, with confidence and a not_checked list. Not advice. $0.05.",
      "example": {"feed": "verdict", "answer": {"subject": "pool", "symbol": "ETH-USDC", "decision": "CAUTION", "confidence": 0.55},
                  "dimensions": {"economic": {"level": "mixed"}}}},
 ]
@@ -14472,7 +14498,7 @@ def _track_active_keys(db: Dict[str, Any], now: int) -> set:
 
 def track_snap(data: Dict[str, Any], now: int) -> Dict[str, Any]:
     a = data.get("answer") or {}
-    return {"ts": now, "decision": a.get("decision"), "confidence": a.get("confidence"), "rules": VERDICT_RULES,
+    return {"ts": now, "finding": finding_of(a.get("decision")), "decision": a.get("decision"), "confidence": a.get("confidence"), "rules": VERDICT_RULES,
             "dims": {k: (v or {}).get("level") for k, v in (data.get("dimensions") or {}).items()},
             "liquidity_usd": (data.get("liquidity") or {}).get("depth_usd") or data.get("pool_depth_usd"),
             "factors": (data.get("factors") or {}).get("flags") or []}
@@ -14497,13 +14523,12 @@ def track_diff(old: Dict[str, Any], new: Dict[str, Any]) -> Optional[Dict[str, A
     ch = {k: [old["dims"].get(k), v] for k, v in new["dims"].items() if old["dims"].get(k) != v}
     added = sorted(set(new["factors"]) - set(old["factors"]))
     removed = sorted(set(old["factors"]) - set(new["factors"]))
-    if old.get("decision") == HIGH_RISK_OLD:
-        old = dict(old, decision=HIGH_RISK)
     if old.get("rules") != new.get("rules"):     # our rules changed, not the token: only what we read from the chain counts
         old, ch = dict(old, decision=new.get("decision")), {}
     if old.get("decision") == new.get("decision") and not ch and not added and not removed:
         return None
-    return {"ts": new["ts"], "decision": [old.get("decision"), new.get("decision")], "dimensions": ch,
+    return {"ts": new["ts"], "finding": [finding_of(old.get("decision")), finding_of(new.get("decision"))],
+            "decision": [old.get("decision"), new.get("decision")], "dimensions": ch,
             "flags_added": added, "flags_removed": removed}
 
 
@@ -14594,21 +14619,12 @@ def track_after_paid_safe(params: Dict[str, str], settlement: Optional[Dict[str,
                                 "with your settlement transaction hash and we will start it.".format(PUBLIC_BASE_URL)})
 
 
-def renamed(x: Any) -> Any:
-    """A stored answer with the old name of the grade replaced, at any depth."""
-    if isinstance(x, dict):
-        return {k: renamed(v) for k, v in x.items()}
-    if isinstance(x, list):
-        return [renamed(v) for v in x]
-    return HIGH_RISK if x == HIGH_RISK_OLD else x
-
-
 def track_status(tid: str) -> Tuple[int, Dict[str, Any]]:
     now = int(time.time())
     if not re.fullmatch(r"trk_[A-Za-z0-9_-]{20,40}", tid or ""):
         return 400, {"error": "id must be the trk_... id returned when you paid for /v1/token-track"}
     with _TRACK_LOCK:
-        db = renamed(_load_json_strict(TRACK_PATH))
+        db = _load_json_strict(TRACK_PATH)
     sub = (db.get("subs") or {}).get(_track_hash(tid))
     if not sub or sub["key"] not in (db.get("tokens") or {}):
         return 404, {"error": "unknown or purged id (history is kept 7 days after expiry)"}
@@ -16531,7 +16547,7 @@ ROUTE_NAMES.update(ROUTE_NAMES_EXTRA)
 SEARCH_TAGS = {
     "/v1/token-check": ["honeypot flags", "token risk check", "pre-trade token check", "rug check", "token safety check"],
     "/v1/token-verdict": ["token risk verdict", "is this token safe", "rug check", "honeypot flags", "token security grade"],
-    "/v1/pool-verdict": ["lp pool verdict", "should i provide liquidity", "defi pool risk", "uniswap pool risk", "impermanent loss"],
+    "/v1/pool-verdict": ["lp pool verdict", "lp fees vs loss", "defi pool risk", "uniswap pool risk", "impermanent loss"],
     "/v1/verdict": ["token verdict", "pool verdict", "defi risk grade", "rug check", "lp risk"],
     "/v1/battery-report": ["home battery", "thuisbatterij", "net metering netherlands", "saldering", "battery payback"],
     "/v1/funding": ["funding rates", "perp funding rate", "perpetual futures", "crypto funding rate", "binance"],
@@ -18231,7 +18247,9 @@ CREDIT_DAYS = int(os.getenv("CREDIT_DAYS", "180"))
 TRIAL_PER_CLIENT = int(os.getenv("TRIAL_PER_CLIENT", "5"))
 TRIAL_PER_DAY = int(os.getenv("TRIAL_PER_DAY", "300"))
 TRIAL_PATH = os.path.join(DATA_DIR, "trials.json")
-SCHEMA_VERSION = {}  # path -> int; default 1. Bump a feed here when its output shape breaks.
+# 3.125.0: words in `label` were replaced, see renamed_values in the answer
+SCHEMA_VERSION = {p: 2 for p in ("/v1/yields", "/v1/lending-rates", "/v1/aave", "/v1/pool-check", "/v1/impermanent-loss", "/v1/liquidation-distance",
+                                 "/v1/aerodrome-pool")}  # path -> int; default 1. Bump a feed here when its output shape breaks.
 _CREDIT_LOCK = threading.RLock()  # re-entrant: webhook handlers grant credit while holding it
 # 3.91.0: 30-day wallet pass (owner asked 2026-12-20). Same bearer token store as credit, row has pass=1.
 PASS_DAYS = int(os.getenv("PASS_DAYS", "30"))
@@ -18867,7 +18885,7 @@ def alert_poll(token: str, aid: str) -> Tuple[int, Dict[str, Any]]:
     try:
         data, meta = build_feed_answer(feed, a["params"] or None)
         cur = _alert_scalar(json_path_get(data, a["field"]))
-        prev = a.get("last_value")
+        prev = RENAMED_LABELS.get(a.get("last_value"), a.get("last_value"))
         hit = alert_holds(a["op"], cur, prev if a["op"] == "changed" else a["value"])
     except Exception as exc:  # noqa: BLE001
         return 200, {"id": aid, "triggered": False, "error": "Could not evaluate now: " + str(exc)[:120]}
@@ -18932,7 +18950,7 @@ ALERT_PRESETS: Dict[str, Dict[str, Any]] = {
                             "kev_based": True},
     "lending_label_change": {"feed": "/v1/yields", "params": {"protocol": "aave", "chain": "base"},
                              "field": "answer.label", "op": "changed", "watch": {"protocol": "aave", "chain": "base"},
-                             "what": "Lending safety label changes (safe_to_park / caution / withdrawal_risk). "
+                             "what": "Lending safety label changes (no_warning_found / caution / withdrawal_risk). "
                                      "params protocol=aave (chain = any of 22 Aave V3 markets, asset = any "
                                      "reserve, default USDC), compound (base|arbitrum|ethereum) or morpho "
                                      "(market=<id>, chain base|robinhood)."},
@@ -18953,6 +18971,7 @@ def alert_watch_step(rec: Dict[str, Any], pr: Dict[str, Any], cur: Any, now: int
     for 'changed' when the value differs from the last one seen, for thresholds when the condition starts holding."""
     fired = False
     if "last" in rec:
+        rec["last"] = RENAMED_LABELS.get(rec["last"], rec["last"])
         if pr["op"] == "changed":
             fired = cur != rec["last"]
         else:

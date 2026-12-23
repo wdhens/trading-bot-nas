@@ -59,10 +59,10 @@ class Solana(unittest.TestCase):
 
     def test_blocks_and_fees(self):
         frozen = verdict(mint([{"extension": "defaultAccountState", "state": {"accountState": "frozen"}}]), DEEP_POOL)
-        self.assertEqual(frozen["answer"]["decision"], "HIGH_RISK_FOUND")
-        self.assertEqual(verdict(mint([{"extension": "nonTransferable"}]), DEEP_POOL)["answer"]["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(frozen["answer"]["decision"], "AVOID")
+        self.assertEqual(verdict(mint([{"extension": "nonTransferable"}]), DEEP_POOL)["answer"]["decision"], "AVOID")
         fee = [{"extension": "transferFeeConfig", "state": {"newerTransferFee": {"transferFeeBasisPoints": 6000}}}]
-        self.assertEqual(verdict(mint(fee), DEEP_POOL)["answer"]["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(verdict(mint(fee), DEEP_POOL)["answer"]["decision"], "AVOID")
 
     def test_small_readable_pool_is_no_warning(self):
         r = verdict(mint(), dict(DEEP_POOL, depth_usd=500.0))
@@ -197,7 +197,7 @@ class Page(unittest.TestCase):
         self.assertGreater(len(rows), 50)
         for k, r in rows.items():
             self.assertEqual(k, "token:base:" + r["query"]["token"])
-            self.assertIn(r["decision"], ("HIGH_RISK_FOUND", "CAUTION", "THIN_POOL"))
+            self.assertIn(r["decision"], ("AVOID", "CAUTION", "THIN_POOL"))
             self.assertIn(r["dims"]["trading"], ("elevated", "critical"))
             self.assertTrue(m.sim_sentence(r["trade"]))
         with mock.patch.dict(m._CHECKER_STATE, {"loaded": False, "results": {}}), \

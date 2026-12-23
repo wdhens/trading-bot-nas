@@ -312,7 +312,7 @@ class VerdictWithSimTest(unittest.TestCase):
 
     def test_unsellable_means_avoid(self):
         d = self.dims({"tested": True, "venue": "Uniswap v2", "buy_ok": True, "sell_ok": False, "sell_error": "x"})
-        self.assertEqual(d["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(d["decision"], "AVOID")
 
     def test_unreachable_simulation_lowers_confidence_only(self):
         ok = self.dims({"tested": True, "venue": "Aerodrome", "buy_ok": True, "sell_ok": True, "round_trip_loss_pct": 0.6})

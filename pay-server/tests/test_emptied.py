@@ -66,7 +66,7 @@ class Emptied(unittest.TestCase):
         s = self.run_with(18730.0)
         self.assertEqual(s["emptied"]["held_usd"], 18700.0)
         d = self.verdict(s)
-        self.assertEqual((d["decision"], d["evidence"]["kind"]), ("HIGH_RISK_FOUND", "pool_emptied"))
+        self.assertEqual((d["decision"], d["evidence"]["kind"]), ("AVOID", "pool_emptied"))
         self.assertIn("the pool was emptied: it held about $18,700", d["reason"])
         self.assertIn("not possible any more", m.sim_sentence(d["factors"]["trade_test"]))
 
@@ -74,13 +74,13 @@ class Emptied(unittest.TestCase):
         s = self.run_with(18730.0, drained_moves_ago=12)
         self.assertIsNone(s["emptied"])
         self.assertNotIn("pools_empty", s)           # it moved in the last hour: traded where we do not read
-        self.assertNotEqual(self.verdict(s)["decision"], "HIGH_RISK_FOUND")
+        self.assertNotEqual(self.verdict(s)["decision"], "AVOID")
 
     def test_token_that_moved_its_pool_a_few_movements_ago_is_not_called_emptied(self):
         for newest in ([SOLD_TO_NEW] * 3, [BOUGHT_FROM_NEW] * 3, [BOUGHT_FROM_NEW, SOLD_TO_NEW], [SOLD_TO_NEW]):
             s = self.run_with(18730.0, drained_moves_ago=len(newest) + 1, newest=newest)
             self.assertIsNone(s["emptied"], newest)
-            self.assertNotEqual(self.verdict(s)["decision"], "HIGH_RISK_FOUND")
+            self.assertNotEqual(self.verdict(s)["decision"], "AVOID")
 
     def test_bots_that_keep_tokens_from_the_emptied_pool_are_not_a_new_pool(self):
         s = self.run_with(18730.0, drained_moves_ago=4, newest=[BOT_BUYS] * 3)
@@ -96,7 +96,7 @@ class Emptied(unittest.TestCase):
     def test_small_pools_and_unread_history_claim_nothing(self):
         for s in (self.run_with(400.0), self.run_with(18730.0, old_state=False), self.run_with(18730.0, moves=1)):
             self.assertIsNone(s["emptied"])
-            self.assertNotEqual(self.verdict(s)["decision"], "HIGH_RISK_FOUND")
+            self.assertNotEqual(self.verdict(s)["decision"], "AVOID")
 
     def test_old_state_is_only_used_for_the_look_back(self):
         self.assertEqual(m.TradeSim(A, "base").block, "latest")
@@ -120,26 +120,26 @@ class EarlierTrap(unittest.TestCase):
 
     def test_failed_sale_stays_avoid_when_nothing_is_left_to_test(self):
         sim = {"tested": False, "pools_empty": True, "why": "x"}
-        r = self.run_with(sim, {"decision": "HIGH_RISK_FOUND", "trade": self.TRADE})
-        self.assertEqual(r["answer"]["decision"], "HIGH_RISK_FOUND")
+        r = self.run_with(sim, {"decision": "AVOID", "trade": self.TRADE})
+        self.assertEqual(r["answer"]["decision"], "AVOID")
         self.assertIn("could be bought but not sold", r["answer"]["reason"])
         # the answer that is stored now still knows it at the next check, but not for ever
-        again = {"decision": "HIGH_RISK_FOUND", "trade": r["factors"]["trade_test"]}
-        self.assertEqual(self.run_with(sim, again)["answer"]["decision"], "HIGH_RISK_FOUND")
+        again = {"decision": "AVOID", "trade": r["factors"]["trade_test"]}
+        self.assertEqual(self.run_with(sim, again)["answer"]["decision"], "AVOID")
         again["trade"]["earlier_trap"]["ts"] -= 31 * 86400
-        self.assertNotEqual(self.run_with(sim, again)["answer"]["decision"], "HIGH_RISK_FOUND")
+        self.assertNotEqual(self.run_with(sim, again)["answer"]["decision"], "AVOID")
 
     def test_other_earlier_answers_do_not_count(self):
         sim = {"tested": False, "pools_empty": True, "why": "x"}
-        for stored in ({"decision": "CAUTION", "trade": self.TRADE}, {"decision": "HIGH_RISK_FOUND", "trade": dict(self.TRADE, sell_ok=True, round_trip_loss_pct=0.6)},
-                       {"decision": "HIGH_RISK_FOUND", "trade": {"tested": True, "buy_ok": False}}, {"decision": "HIGH_RISK_FOUND", "trade": None}):
-            self.assertNotEqual(self.run_with(sim, stored)["answer"]["decision"], "HIGH_RISK_FOUND", stored)
-        self.assertNotEqual(self.run_with(sim, {"decision": "HIGH_RISK_FOUND", "trade": self.TRADE}, 31)["answer"]["decision"], "HIGH_RISK_FOUND")
+        for stored in ({"decision": "CAUTION", "trade": self.TRADE}, {"decision": "AVOID", "trade": dict(self.TRADE, sell_ok=True, round_trip_loss_pct=0.6)},
+                       {"decision": "AVOID", "trade": {"tested": True, "buy_ok": False}}, {"decision": "AVOID", "trade": None}):
+            self.assertNotEqual(self.run_with(sim, stored)["answer"]["decision"], "AVOID", stored)
+        self.assertNotEqual(self.run_with(sim, {"decision": "AVOID", "trade": self.TRADE}, 31)["answer"]["decision"], "AVOID")
 
     def test_a_new_test_replaces_the_old_finding(self):
         r = self.run_with({"tested": True, "venue": "Uniswap v2", "buy_ok": True, "sell_ok": True, "buy_tax_pct": 0.0, "sell_tax_pct": 0.0, "round_trip_loss_pct": 0.6},
-                          {"decision": "HIGH_RISK_FOUND", "trade": self.TRADE})
-        self.assertNotEqual(r["answer"]["decision"], "HIGH_RISK_FOUND")
+                          {"decision": "AVOID", "trade": self.TRADE})
+        self.assertNotEqual(r["answer"]["decision"], "AVOID")
 
 
 if __name__ == "__main__":

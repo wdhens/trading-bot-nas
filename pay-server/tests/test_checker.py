@@ -119,7 +119,7 @@ class Checker(unittest.TestCase):
 
     def _avoid(self, flags, contract, liquidity):
         def build(params):
-            return {"query": dict(params), "answer": {"subject": "token", "symbol": "?", "decision": "HIGH_RISK_FOUND", "confidence": .9, "reason": "r"},
+            return {"query": dict(params), "answer": {"subject": "token", "symbol": "?", "decision": "AVOID", "confidence": .9, "reason": "r"},
                     "dimensions": {"contract": {"level": contract}, "trading": {"level": "not_tested"}, "liquidity": {"level": liquidity}},
                     "factors": {"flags": flags}}
         m.build_verdict_query = build
@@ -140,7 +140,7 @@ class Checker(unittest.TestCase):
 
     def test_pool_with_only_weak_economics_is_not_called_avoid(self):
         def build(params):
-            return {"query": {"pool": "ETH-USDC", "chain": "base"}, "answer": {"subject": "pool", "symbol": "ETH-USDC", "decision": "HIGH_RISK_FOUND",
+            return {"query": {"pool": "ETH-USDC", "chain": "base"}, "answer": {"subject": "pool", "symbol": "ETH-USDC", "decision": "AVOID",
                     "confidence": .6, "reason": "r"}, "dimensions": {"contract": {"level": contract}, "economic": {"level": "unfavourable"}}}
         m.build_verdict_query = build
         for contract, label in (("elevated", "Fees may not cover the expected loss"), ("critical", ">High risk found<")):
@@ -190,7 +190,7 @@ class Checker(unittest.TestCase):
         self.assertEqual(self.get("/check/token/base/" + A)[0], 502)
 
     def test_sitemap_lists_only_indexable(self):
-        m.build_verdict_query, _ = fake("HIGH_RISK_FOUND")
+        m.build_verdict_query, _ = fake("AVOID")
         self.get("/check/token/base/" + A)
         m.build_verdict_query, _ = fake("INSUFFICIENT_DATA")
         self.get("/check/token/base/0x%040x" % 5)

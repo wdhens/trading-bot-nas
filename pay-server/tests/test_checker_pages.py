@@ -180,4 +180,4 @@ class Coverage(unittest.TestCase):
             self.assertIn("pool_money", r)                 # else the clean ones would count as answers from before 3.115.5
         for r in rows.values():
             self.assertEqual(r["query"]["token"], r["query"]["token"].lower())
-            self.assertIn(r["decision"], ("HIGH_RISK_FOUND", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"))
+            self.assertIn(r["decision"], ("AVOID", "CAUTION", "NO_MATERIAL_RED_FLAGS_DETECTED"))

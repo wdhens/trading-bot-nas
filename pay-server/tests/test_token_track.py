@@ -37,7 +37,7 @@ class TokenTrack(unittest.TestCase):
             setattr(m, k, v)
 
     def test_unreadable_refused_before_payment(self):
-        for bad in (verdict("INSUFFICIENT_DATA"), verdict("HIGH_RISK_FOUND", flags=["no_contract_code"])):
+        for bad in (verdict("INSUFFICIENT_DATA"), verdict("AVOID", flags=["no_contract_code"])):
             self.cur = bad
             with self.assertRaises(m.TrackRefused) as c:
                 m.build_track_preview(P)

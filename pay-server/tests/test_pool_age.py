@@ -35,7 +35,7 @@ class Decision(unittest.TestCase):
 
     def test_under_an_hour_is_never_clean(self):
         d = evm("base", AGE(0.0, 0.0, False))
-        self.assertEqual((d["decision"], d["dimensions"]["trading"]["level"]), ("HIGH_RISK_FOUND", "critical"))
+        self.assertEqual((d["decision"], d["dimensions"]["trading"]["level"]), ("AVOID", "critical"))
         self.assertIn("881 were emptied", d["reason"])
         for d in (evm("base", AGE(0.0, 0.0, True)), evm("ethereum", AGE(0.05)), evm("polygon", AGE(0.0), {"tested": False, "why": "x"}),
                   alt("solana", AGE(0.0)), alt("sui", AGE(0.0, 0.0))):
@@ -44,7 +44,7 @@ class Decision(unittest.TestCase):
 
     def test_bnb_is_measured_too(self):
         d = evm("bnb", AGE(0.0, 0.0, False))
-        self.assertEqual(d["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(d["decision"], "AVOID")
         self.assertIn("307 were emptied", d["reason"])
 
     def test_under_a_day_is_a_caution(self):
@@ -55,7 +55,7 @@ class Decision(unittest.TestCase):
             self.assertEqual(d["decision"], "INSUFFICIENT_DATA")
             self.assertIn("could not read how long", d["reason"])
             self.assertIsNone(d["factors"]["pool_money_newer_than"])
-        self.assertEqual(evm("base", None, dict(SIM, sell_ok=False))["decision"], "HIGH_RISK_FOUND")
+        self.assertEqual(evm("base", None, dict(SIM, sell_ok=False))["decision"], "AVOID")
         self.assertEqual(evm("base", None, dict(SIM, buy_ok=False))["decision"], "CAUTION")
 
     def test_a_listed_token_is_not_touched(self):

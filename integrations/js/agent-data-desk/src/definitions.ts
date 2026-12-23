@@ -72,7 +72,7 @@ export const toolDefinitions: ToolDefinition[] = [
   ),
   define(
     "token_check",
-    "Check an EVM token for red flags right before buying, swapping or accepting it. Returns a decision (HIGH_RISK_FOUND, " +
+    "Check an EVM token for red flags right before buying, swapping or accepting it. Returns a decision (AVOID, " +
       "CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason, and what was not checked. A " +
       "result without red flags does not mean the token is safe, and on a new token it can change within minutes. " +
       "Not investment advice. Costs about $0.005.",
