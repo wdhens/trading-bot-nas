@@ -4947,9 +4947,10 @@ def buyers_test(s: TradeSim, p: Dict[str, Any], amount: int) -> Dict[str, Any]:
 
 # 3.119.0 HOW OLD IS THE MONEY IN THE POOL? Many frauds block no sale at all: someone makes a token, puts real money next to it, fakes buyers and takes
 # the money out again within the hour. Measured on 2026-12-23 on Base (tools/pool_age.py): of 888 random new pools with $250 or more after five
-# minutes, 881 were emptied by 90% or more a day later. So we ask an old block whether the money was already there.
+# minutes, 881 were emptied by 90% or more a day later. On BNB Chain it was 307 of 314. So we ask an old block whether the money was already there.
 POOL_AGE_NEW = 0.10                             # under 10% of today's money an hour (or a day) ago = it came in since
-POOL_AGE_MEASURED = {"base": "in our count of 888 such new pools on Base, 881 were emptied within a day"}
+POOL_AGE_MEASURED = {"base": "in our count of 888 such new pools on Base, 881 were emptied within a day",
+                     "bnb": "in our count of 314 such new pools on BNB Chain, 307 were emptied within a day"}
 
 
 def pool_money_age(s: "TradeSim", pools: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

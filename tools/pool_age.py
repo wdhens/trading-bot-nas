@@ -10,6 +10,9 @@ Rules, fixed on 2026-12-23 before the first run of the new warning (pool_money_a
   emptied   a day later the pool holds less than 10% of the money it had at that moment.
   warned    our trading level is critical at that moment.
   pass      at least 90% of 20 or more emptied pools warned.
+  Result 2026-12-23, server 3.119.0: Base, seed 301, minute 5: 192 of 195 emptied pools warned (3 could not be tested). BNB Chain, pairs made in the ten minutes
+  before 110 random moments of the last ten days: 194 of 194 warned. No red flag on 229 random ordinary tokens (210 BNB Chain, 19 Base).
+  Nearly every new pool is emptied, so this shows that the age is read right and that age is a good warning, not that we can tell a good new pool from a bad one.
   The other side, false alarms on ordinary tokens, is measured with chain_accuracy.py: a critical age on a random traded token counts there.
 """
 import argparse

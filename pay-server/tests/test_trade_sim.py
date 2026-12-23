@@ -235,6 +235,60 @@ class EarlierBuyers(unittest.TestCase):
             self.assertEqual(m.buyers_test(S(), {"venue": "Uniswap v2", "pool": POOL, "quote": "weth"}, 1000), {"tested": 6, "can_sell": 3, "pool_pays_nothing": 2})
 
 
+class PoolMoneyAge(unittest.TestCase):
+    GOOD = {"tested": True, "venue": "Uniswap v2", "size": "0.005 ETH", "buy_ok": True, "sell_ok": True, "buy_tax_pct": 0.0, "sell_tax_pct": 0.0, "round_trip_loss_pct": 1.0}
+
+    def sim(self, chain="base", **age):
+        return dict(self.GOOD, chain=chain, pool_money_age=dict({"hour_ago": None, "day_ago": None, "token_day_ago": None}, **age))
+
+    def test_levels(self):
+        lv = lambda **a: m.sim_trading_dim(self.sim(**a))["level"]  # noqa: E731
+        self.assertEqual(lv(hour_ago=0.0, day_ago=0.0, token_day_ago=False), "critical")
+        self.assertEqual(lv(hour_ago=0.0), "critical")                          # a day ago unreadable: the hour is enough
+        self.assertEqual(lv(hour_ago=0.0, day_ago=0.0, token_day_ago=True), "elevated")      # an older token that moved to a new pool
+        self.assertEqual(lv(hour_ago=1.0, day_ago=0.0), "elevated")
+        self.assertEqual(lv(hour_ago=1.0, day_ago=0.9), "low")
+        self.assertEqual(lv(), "low")                                           # unknown is never a red flag
+
+    def test_measured_share_only_where_measured(self):
+        self.assertIn("881", m.sim_trading_dim(self.sim(hour_ago=0.0))["why"])
+        self.assertNotIn("in our count", m.sim_trading_dim(self.sim("ethereum", hour_ago=0.0))["why"])
+
+    def test_blocked_sale_stays_first(self):
+        s = dict(self.sim(hour_ago=0.0), sell_ok=False, sell_error="x")
+        self.assertTrue(m.sim_trading_dim(s)["why"].startswith("in simulation the token can be bought but not sold"))
+
+    def test_brief_and_sentence(self):
+        b = m.sim_brief(self.sim(hour_ago=0.0))
+        self.assertEqual(b["pool_money_newer_than"], "1 hour")
+        self.assertIn("less than 1 hour ago", m.sim_sentence(b))
+        self.assertNotIn("came in", m.sim_sentence(m.sim_brief(self.sim(hour_ago=1.0, day_ago=1.0))))
+
+    def read(self, old):
+        class S:
+            chain, token, at = "base", T, {"weth": "0x" + "44" * 20}
+            call = staticmethod(lambda to, data, frm=None: data[:8])
+
+            def rpc(self, method, params):
+                n = 1000000 if params[0] == "latest" else int(params[0], 16)
+                return {"number": hex(n), "timestamp": hex(n // 5)}             # 0.2 seconds a block
+
+            def run(self, blocks, at="latest"):
+                back = 1000000 - int(at, 16)
+                v = [10 ** 20, 1, 10 ** 19] if back == 0 else old[{18000: 0, 432000: 1}[back]]
+                if v is None:
+                    raise RuntimeError("no old state")
+                return [{"calls": [{"status": "0x1", "returnData": "0x" + U(x)} for x in v]}]
+        return m.pool_money_age(S(), [{"pool": POOL, "quote": "weth", "quote_usd": 3000.0}])
+
+    def test_reads_old_blocks_by_time(self):
+        self.assertEqual(self.read([[10 ** 20, 0, 0], [10 ** 20, 0, 0]]), {"hour_ago": 0.0, "day_ago": 0.0, "token_day_ago": False})
+        self.assertEqual(self.read([[10 ** 20, 1, 10 ** 19], None]), {"hour_ago": 1.0, "day_ago": None, "token_day_ago": None})
+
+    def test_node_without_old_state_is_unknown_not_new(self):
+        self.assertEqual(self.read([[0, 0, 0], [0, 0, 0]]), {"hour_ago": None, "day_ago": None, "token_day_ago": None})
+
+
 class CodeFamilyTest(unittest.TestCase):
     BODY = "6080604052" + "5b" * 200
 
