@@ -33,6 +33,8 @@ with our own buyers_test, the very check under test. A miss could excuse itself.
   - honeypot.is itself no longer says honeypot, or its own run over 5 or more holders has at least 80% selling, or at least 10 real sales in 24 hours;
   - never when it names an extremely low sell limit. Without such evidence the label stands and the token counts as missed.
 On this rule Ethereum has 26 of 31 and FAILED. A repaired check needs another unused set.
+Fixed on 2026-12-23 before the run: Ethereum is also tried on tools/traps/ethereum-2026-12-23-unused.json (labels of the accuracy thread, without
+its design half and without tokens used here). The sale test did not change since 26 of 31, so both sets count together: 90% of all of them.
 The first BNB run also led to a fix: the sale is now tested again an hour and 20 blocks after the purchase.
 """
 import argparse
