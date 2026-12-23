@@ -16,6 +16,8 @@ Both cores hold the same tools and the same payment rules, so change them togeth
 Each package names its framework in the User-Agent header (`add-langchain`, `add-crewai`, `add-python`, `add-ai-sdk`,
 `add-elizaos`). The pay server's daily client counts show which one brings traffic.
 
+Guide: [make an OpenAI agent check a token before it buys](guides/openai-agents-token-check.md).
+
 ## Install
 
 `agent-data-desk` is on [PyPI](https://pypi.org/project/agent-data-desk/): `pip install "agent-data-desk[pay]"`.
