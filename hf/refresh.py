@@ -62,12 +62,13 @@ def main():
         if "data" not in d:
             print("skip", f, "no data"); continue
         ops.append(CommitOperationAdd(f"snapshots/{f}_{today}.json", body))
-    # drop snapshots older than KEEP_DAYS to keep the repo small
+    # drop snapshots older than KEEP_DAYS to keep the repo small, and those of feeds we no longer sample
     from huggingface_hub import CommitOperationDelete
     cutoff = (datetime.date.fromisoformat(today) - datetime.timedelta(days=KEEP_DAYS)).isoformat()
     for p in api.list_repo_files(SAMPLES_REPO, repo_type="dataset"):
-        if p.startswith("snapshots/") and p[-15:-5] < cutoff:
+        if p.startswith("snapshots/") and (p[-15:-5] < cutoff or p[10:-16] not in SAMPLE_FEEDS):
             ops.append(CommitOperationDelete(p))
+            print("delete", p)
     if ops:
         api.create_commit(SAMPLES_REPO, repo_type="dataset", commit_message=f"Snapshots {today}", operations=ops)
     print("ok", today, len(ops), "sample ops")
