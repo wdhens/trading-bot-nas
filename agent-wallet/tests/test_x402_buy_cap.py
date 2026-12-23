@@ -7,8 +7,8 @@ import x402_buy as b
 class Req:
     pay_to = "0xabc"
 
-    def __init__(self, amount):
-        self.amount = amount
+    def __init__(self, amount, asset="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"):
+        self.amount, self.asset = amount, asset
 
     def get_amount(self):
         return str(self.amount)
@@ -28,6 +28,11 @@ class CapTest(unittest.TestCase):
         self.assertEqual([r.amount for r in ok], [1000000])
         self.assertEqual(self.asked, [1.0])       # the guard never saw the wrong prices, so it cannot pause on them
         self.assertIn("price above max_usd", state["why"])
+
+    def test_another_token_is_refused(self):
+        state = {"why": ""}
+        self.assertEqual(b.make_policy(b.parse_cap("1"), 5.0, state)(2, [Req(5, "0x" + "1" * 40), Req(5, "")]), [])
+        self.assertEqual((self.asked, state["why"][:16]), ([], "not USDC on Base"))
 
     def test_the_guard_still_decides_below_the_cap(self):
         b.g.check_spend = lambda to, usd, bal: (False, "payee not on allowlist")

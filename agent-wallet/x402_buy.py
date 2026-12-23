@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 import wallet_guard as g
 
 USDC_DECIMALS = 6
+USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 
 
 class _Loop:
@@ -74,7 +75,9 @@ def make_policy(cap, bal, state):
         ok_reqs = []
         for r in reqs:
             usd = int(r.get_amount()) / 10 ** USDC_DECIMALS
-            if int(r.get_amount()) > cap:      # before the guard: a wrong price is refused, it does not pause the wallet
+            if str(getattr(r, "asset", "")).lower() != USDC_BASE:      # the amounts below are read as USDC
+                ok, why = False, "not USDC on Base"
+            elif int(r.get_amount()) > cap:      # before the guard: a wrong price is refused, it does not pause the wallet
                 ok, why = False, "price above max_usd %.6f" % (cap / 10 ** USDC_DECIMALS)
             else:
                 ok, why = g.check_spend(r.pay_to, usd, bal)
