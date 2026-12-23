@@ -207,8 +207,8 @@ class Http(unittest.TestCase):
         o = m.openapi_doc()["paths"]["/v1/package-risk"]["get"]
         self.assertEqual({p["name"] for p in o["parameters"]}, {"ecosystem", "name", "version"})
         self.assertIn("queryParams", m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["info"]["input"])
-        self.assertEqual({p["name"] for p in m.openapi_doc()["paths"]["/v1/defi"]["get"]["parameters"]},
-                         {"protocol", "chain"})  # optional params since 3.23
+        self.assertEqual({p["name"] for p in m.openapi_doc()["paths"]["/v1/stablecoins"]["get"]["parameters"]},
+                         {"coin", "chain"})  # optional params since 3.23
         sch = m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["schema"]
         self.assertIn("queryParams", sch["properties"]["input"]["properties"])
         self.assertNotIn("queryParams", m.BAZAAR_SCHEMA["properties"]["input"]["properties"])
@@ -310,7 +310,7 @@ class DependencyRisk(unittest.TestCase):
         self.assertIn("CC0", pb["licence"])
         self.assertIn("CC BY 4.0", pb["licence"])
         self.assertEqual(m._provenance_block("nl_energy")["licence"], "CC BY 4.0")
-        self.assertIn("check upstream", m._provenance_block("defi_tvl")["licence"])
+        self.assertIn("check upstream", m._provenance_block("lighter_markets")["licence"])
 
     def test_http_free_400_and_402(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)

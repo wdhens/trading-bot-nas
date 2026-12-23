@@ -2,7 +2,7 @@
 
 ## agent-data-desk
 
-Teaches a coding agent how to discover and pay for the Agent Data Desk x402 data feeds (DeFi and crypto state, Dutch and EU power prices, security advisories).
+Teaches a coding agent how to discover and pay for the Agent Data Desk x402 data feeds (token red-flag checks).
 
 Install with the open skills installer:
 

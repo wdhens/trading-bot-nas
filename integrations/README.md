@@ -1,6 +1,6 @@
 # Agent Data Desk in agent frameworks
 
-Ready-made tools that let an AI agent buy answers from the [data feeds](https://strawberryking.synology.me/v1/feeds).
+Ready-made tools that let an AI agent check a token for red flags before it buys, and pay per check.
 
 | Framework | Package |
 |---|---|
@@ -18,16 +18,8 @@ Each package names its framework in the User-Agent header (`add-langchain`, `add
 
 ## See an example first
 
-Six answers, each $0.005 per call. The examples are free and open in a browser.
-
-| Question | Example |
-|---|---|
-| How is DeFi's total value moving, and where to? | [defi](https://strawberryking.synology.me/v1/defi/preview?src=a) |
-| Which events can move crypto soon? | [event-risk](https://strawberryking.synology.me/v1/event-risk/preview?src=a) |
-| Is gas cheap or expensive now? | [gas-pulse](https://strawberryking.synology.me/v1/gas-pulse/preview?src=a) |
-| What does power cost in the Netherlands today? | [nl-today](https://strawberryking.synology.me/v1/nl-today/preview?src=a) |
-| Is the crypto market rising broadly? | [signal](https://strawberryking.synology.me/v1/signal/preview?src=a) |
-| Does this token have red flags? | [token-check](https://strawberryking.synology.me/v1/token-check/preview?src=a) |
+[An example answer of the token check](https://strawberryking.synology.me/v1/token-check/preview?src=a) opens in a browser
+for free. A check of your own token costs $0.005.
 
 Guide: [make an OpenAI agent check a token before it buys](guides/openai-agents-token-check.md).
 

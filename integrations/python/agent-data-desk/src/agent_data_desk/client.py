@@ -19,7 +19,7 @@ from typing import Any, Mapping
 
 import requests
 
-__version__ = "0.1.2"
+__version__ = "0.1.6"
 
 BASE_URL = "https://strawberryking.synology.me"
 NETWORK = "eip155:8453"
@@ -106,8 +106,8 @@ class DataDeskClient:
     def changed(self, path: str, since: int) -> dict[str, Any]:
         """Check for free whether a market signal changed since ``since`` (unix seconds). Never pays.
 
-        ``changed`` is True, False, or None when the server does not know. Covers /v1/regime, /v1/signal,
-        /v1/crowding and /v1/funding without parameters.
+        ``changed`` is True, False, or None when the server does not know. Covers /v1/regime and
+        /v1/signal without parameters.
         """
         response = self._send("/v1/changed", {"feed": path, "since": str(int(since))}, {})
         if response.status_code == 404:

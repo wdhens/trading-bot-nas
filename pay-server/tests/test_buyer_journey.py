@@ -47,40 +47,41 @@ class Journey(unittest.TestCase):
 
     def test_link_trial_keeps_params_and_quota(self):
         for i in range(5):
-            st, _, body = self.get("/v1/signal?coin=ETH&trial=1")
+            st, _, body = self.get("/v1/lighter-markets?coin=ETH&trial=1")
             self.assertEqual(st, 200)
         d = json.loads(body)
         self.assertEqual((d["data"]["params"], d["trial"]["free_answers_left"], d["meta"]["billable"]), ({"coin": "ETH"}, 0, False))
-        st, _, body = self.get("/v1/signal?coin=ETH&trial=1")
+        st, _, body = self.get("/v1/lighter-markets?coin=ETH&trial=1")
         self.assertEqual(st, 402)
         self.assertTrue(json.loads(body)["error"].startswith("Free trial used up"))
         self.assertEqual((self.today()["free_answer"], self.today()["free_used_up"]), (1, 1))
 
     def test_no_link_trial_for_bots_head_or_excluded_feeds(self):
-        self.assertEqual(self.get("/v1/signal?trial=1", {"User-Agent": "GPTBot"})[0], 402)
-        self.assertEqual(self.get("/v1/signal?trial=1", UA, "HEAD")[0], 402)
-        self.assertEqual(self.get("/v1/signal?trial=0")[0], 402)
+        self.assertEqual(self.get("/v1/lighter-markets?trial=1", {"User-Agent": "GPTBot"})[0], 402)
+        self.assertEqual(self.get("/v1/lighter-markets?trial=1", UA, "HEAD")[0], 402)
+        self.assertEqual(self.get("/v1/lighter-markets?trial=0")[0], 402)
         for p in ("/v1/pass", "/v1/credit", "/v1/discoverability-checklist", "/v1/token-track"):
             self.assertEqual(self.get(p + "?trial=1")[0], 402, p)
 
     def test_402_starts_with_the_free_link(self):
-        st, _, body = self.get("/v1/regime")
+        st, _, body = self.get("/v1/lighter-depth")
         d = json.loads(body)
         self.assertEqual((st, list(d)[:3]), (402, ["x402Version", "error", "info"]))
-        self.assertIn("https://x.test/v1/regime?trial=1", d["error"])
+        self.assertIn("https://x.test/v1/lighter-depth?trial=1", d["error"])
         self.assertEqual(d["accepts"][0]["payTo"], m.PAY_TO)
         self.assertTrue(d["extensions"]["bazaar"])
 
     def test_every_trial_link_is_accepted(self):
         for f in m.FEEDS:
-            if f.get("no_trial") or f["key"] in m.NO_TOKEN_KEYS:
+            if m.stop_reason(f["path"]) or f.get("no_trial") or f["key"] in m.NO_TOKEN_KEYS:
                 continue
             with self.subTest(f["path"]), mock.patch.object(m, "trial_take", return_value=(True, 4, "")):
                 self.assertEqual(self.get(m.trial_link(f)[len("https://x.test"):])[0], 200)
 
     def test_related_url_carries_the_coin_and_is_valid(self):
-        rows = {r["path"]: r for r in m.related_feeds("/v1/regime", params={"coin": "ETH"})}
-        self.assertEqual(rows["/v1/signal"]["url"], "https://x.test/v1/signal?coin=ETH")
+        rows = {r["path"]: r for r in m.related_feeds("/v1/lighter-markets", params={"coin": "ETH"})}
+        self.assertEqual(rows["/v1/lighter-depth"]["url"], "https://x.test/v1/lighter-depth?coin=ETH")
+        self.assertFalse([p for p in rows if m.stop_reason(p, {"coin": "ETH"})])
         for f in m.FEEDS:
             for r in m.related_feeds(f["path"], params=f.get("params")):
                 if "url" in r:
@@ -112,6 +113,32 @@ class Journey(unittest.TestCase):
         with mock.patch.dict(m._SALES, {"ext_log": log}):
             b = json.loads(self.get("/v1/stats")[2])["buyer_journey"]["buyers_last_30_days"]
         self.assertEqual((b["paid_once_or_more"], b["came_back_another_day"], b["heavy"]), (1, 0, 0))
+
+    def test_refused_payments_are_counted_by_reason(self):
+        pay = lambda acc: dict(UA, **{"PAYMENT-SIGNATURE": m._b64json({"x402Version": 2, "accepted": acc, "payload": {}})})
+        self.assertEqual(self.get("/v1/lighter-markets", pay({"scheme": "exact", "network": "eip155:1"}))[0], 402)
+        good = m.payment_required_v2(m.FEEDS_BY_PATH["/v1/lighter-markets"], "x")["accepts"][0]
+        for why in ("insufficient_funds", "invalid_exact_evm_payload_signature"):
+            with mock.patch.object(m, "verify_payment", lambda *a, w=why: (False, w)):
+                self.assertEqual(self.get("/v1/lighter-markets", pay(good))[0], 402)
+        self.assertEqual(m.refused_reason("Facilitator error: network is unreachable"), "pay_refused_other")
+        t = self.today()
+        self.assertEqual([t[k] for k in ("pay_refused", "pay_refused_terms", "pay_refused_funds", "pay_refused_other")], [1, 1, 1, 1])
+        self.assertEqual((t["asked_price"], t["same_price_again"]), (1, 1))
+
+    def test_price_check_without_payment_is_not_a_refusal(self):
+        self.get("/v1/lighter-markets")
+        t = self.today()
+        self.assertEqual((t["asked_price"], t["same_price_again"], t["pay_refused"]), (1, 0, 0))
+
+    def test_new_catalogue_checkers_left_out(self):
+        for ua in ("verified-catalog-spotcheck/1", "genesis-live-demand-radar/1"):
+            m.record_looker("/v1/signal", ua, "4.4.4.4")
+        self.assertEqual(self.today()["asked_price"], 0)
+
+    def test_connector_page_has_poke_link(self):
+        self.assertIn("https://poke.com/integrations/new?name=European+Power+Prices&amp;url=https%3A%2F%2Fx.test%2Fmcp%2Fenergy",
+                      m.connector_page("energy"))
 
 
 if __name__ == "__main__":

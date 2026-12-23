@@ -80,7 +80,7 @@ class LedgerTests(unittest.TestCase):
         m._SALES.update({"count": 0, "usdc": 0.0, "by_path": {}, "last_ts": None, "ext_count": 0, "ext_usdc": 0.0,
                          "payers": {}, "self_count": 0, "self_usdc": 0.0, "daily": {}, "unk_count": 0,
                          "unk_usdc": 0.0, "quotes_daily": {}, "ext_by_client": {}})
-        self.feed = m.FEEDS_BY_PATH["/v1/signal"]
+        self.feed = m.FEEDS_BY_PATH["/v1/lighter-markets"]
         self._self, self._from = set(m.SELF_WALLETS), m.OUTSIDE_FROM
 
     def tearDown(self):
@@ -182,11 +182,8 @@ class CatalogTests(unittest.TestCase):
             self.assertGreater(int(f["price"]), 0)
         self.assertLessEqual(len(m.FEEDS) + 8, m.CACHE_MAX_ENTRIES)
 
-    def test_crowding_wording(self):
-        self.assertIn("not a backtested signal", m.FEEDS_BY_PATH["/v1/crowding"]["description"])
-
     def test_new_feeds_present(self):
-        self.assertIn("/v1/crowding", m.FEEDS_BY_PATH)
+        self.assertNotIn("/v1/crowding", m.FEEDS_BY_PATH)     # 3.123.0: off sale, see test_off_sale.py
         self.assertIn("/v1/lighter-depth", m.FEEDS_BY_PATH)
 
     def test_payto_unchanged(self):
@@ -236,8 +233,8 @@ class DefiTests(unittest.TestCase):
         self.assertAlmostEqual(t["change_7d_pct"], 10.0)
         self.assertIsNone(m.defi_total_changes([])["change_7d_pct"])
 
-    def test_defi_listed_first(self):
-        self.assertEqual(m.FEEDS[0]["path"], "/v1/defi")
+    def test_first_feed_has_a_price(self):      # the updater asks the first listed feed for its price
+        self.assertIsNone(m.stop_reason(m.FEEDS[0]["path"]))
         self.assertLessEqual(len(m.FEEDS[0]["description"]), 500)
 
 
@@ -396,8 +393,8 @@ class McpTests(unittest.TestCase):
         c = m.a2a_agent_card()
         self.assertEqual(len(c["skills"]), len(m.FEEDS)); self.assertEqual(c["protocolVersion"], "0.3.0")
         self.assertTrue(m.skill_md().startswith("---\nname: agent-data-desk"))
-        rel = m.related_feeds("/v1/regime")
-        self.assertTrue(rel and all(r["path"] != "/v1/regime" for r in rel))
+        rel = m.related_feeds("/v1/fear-greed")
+        self.assertTrue(rel and all(r["path"] != "/v1/fear-greed" for r in rel))
 
 
 class GiveToGetTests(unittest.TestCase):
@@ -452,7 +449,7 @@ class OwnDiscoverabilityTests(unittest.TestCase):
             info = m.resource_info(f)
             self.assertLessEqual(len(info["serviceName"]), 32, f["path"])
             self.assertLessEqual(len(info["tags"]), 5)
-        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/funding"])["serviceName"], "Crypto Funding Rate")
+        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/lighter-funding"])["serviceName"], "Funding Rates Compared")
         self.assertIn("our_numbers", m.build_discoverability())
         self.assertIn("Base URL:", m.llms_txt())
         self.assertIn("electricity", m.llms_txt().split("\n")[2])
@@ -467,7 +464,7 @@ class YieldsParamTests(unittest.TestCase):
         self.assertIsNone(v({"chain": ["solana"], "protocol": ["aave"]})[0])
         self.assertEqual(v({"pool": ["eth-usdc"]})[0], {"pool": "ETH-USDC"})
         self.assertIsNone(v({"pool": ["x"]})[0])
-        self.assertEqual(m.yields_price({}), "5000")
+        self.assertEqual(m.yields_price({}), "10000")
         self.assertEqual(m.yields_price({"protocol": "aave", "chain": "base", "asset": "USDC"}), "10000")
         self.assertEqual(m.yields_price({"pool": "ETH-USDC"}), "20000")
 
@@ -918,8 +915,8 @@ class FeedTapeTests(unittest.TestCase):
         self.assertEqual(m.feedtape_days(self.tmp), ["2026-12-12"])
 
     def test_as_of_validate(self):
-        self.assertEqual(m.validate_as_of_params({"source": ["feedtape"], "at": ["2026-12-10T12:00Z"]})[0],
-                         {"source": "feedtape", "at": "2026-12-10T12:00:00Z"})
+        self.assertEqual(m.validate_as_of_params({"source": ["ecb-fx"], "at": ["2026-12-10T12:00Z"]})[0],
+                         {"source": "ecb-fx", "at": "2026-12-10T12:00:00Z"})
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
@@ -1218,7 +1215,7 @@ class BriefTests(unittest.TestCase):
 
     def test_compose_and_drop_stale(self):
         fresh = {"regime": {"decision": {"label": "risk_on", "confidence": 0.7, "reason": "r"}},
-                 "market_signal": {"assets": {"BTC": {"usd": 1.0, "change_24h_pct": 2.0}}, "breadth": {"up_24h": 5}},
+                 "lighter_markets": {"all": [{"symbol": "BTC", "mark_price": 1.0, "change_24h_pct": 2.0}]},
                  "fear_greed": {"value": 40, "classification": "Fear", "avg_7d": 38}}
         orig = m._cached
         def fake(key, ttl, fn):
@@ -1236,7 +1233,8 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(d["components"]["regime"]["source_feed"], "/v1/regime")
         self.assertIn("gas_pulse", d["dropped"])
         self.assertIn("stale", d["dropped"]["gas_pulse"])
-        self.assertIn("defi_tvl", d["dropped"])
+        self.assertIn("stablecoins", d["dropped"])
+        self.assertEqual(d["components"]["lighter_markets"]["value"]["BTC"]["usd"], 1.0)
         self.assertTrue(d["headline"].startswith("Regime risk_on"))
 
     def test_listed_and_priced(self):
@@ -1373,12 +1371,12 @@ class FeedCardTests(unittest.TestCase):
     def test_card(self):
         cy = {"checks": {"btc_price": {"match_rate": 1.0, "days": 22, "verified": True},
                          "eth_price": {"match_rate": 0.9, "days": 3, "verified": False}}}
-        c = m.feed_card("market_signal", cy, "2026-12-13")
-        self.assertIn("CoinGecko", c["sources"][0])
+        c = m.feed_card("brief", cy, "2026-12-13")
+        self.assertIn("our own feeds", c["sources"][0])
         self.assertTrue(c["canary"]["btc_price"]["verified"])
-        self.assertEqual(c["history"][0]["from"], "2026-12-13")
+        self.assertNotIn("history", c)                        # 3.123.0: the feed tape is not for sale
         self.assertNotIn("canary", m.feed_card("fx", cy, None))
-        self.assertIn("DefiLlama", " ".join(m.feed_card("defi_tvl")["sources"]))
+        self.assertNotIn("DefiLlama", json.dumps([m.feed_card(k) for k in m.FEEDS_BY_KEY]))
 
     def test_feeds_listing_has_cards(self):
         rows = m._feeds_with_cards()
@@ -2398,10 +2396,10 @@ class BazaarFilesTests(unittest.TestCase):
 
 class AlertPresetTests(unittest.TestCase):
     def test_preset_expands_and_changed_op(self):
-        spec, err = m.alert_validate({"preset": "defi_regime_change"})
+        spec, err = m.alert_validate({"preset": "stablecoin_depeg"})
         self.assertEqual(err, "")
         self.assertEqual((spec["feed"], spec["field"], spec["op"], spec["preset"]),
-                         ("/v1/defi", "total.regime", "changed", "defi_regime_change"))
+                         ("/v1/stablecoins", "depeg_alerts.#", ">", "stablecoin_depeg"))
         spec, err = m.alert_validate({"preset": "eth_gas_below", "value": 0.2})
         self.assertEqual(spec["value"], 0.2)
         self.assertIn("Unknown preset", m.alert_validate({"preset": "nope"})[1])
@@ -2450,7 +2448,7 @@ class FirstCallTests(unittest.TestCase):
         self.assertEqual(m.first_call_eligible(f, None), int(f["price"]) > int(m.FIRST_CALL_PRICE))
         y = dict(m.FEEDS_BY_PATH["/v1/yields"])
         self.assertFalse(m.first_call_eligible(y, {"protocol": "aave", "chain": "base"}))
-        self.assertFalse(m.first_call_eligible(dict(m.FEEDS_BY_PATH["/v1/defi"]), None))
+        self.assertFalse(m.first_call_eligible(dict(m.FEEDS_BY_PATH["/v1/regime"]), None))
         self.assertGreaterEqual(int(m.FIRST_CALL_PRICE), int(m.COST_MARGIN * m.FACILITATOR_FEE_USD * 1e6))
 
     def test_mark_and_used(self):
@@ -2546,13 +2544,14 @@ class RegimeDepegTests(unittest.TestCase):
         self.assertEqual(out["decision"]["label"], "liquidity_stress")
 
     def test_best_sellers_point_at_each_other(self):
-        self.assertEqual([r["path"] for r in m.related_feeds("/v1/signal")][:2], ["/v1/regime", "/v1/defi"])
-        self.assertEqual(m.related_feeds("/v1/defi")[0]["path"], "/v1/regime")
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-funding", "/v1/lighter-depth"])
+        for p in m.FEEDS_BY_PATH:       # never point at a feed that has stopped
+            self.assertFalse([r for r in m.related_feeds(p) + m.related_routes(p) if m.stop_reason(r["path"])], p)
 
 
 class FeedbackPromptTests(unittest.TestCase):
     def test_paid_answer_invites_free_feedback(self):
-        ex = m.answer_extras(m.FEEDS_BY_PATH["/v1/defi"])
+        ex = m.answer_extras(m.FEEDS_BY_PATH["/v1/fx"])
         self.assertEqual(ex["feedback"]["url"].rsplit("/", 1)[-1], "requests")
-        self.assertEqual(ex["feedback"]["body"]["feed"], "/v1/defi")
+        self.assertEqual(ex["feedback"]["body"]["feed"], "/v1/fx")
         self.assertTrue(ex["feedback"]["free"])

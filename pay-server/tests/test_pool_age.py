@@ -69,7 +69,7 @@ class Decision(unittest.TestCase):
 class Stored(unittest.TestCase):
     def test_clean_answers_from_before_this_check_are_dropped(self):
         row = lambda d, **k: dict({"subject": "token", "decision": d, "ts": 1}, **k)  # noqa: E731
-        old = {"a": row(CLEAN), "b": row(CLEAN, pool_money="older"), "c": row("CAUTION"), "d": dict(row(CLEAN), subject="pool")}
+        old = {"a": row(CLEAN), "b": row(CLEAN, pool_money="older"), "c": row("CAUTION"), "d": dict(row(CLEAN), subject="pool", prices=S.CHECKER_PRICES)}
         state = {"loaded": False, "results": {}}
         with mock.patch.object(S, "_CHECKER_STATE", state), mock.patch.object(S, "_load_json", return_value={"results": old}), \
                 mock.patch.object(S, "census_results", return_value={}):
