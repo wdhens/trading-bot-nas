@@ -41,7 +41,7 @@ class TokenDims(unittest.TestCase):
         self.assertEqual(dims(["can_change_fees"], ("USDC", A), OKRES)["decision"], "CAUTION")
 
     def test_unlisted_rules(self):
-        deep = {"depth_usd": 500000}
+        deep = {"depth_usd": 500000, "money_age": {"hour_ago": 1.0}}
         self.assertEqual(dims(["can_change_fees", "can_limit_tx"], liq=deep)["decision"], "AVOID")
         self.assertEqual(dims(["trading_switch", "active_owner"], liq=deep)["decision"], "AVOID")
         self.assertEqual(dims(["can_change_fees"], liq=deep)["decision"], "CAUTION")
