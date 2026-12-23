@@ -42,6 +42,11 @@ class Decision(unittest.TestCase):
             self.assertEqual(d["decision"], "CAUTION")
             self.assertEqual(d["factors"]["pool_money_newer_than"], "1 hour")
 
+    def test_bnb_is_measured_too(self):
+        d = evm("bnb", AGE(0.0, 0.0, False))
+        self.assertEqual(d["decision"], "AVOID")
+        self.assertIn("307 were emptied", d["reason"])
+
     def test_under_a_day_is_a_caution(self):
         self.assertEqual(evm("base", AGE(0.9, 0.0, True))["decision"], "CAUTION")
 
@@ -127,6 +132,21 @@ class Readers(unittest.TestCase):
         with mock.patch.object(S, "_sol_rpc", side_effect=rpc(600)), mock.patch.object(S, "_rpc", return_value=[{"signature": "long ago"}]):
             self.assertEqual(S.alt_pool_age("solana", "pool")["hour_ago"], 1.0)
         S._SOL_MARK.clear()
+
+    def test_ton_and_tron(self):
+        for age, want in ((600, (0.0, 0.0)), (7200, (1.0, 0.0)), (90000, (1.0, 1.0))):
+            def ton(url, body=None):
+                end = int(url.split("end_utime=")[1].split("&")[0])
+                return {"transactions": [{"now": 1}] if end > time.time() - age else []}
+
+            def tron(path, body):
+                return {"trx_hash": "ab"} if path.endswith("getcontract") else {"blockTimeStamp": (time.time() - age) * 1000}
+            with mock.patch.object(S, "_ton_get", side_effect=ton), mock.patch.object(S, "_tron_post", side_effect=tron):
+                for chain in ("ton", "tron"):
+                    a = S.alt_pool_age(chain, "0xpool")
+                    self.assertEqual((a["hour_ago"], a["day_ago"]), want)
+        with mock.patch.object(S, "_tron_post", return_value={}):
+            self.assertIsNone(S.alt_pool_age("tron", "0xpool"))
 
     def test_sui(self):
         for age, want in ((600, (0.0, 0.0)), (7200, (1.0, 0.0)), (90000, (1.0, 1.0))):

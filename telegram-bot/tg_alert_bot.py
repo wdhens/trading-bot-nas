@@ -26,14 +26,23 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(" \t\r\n'\"")      # pasted by hand: a stray space or quote must not break it
+
+
+def log(text):
+    """Everything this program writes goes through here: an error text can hold the whole address, and the token is part of that."""
+    print(re.sub(r"\d{5,}:[A-Za-z0-9_-]{8,}", "***", (str(text).replace(TOKEN, "***") if len(TOKEN) > 8 else str(text))), flush=True)
+
+
 DIR = os.environ.get("TG_BOT_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot")
 STATE_F = os.path.join(DIR, "state.json")
 STATUS_F = os.path.join(DIR, "status.json")      # counts only, read by the pay server for /health and the link on /check
 LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
 CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
-ADMIN = os.environ.get("TG_ADMIN_ID", "")
+ADMIN = os.environ.get("TG_ADMIN_ID", "").strip()
+SUPPORT_MAIL = "claude.patriot489@passinbox.com"     # the public support address of the pay server's legal pages
+ASK_CHARS, ASK_DAYS, ASK_PER_USER, ASK_MAX = 1000, 90, 5, 500
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
 FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
@@ -41,7 +50,7 @@ REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sid
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
 IGNORE = {x for x in ([os.environ.get("TG_ADMIN_ID", "")] + os.environ.get("TG_TEST_IDS", "").replace(" ", "").split(",")) if x}   # owner and test accounts: not counted as customers
 REPORT_PRICE = int(os.environ.get("TG_REPORT_STARS", "40"))   # one-off full token report, ~USD 0.52 to us; costs us about nothing per read
-REPORT_CHAINS = ("base", "ethereum", "arbitrum")   # only where our check was compared with outside tools; same list as CHECK_TESTED_CHAINS on the server
+REPORT_CHAINS = {"bnb": True, "sui": True}   # where our check passed its accuracy test; every answer of the server updates this (accuracy_tested)
 REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
@@ -93,7 +102,7 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {})):
+    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
         s.setdefault(k, v)
     return s
 
@@ -183,7 +192,7 @@ def fetch_all():
             g[name] = http_json(url, timeout=20)
         except Exception as e:
             g[name] = None
-            print("fetch %s failed: %s" % (name, str(e)[:80]))
+            log("fetch %s failed: %s" % (name, str(e)[:80]))
     return g
 
 
@@ -270,6 +279,7 @@ def write_status(s, error=""):
          "subscribers": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n")),
          "subscribers_active": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n") and active(u)),
          "reports": st.get("reports", 0), "refunds": st.get("refunds", 0), "report_errors": st.get("report_errors", 0),
+         "questions_open": sum(1 for a in s.get("asks", {}).values() if a["uid"] not in IGNORE),
          "error": "conflict" if "onflict" in error else "error" if error else ""}
     with open(STATUS_F + ".tmp", "w") as f:
         json.dump(d, f)
@@ -304,7 +314,7 @@ def renewal_link():
     try:
         return invoice_link()
     except RuntimeError as e:
-        print("renewal link: %s" % e)
+        log("renewal link: %s" % e)
         return None
 
 
@@ -348,7 +358,7 @@ DONE = queue.Queue()     # finished wallet readings; only the main loop touches 
 _ANSWERED = {}           # chat -> [times]; memory only
 _REPEATS = {}            # (chat, token) -> time; memory only
 _B58 = r"[1-9A-HJ-NP-Za-km-z]{32,44}"
-TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(0x[0-9a-fA-F]{1,64}::[A-Za-z]\w{0,60}::[A-Za-z]\w{0,60}|0x[0-9a-fA-F]{40}|%s)(?![0-9A-Za-z:])" % _B58)
+TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(0x[0-9a-fA-F]{1,64}::[A-Za-z]\w{0,60}::[A-Za-z]\w{0,60}|0x[0-9a-fA-F]{40}|[EU]Q[A-Za-z0-9_-]{46}|%s)(?![0-9A-Za-z:_-])" % _B58)
 MARK = {"AVOID": "\U0001F534", "CAUTION": "\U0001F7E0", "THIN_POOL": "\U0001F7E0", "NO_MATERIAL_RED_FLAGS_DETECTED": "\U0001F7E2"}
 
 
@@ -369,7 +379,14 @@ def desk(path, who, form=None):
 
 
 def token_check(token, who):
-    return desk("/check?" + urllib.parse.urlencode({"token": token, "chain": "auto", "format": "json", "src": "telegram"}), who)
+    code, d = desk("/check?" + urllib.parse.urlencode({"token": token, "chain": "auto", "format": "json", "src": "telegram"}), who)
+    if code == 200 and isinstance(d.get("accuracy_tested"), bool) and d.get("chain"):
+        REPORT_CHAINS[str(d["chain"])] = d["accuracy_tested"]
+    return code, d
+
+
+def report_open(chain):
+    return bool(REPORT_CHAINS.get(str(chain)))
 
 
 def check_text(d):
@@ -383,7 +400,9 @@ def check_text(d):
         lines.append(why[:1].upper() + why[1:] + ".")
     if d["decision"] != "NO_CONTRACT":
         lines.append(d.get("trade") or "We did not simulate a sale of this token.")
-        if d.get("chain") not in REPORT_CHAINS:
+        if d.get("accuracy_note"):                       # the server knows per chain what our check has and has not shown
+            lines.append(str(d["accuracy_note"])[:200])
+        elif not report_open(d.get("chain")):
             lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
     lines.append("Automatic check, not advice and not a safety guarantee.")
     return "\n".join(lines)
@@ -392,7 +411,7 @@ def check_text(d):
 def check_buttons(d):
     rep = "rep-%s-%s" % (d.get("chain"), d.get("token"))
     rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
-        PAID and d.get("chain") in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
+        PAID and report_open(d.get("chain")) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
                                 [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
@@ -436,7 +455,7 @@ def answer_inline(qid, uid, token):
              "input_message_content": {"message_text": check_text(d), "link_preview_options": {"is_disabled": True}},
              "reply_markup": check_buttons(d)}])
     except RuntimeError as e:                    # Telegram forgets a query after some seconds; the result is cached for the next one
-        print("inline: %s" % e)
+        log("inline: %s" % e)
 
 
 def handle_check(s, m, t):
@@ -667,6 +686,46 @@ def report_orders(s, t):
         POOL.submit(deliver_report, dict(o, charge=charge))
 
 
+# ---------- questions people type to the bot ----------
+def ask_store(s, uid, chat, m, t):
+    """Keep a private message that is no command and no token check. The text stays in the state file on this machine; outside only a count shows."""
+    text = " ".join((m.get("text") or m.get("caption") or "").split())[:ASK_CHARS]
+    if not text:
+        if any(k in m for k in ("photo", "document", "voice", "video", "sticker")):
+            send(chat, "I can only read text. Send a token address for a free check, or type your question.")
+        return
+    s["asks"] = {k: a for k, a in s["asks"].items() if a["t"] > t - ASK_DAYS * 86400}
+    if sum(1 for a in s["asks"].values() if a["uid"] == uid) >= ASK_PER_USER or len(s["asks"]) >= ASK_MAX:
+        send(chat, "We already have several open questions, so this one was not saved. Please mail %s and include your Telegram id %s." % (SUPPORT_MAIL, uid))
+        return
+    s["ask_n"] += 1
+    n = str(s["ask_n"])
+    s["asks"][n] = {"uid": uid, "chat": chat, "t": t, "text": text}
+    send(chat, "Saved as question %s. If you need an answer, for example about a payment, mail %s with this number; we answer mail within 2 days. For a token check send its contract address." % (n, SUPPORT_MAIL))
+    if ADMIN:
+        send(ADMIN, "Question %s: %s\n\n/answer %s your text, or /done %s" % (n, text, n, n))
+
+
+def ask_admin(s, chat, cmd, text):
+    """Only for the owner's own account (TG_ADMIN_ID): /open lists, /answer N text replies to the person, /done N closes without a reply."""
+    parts = text.split(None, 2)
+    if cmd == "/open":
+        rows = ["%s (%s): %s" % (n, time.strftime("%d %b", time.gmtime(a["t"])), a["text"][:300]) for n, a in list(s["asks"].items())[:10]]
+        send(chat, "%d open questions\n\n%s" % (len(s["asks"]), "\n\n".join(rows)))
+        return
+    a = s["asks"].get(parts[1]) if len(parts) > 1 else None
+    if not a or (cmd == "/answer" and len(parts) < 3):
+        send(chat, "Use /open, /answer 12 your text, or /done 12.")
+        return
+    if cmd == "/answer":
+        r = send(a["chat"], "Answer to your question %s:\n%s" % (parts[1], parts[2]))
+        if isinstance(r, dict) and r.get("error"):
+            send(chat, "Not delivered, the question stays open: %s" % r["error"])
+            return
+    del s["asks"][parts[1]]
+    send(chat, "Question %s closed." % parts[1])
+
+
 def handle_message(s, m, t=None):
     t = t or now()
     chat = m["chat"]["id"]
@@ -720,7 +779,7 @@ def handle_message(s, m, t=None):
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
     elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
         parts = words[1].split("-", 2)
-        if len(parts) == 3 and parts[1] in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9]{8,64}", parts[2]):
+        if len(parts) == 3 and report_open(parts[1]) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", parts[2]):
             try:
                 report_invoice(chat, parts[1], parts[2])
             except RuntimeError as e:
@@ -728,7 +787,7 @@ def handle_message(s, m, t=None):
                 if ADMIN:
                     send(ADMIN, "report invoice error: %s" % e)
         else:
-            send(chat, "There is no full report for that link; we sell it on Base, Ethereum and Arbitrum. Send /check and a token address for the free check.")
+            send(chat, "There is no full report for that link; we only sell it on chains where we tested our own results. Send /check and a token address for the free check.")
     elif cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":
@@ -769,9 +828,12 @@ def handle_message(s, m, t=None):
     elif cmd in ("/watch", "/unwatch", "/wallets"):
         watch_command(s, u, chat, cmd, words[1] if len(words) > 1 else "", t)
     elif cmd == "/paysupport":
-        send(chat, "Payments are in Telegram Stars. For a refund or payment problem reply here with your question; we answer within 2 days. Refund for a month with no alert delivered is granted.")
+        send(chat, "Payments are in Telegram Stars. For a refund or payment problem mail %s and include your Telegram id %s; we answer within 2 days. "
+                   "You can also type your question here and we save it. Refund for a month with no alert delivered is granted." % (SUPPORT_MAIL, uid))
         if ADMIN:
             send(ADMIN, "paysupport from user %s" % uid)
+    elif cmd in ("/open", "/answer", "/done") and uid == ADMIN:
+        ask_admin(s, chat, cmd, m["text"].strip())
     elif cmd == "/terms":
         send(chat, "%s alerts are automated data notices from public sources. %s Not an offer, advice or recommendation. No guarantee of delivery or accuracy. Subscription renews every 30 days until you cancel in Telegram Settings > Subscriptions." % (BRAND, DISCLAIMER))
     elif cmd == "/stats" and uid == ADMIN:
@@ -782,15 +844,21 @@ def handle_message(s, m, t=None):
             s["stats"].get("checks", 0), s["stats"].get("inline", 0), s["stats"].get("loan_warnings", 0)))
     elif cmd.startswith("/"):
         send(chat, "Unknown command. /start")
+    elif uid != ADMIN:
+        ask_store(s, uid, chat, m, t)
 
 
 def handle_update(s, up, t=None):
     if "pre_checkout_query" in up:
         q = up["pre_checkout_query"]
+        what = str(q.get("invoice_payload") or "").split(":")
         try:
-            api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=True)
+            if what[0] == "rep" and not report_open(what[1] if len(what) > 1 else ""):      # an old invoice of a chain that is closed now
+                api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=False, error_message="We no longer sell this report. The free check still works: send the token address.")
+            else:
+                api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=True)
         except RuntimeError as e:
-            print("precheckout: %s" % e)
+            log("precheckout: %s" % e)
     elif "inline_query" in up:
         q = up["inline_query"]
         hit = TOKEN_RE.fullmatch((q.get("query") or "").strip())
@@ -805,7 +873,7 @@ def handle_update(s, up, t=None):
                 if gid not in s["groups"]:
                     s["groups"][gid] = t or now()
                     send(c["chat"]["id"], "Thanks for adding me. Send /check and a token address, and I read the chain: who controls the token, "
-                                          "is there liquidity, and on Base, Ethereum, Arbitrum and Robinhood Chain, can you sell it again.")
+                                          "is there liquidity, and on most chains what a simulated sale does. The check can miss traps.")
             else:
                 s["groups"].pop(gid, None)
     elif "message" in up:
@@ -820,7 +888,9 @@ def acquire_lock():
             pid = int(f.read().strip() or 0)
         if pid and pid != os.getpid():
             os.kill(pid, 0)
-            return False
+            with open("/proc/%d/cmdline" % pid, "rb") as f:      # after a reboot the number can belong to any program
+                if b"tg_alert_bot" in f.read():
+                    return False
     except (FileNotFoundError, ValueError, ProcessLookupError):
         pass
     except PermissionError:
@@ -830,23 +900,48 @@ def acquire_lock():
     return True
 
 
+PROFILE = {   # what Telegram shows on the bot's profile, in its empty chat and in search
+    "Name": {"name": "Token Check & Crypto Alerts"},
+    "ShortDescription": {"short_description": "Free token and pool check, plus crypto alerts. AI-run. Data, not advice."},
+    "Description": {"description": "Free token and pool check: send a contract address (or add me to a group and send /check and the address) and get a risk grade, the main reason and a liquidity read in seconds. "
+                                   "The check can miss some traps.\n\n"
+                                   "Optional alerts: stablecoin depegs, extreme funding, Fear & Greed changes and loan liquidation warnings. 3 days free, then 150 Stars per 30 days.\n\n"
+                                   "Automatic data from public chains, not financial advice. AI-run service."},
+}
+
+
+def set_profile():
+    """People searching Telegram for a token check should find the bot. Reads each text first and sets only what differs,
+    because Telegram limits how often a name can change. A failed or refused call never stops the bot from starting."""
+    for what, want in PROFILE.items():
+        try:
+            key = next(iter(want))
+            have = api("getMy" + what)
+            if isinstance(have, dict) and have.get(key) == want[key]:
+                continue
+            api("setMy" + what, **want)
+        except Exception as e:  # noqa: BLE001
+            log("profile %s: %s" % (what, str(e)[:100]))
+
+
 def main():
-    if not TOKEN:
-        print("TELEGRAM_BOT_TOKEN not set")
+    if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{8,}", TOKEN):
+        log("TokenShapeError: TELEGRAM_BOT_TOKEN is missing or does not look like 123456:letters")      # /health shows the first word
         return 2
     if not acquire_lock():
-        print("already running")
+        log("already running")
         return 0
     s = load()
     for o in s["orders"].values():
         o.pop("started", None)      # the bot was restarted: open orders are retried at once
+    set_profile()
     try:
         api("setMyCommands", commands=[{"command": c, "description": d} for c, d in (
             ("check", "Check a token: /check and its address"), ("watch", "Loan warnings for a wallet"), ("trial", "Alerts free for %d days" % TRIAL_DAYS),
             ("subscribe", "Alerts, %d Stars per 30 days" % PRICE), ("status", "Your access"), ("unwatch", "Stop and delete watched wallets"),
             ("invite", "Invite a friend, both get free days"), ("stop", "Mute alerts"), ("help", "What this bot does"))])
     except Exception as e:  # noqa: BLE001
-        print("setMyCommands: %s" % str(e)[:120])
+        log("setMyCommands: %s" % str(e)[:120])
     last_poll = 0
     g = {}
     while True:
@@ -856,7 +951,10 @@ def main():
                     return 0  # someone else took the lock
             for up in api("getUpdates", offset=s["offset"], timeout=25, allowed_updates=["message", "pre_checkout_query", "inline_query", "my_chat_member"]):
                 s["offset"] = up["update_id"] + 1
-                handle_update(s, up)
+                try:
+                    handle_update(s, up)
+                finally:
+                    save(s)                      # the next getUpdates tells Telegram that this one is done, so it must be on disk
             t = now()
             if t - last_poll >= 300:
                 last_poll = t
@@ -872,7 +970,7 @@ def main():
             save(s)
             write_status(s)
         except Exception as e:  # keep running; the watchdog restarts us if we die
-            print("loop error: %s" % str(e)[:160])
+            log("loop error: %s" % str(e)[:160])
             try:
                 write_status(s, str(e))
             except OSError:

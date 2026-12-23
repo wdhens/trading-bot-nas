@@ -1,0 +1,164 @@
+[
+ {
+  "token": "0xfb079280e04a8ebcc27ad2d850df0cccebb1af1f",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xe6f84b5dccda8fdc28dd8d10edbadfa06660ef81",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x5009b6138ccc2a578bd7755ecf37d33a333a5a1f",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa941ca288f7f79eb215ea3492a0662bf12e7a205",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x107a3e407487c8be74f8bba85cbbb1d5819dd6c0",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb5d47d75f495ebadde314a1f80545070f444a29a",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x443cc0adec939627bb0e6ab11e0a4bb25fa4f71f",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x237d49bfc70236f7509a637056e4182805d46c71",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4a713ee4deb88a8c2abd77afed415201edb6f1fa",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x248be4ced6e094dfac2064134c83de15eeed2f37",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x94ed032f4ad87b9651de028b4c9279f3acfdce25",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x9bcf82cc8b42b075d6c62436284aa59e77b67c26",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x18acf236eb40c0d4824fb8f2582ebbecd325ef6a",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x85729fd90b890cf1394deeb1435a86219fbb3630",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xabc69f2025bdb12efcdb8fd048d240fff943ca82",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x81f554c1c09a553a7d572f0215491539655a3a0f",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x013c7d1ba13eaf5a47905199ca9d48ce266b0726",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x1f7229b0e1ca66b3599860c66b161edbb840f179",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x769ff254592854f155252924263c6c7d9b850769",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x6ac848487712fd3bb7bfd0abf2bf393909616944",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xc818dbb16b69cdf992af1b061e99028791875b55",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xecaabab82130fefd3f467e5d0f2a3630082505e8",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x6379b98fb41bb7d470ae61716cc022ca6dac147c",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x91eb90b084f6ee88031668c44ce21e225c000c34",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xbf0b3383b06887c2a9c40fdb1854a1a35463fa07",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x615b4b512f21d29145082a8defc863d2384622a0",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x068482533ccb1322d7105de202031b5aadb3ed6d",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x1fa7adbdeabeb1394d1b2a7b77e73e2a04be0cc0",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x794995e4e003aa7ac1280379f42dbcb4a679c390",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x9974867bca08fdf4ee40922331ef926bd6632ec1",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ },
+ {
+  "token": "0x6203841e63edcb1d887786a91c0f8f9706522444",
+  "source": "honeypot.is: honeypot; found in our random sample of 2026-12-22, result known before this test",
+  "found": "2026-12-22",
+  "seen_before": true
+ }
+]
