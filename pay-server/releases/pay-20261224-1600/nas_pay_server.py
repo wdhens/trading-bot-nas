@@ -4907,7 +4907,7 @@ def recent_buyers(chain: str, token: str, pool: str, n: int = 100) -> List[str]:
     if not rows:
         node = SIM_RPCS[chain][0]
         head = int(_rpc(node, "eth_blockNumber", [], timeout=5), 16)
-        for span in (9000, 1500):
+        for span in (49000, 9000, 1500):                # Base makes 5 blocks a second: 49,000 is under 3 hours there
             try:
                 logs = _rpc(node, "eth_getLogs", [{"address": token, "topics": [SIM_TRANSFER_TOPIC, "0x" + _addr_arg(pool)], "fromBlock": hex(head - span),
                                                   "toBlock": "latest"}], timeout=8)
@@ -5790,6 +5790,11 @@ def chain_tested(chain: str) -> bool:
         _CHAIN_STATUS.update(at=time.time(), busy=True)
         threading.Thread(target=_load_chain_status, daemon=True).start()
     return _CHAIN_STATUS["chains"].get(chain, chain in CHECK_TESTED_CHAINS)
+
+
+def sold_chain_names() -> str:
+    names = {"bnb": "BNB Chain", "ton": "TON"}
+    return " and ".join(names.get(c, c.capitalize()) for c in ("base", "ethereum", "arbitrum", "bnb", "sui", "solana", "tron", "ton", "polygon", "optimism", "robinhood") if chain_tested(c)) or "none"
 
 
 CHECK_UNTESTED_NOTE = "We have not yet compared our results on this chain with other tools, so treat this one as untested."
@@ -8073,8 +8078,8 @@ def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # er
             + telegram_card()
             + '<div class="card"><b>Borrowing on Aave?</b><br><a href="/check/wallet">Check how close a wallet is to liquidation</a>, free, on all Aave V3 markets.</div>'
             + '<div class="card cta"><b>Want the full answer inside your bot or agent?</b><br>The paid call returns every reason, the factors, '
-              'the liquidity read, what was not checked and the sources, as JSON: token $0.02, pool $0.05, pay per call in USDC (x402), no signup. '
-              '<a href="{b}/v1/feeds">All feeds</a></div>'.format(b=PUBLIC_BASE_URL))
+              'the liquidity read, what was not checked and the sources, as JSON: token $0.02 (only on chains where our accuracy test passed, now {t}), pool $0.05, pay per call in USDC (x402), no signup. '
+              '<a href="{b}/v1/feeds">All feeds</a></div>'.format(b=PUBLIC_BASE_URL, t=sold_chain_names()))
     return _checker_page("Free token and pool risk check", "Paste a token address or pool and get a short on-chain risk grade: avoid, caution or no material red flags found.",
                          body, PUBLIC_BASE_URL + "/check", not msg)
 
@@ -8094,18 +8099,22 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
     if subj == "pool":
         title = "{} pool on {}: {}, risk check".format(name, chain, lab)
-    tested = subj != "token" or chain_tested(chain)
+    if subj != "token" or chain_tested(chain):
+        price = "0.02" if subj == "token" else "0.05"
+        offer = ('<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
+                 '{box}<small>For a bot or agent, the same answer as JSON: <a href="{p}">{p}</a> (x402, ${price}).</small></div><script src="/check/pay.js" defer></script>').format(
+                     p=e(paid), price=price, box=pay_box(paid[len(PUBLIC_BASE_URL):], price))
+    else:                                                # nothing is for sale here, so no price either: the free things that do work
+        offer = telegram_card() + ('<div class="card"><b>More free checks</b><br><a href="/check">Check another token</a>, or see '
+                                   '<a href="/check/wallet">how close a wallet is to liquidation on Aave</a>.</div>')
     body = ('<h1>{n} <small>on {c}</small></h1><div class="card"><div class="d {col}">{lab}</div><p>{expl}</p><p>{r}</p>{tt}{un}'
             '<p>Confidence {conf} (share of the expected checks that could be read).</p><div class="chips">{chips}</div>'
             '<small>{what}: <code>{i}</code> · checked {when} UTC. A token can change after that.</small></div>'
-            '<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources.'
-            '{box}<small>For a bot or agent, the same answer as JSON: <a href="{p}">{p}</a> (x402, ${price}).</small></div><script src="/check/pay.js" defer></script>'
-            '<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
+            '{offer}<p><small>Share this result: <a href="{u}">{u}</a></small></p>').format(
         n=e(str(name)), c=e(chain), col=colour, lab=e(lab), expl=e(expl), r=e(s["reason"]),
         tt="<p>{}</p>".format(e(sim_sentence(s.get("trade")))) if sim_sentence(s.get("trade")) else "", conf=e("{:.2f}".format(float(s.get("confidence") or 0))),
         un='<p class="amber">{}</p>'.format(e(chain_note(chain))) if subj == "token" and chain_note(chain) else "", chips=chips, what="Address" if subj == "token" else "Pool", i=e(str(ident)), when=time.strftime("%Y-%m-%d %H:%M", time.gmtime(s["ts"])),
-        p=e(paid), u=e(url), price="0.02" if subj == "token" else "0.05",
-        box=pay_box(paid[len(PUBLIC_BASE_URL):], "0.02" if subj == "token" else "0.05") if tested else "<br>")
+        u=e(url), offer=offer)
     return _checker_page(title, "{}. {}".format(lab, s["reason"])[:300], body, url, checker_indexable(s), CARD_OF.get(s["decision"], "check"))
 
 

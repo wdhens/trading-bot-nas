@@ -66,7 +66,8 @@ class Checker(unittest.TestCase):
         self.assertNotIn("<b>owner</b>", page)       # reason is escaped
         self.assertIn("&lt;b&gt;owner", page)
         self.assertIn('content="index,follow"', page)
-        self.assertIn("/v1/token-verdict?token=" + A, page)
+        self.assertNotIn("/v1/token-verdict", page)  # Base is closed: no paid answer offered
+        self.assertIn("/v1/token-verdict?token=" + A, self.get("/check/token/bnb/" + A)[1].decode())
         self.assertIn('rel="canonical" href="https://example.test/check/token/base/' + A, page)
 
     def test_never_says_safe_without_negation(self):

@@ -390,10 +390,10 @@ def check_text(d):
         lines.append(why[:1].upper() + why[1:] + ".")
     if d["decision"] != "NO_CONTRACT":
         lines.append(d.get("trade") or "We did not simulate a sale of this token.")
-        if not report_open(d.get("chain")):
-            lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
-        elif d.get("accuracy_note"):
+        if d.get("accuracy_note"):                       # the server knows per chain what our check has and has not shown
             lines.append(str(d["accuracy_note"])[:200])
+        elif not report_open(d.get("chain")):
+            lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
     lines.append("Automatic check, not advice and not a safety guarantee.")
     return "\n".join(lines)
 
@@ -814,7 +814,7 @@ def handle_update(s, up, t=None):
                 if gid not in s["groups"]:
                     s["groups"][gid] = t or now()
                     send(c["chat"]["id"], "Thanks for adding me. Send /check and a token address, and I read the chain: who controls the token, "
-                                          "is there liquidity, and on Base, Ethereum, Arbitrum and Robinhood Chain, can you sell it again.")
+                                          "is there liquidity, and on most chains what a simulated sale does. The check can miss traps.")
             else:
                 s["groups"].pop(gid, None)
     elif "message" in up:

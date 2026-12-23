@@ -77,6 +77,9 @@ def pools(m, a):
 
 def trades(m, p, hours_blocks=DAY):
     """(buyers in order with their block, set of sellers), or None when fewer than MIN_BUYERS bought."""
+    first = rpc(m, "eth_getLogs", [{"address": p["token"], "topics": [TRANSFER, "0x" + m._addr_arg(p["pool"])], "fromBlock": hex(p["block"]), "toBlock": hex(p["block"] + STEP - 1)}])
+    if len({x["topics"][2] for x in first if len(x["topics"]) == 3}) < 10:      # fewer than 10 buyers in the first hours: skip, 98% of all pools
+        return None
     buyers, sellers, makers = {}, set(), set()
     for lo in range(p["block"], p["block"] + hours_blocks, STEP):
         hi = min(lo + STEP, p["block"] + hours_blocks) - 1
@@ -91,8 +94,6 @@ def trades(m, p, hours_blocks=DAY):
                     sellers.add(frm)
                     if not makers:
                         makers.add(frm)                  # the first one to send tokens to the pool put in the liquidity
-        if lo == p["block"] and len(buyers) < 5:
-            return None                                  # nobody came in the first hours
     skip = makers | {p["pool"], p["token"]}
     b = sorted((n, w) for w, n in buyers.items() if w not in skip and not m.is_burn_address(w))
     return (b, sellers - skip) if len(b) >= MIN_BUYERS else None
@@ -110,9 +111,9 @@ def label(m, a):
         except Exception as exc:  # noqa: BLE001
             return p, None, str(exc)[:80]
         return p, t, None
-    for i in range(0, len(todo), 40):
-        with ThreadPoolExecutor(5) as ex:
-            rows = list(ex.map(one, todo[i:i + 40]))
+    for i in range(0, len(todo), 400):
+        with ThreadPoolExecutor(14) as ex:
+            rows = list(ex.map(one, todo[i:i + 400]))
         for p, t, err in rows:
             n += 1
             if not t or p["token"] in seen:

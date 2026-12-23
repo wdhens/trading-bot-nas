@@ -336,6 +336,9 @@ class OnlySellWhereTested(unittest.TestCase):
             html, d = self.page(chain, tok)
             self.assertNotIn(box, html)
             self.assertIn(m.CHECK_NOT_PROVEN[chain], html)
+            for left in ("$0.02", "x402", "token-verdict", "Full version", "pay.js"):         # nothing of the paid answer is left
+                self.assertNotIn(left, html)
+            self.assertIn("/check/wallet", html)
             self.assertFalse(d["accuracy_tested"])
         for chain, tok in (("polygon", "0x" + "ab" * 20), ("robinhood", "0x" + "ab" * 20)):
             html, d = self.page(chain, tok)
