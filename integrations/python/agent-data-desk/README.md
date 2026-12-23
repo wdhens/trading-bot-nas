@@ -31,6 +31,21 @@ agent = Agent("openai:gpt-5", tools=get_functions())
 
 There are separate packages for LangChain (`langchain-agent-data-desk`) and CrewAI (`crewai-agent-data-desk`).
 
+## See an example first
+
+Six answers, each $0.005 per call. The examples are free and open in a browser.
+
+| Question | Example |
+|---|---|
+| How is DeFi's total value moving, and where to? | [defi](https://strawberryking.synology.me/v1/defi/preview?src=a) |
+| Which events can move crypto soon? | [event-risk](https://strawberryking.synology.me/v1/event-risk/preview?src=a) |
+| Is gas cheap or expensive now? | [gas-pulse](https://strawberryking.synology.me/v1/gas-pulse/preview?src=a) |
+| What does power cost in the Netherlands today? | [nl-today](https://strawberryking.synology.me/v1/nl-today/preview?src=a) |
+| Is the crypto market rising broadly? | [signal](https://strawberryking.synology.me/v1/signal/preview?src=a) |
+| Does this token have red flags? | [token-check](https://strawberryking.synology.me/v1/token-check/preview?src=a) |
+
+`desk.get("/v1/defi")` gets the current answer, with the client shown below.
+
 ## Check a token before your agent buys it
 
 ```python
