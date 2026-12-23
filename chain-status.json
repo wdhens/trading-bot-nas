@@ -1,0 +1,205 @@
+{
+ "updated": "2026-12-23",
+ "chains": {
+  "base": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    null,
+    null
+   ],
+   "known_traps_caught": null,
+   "changed": null,
+   "sample": 22,
+   "tested": 22,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "ethereum": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": false,
+   "changed": null,
+   "sample": 150,
+   "tested": 150,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "arbitrum": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    null,
+    null
+   ],
+   "known_traps_caught": false,
+   "changed": null,
+   "sample": 33,
+   "tested": 33,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "bnb": {
+   "paid_report": true,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": true,
+   "changed": null,
+   "sample": 188,
+   "tested": 188,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "polygon": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    null,
+    null
+   ],
+   "known_traps_caught": false,
+   "changed": null,
+   "sample": 38,
+   "tested": 38,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "optimism": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    null,
+    null
+   ],
+   "known_traps_caught": false,
+   "changed": null,
+   "sample": 6,
+   "tested": 6,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "solana": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": false,
+   "changed": null,
+   "sample": 104,
+   "tested": 103,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "tron": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": null,
+   "changed": null,
+   "sample": 100,
+   "tested": 100,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "ton": {
+   "paid_report": false,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": null,
+   "changed": null,
+   "sample": 96,
+   "tested": 96,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  },
+  "sui": {
+   "paid_report": true,
+   "checked": "2026-12-23",
+   "runs": [
+    true,
+    true
+   ],
+   "known_traps_caught": true,
+   "changed": null,
+   "sample": 113,
+   "tested": 113,
+   "checks": {
+    "known": true,
+    "coverage": true,
+    "confirmed": true,
+    "alarms": true,
+    "missed": true
+   },
+   "error": null
+  }
+ }
+}
