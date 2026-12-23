@@ -8,7 +8,7 @@ Traps die within days, so a test on today's tokens finds almost none. The free B
 
 Rules, fixed on 2026-12-23 before the first run:
   sample   new Uniswap v2, v3 and Aerodrome pools against WETH or USDC, in random order (the seed). Nothing of our own check is used to choose them.
-  window   the first 24 hours of the pool (43,200 blocks). A buyer is a wallet that got the token straight from the pool, a seller one that sent
+  window   the first 24 hours of the pool (432,000 blocks). A buyer is a wallet that got the token straight from the pool, a seller one that sent
            the token to it. The pool, the token itself, burn addresses and whoever put in the first liquidity do not count.
   trap     at least 20 different buyers, and at most 5% of them ever sold in the window.
   normal   at least 20 different buyers, and at least 40% of them sold. Everything in between is left out: we don't know what it is.
@@ -18,6 +18,7 @@ Rules, fixed on 2026-12-23 before the first run:
   caught   as in chain_traps.py: cannot be bought or sold, 50% or more lost, tiny sales only, or fewer than half of 5 or more earlier buyers can sell.
   pass     at least 20 traps and at least 90% caught, and at most 5% of at least 40 normal tokens called a trap.
   A trap that still let everybody sell at that moment and was closed later counts as missed too: the buyer lost the money all the same.
+Corrected before any token was tested or labelled as trap or normal: a Base block takes 0.2 seconds, not 2, so the window was 2.4 hours.
 """
 import argparse
 import json
@@ -32,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("MIN_POOL_USD", "250")
 import chain_accuracy as acc  # noqa: E402
 
-CHAIN, STEP, DAY = "base", 8000, 43200
+CHAIN, STEP, DAY = "base", 50000, 432000      # Base makes a block every 0.2 seconds; the node allows 50,000 blocks per question
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 CREATED = {"v2_factory": "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9",
            "v3_factory": "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b4e6b7118",
@@ -60,14 +61,14 @@ def pools(m, a):
 
     def part(lo):
         rows = []
-        for x in rpc(m, "eth_getLogs", [{"address": [c[k] for k in CREATED], "topics": [list(CREATED.values())], "fromBlock": hex(lo), "toBlock": hex(lo + STEP - 1)}]):
+        for x in rpc(m, "eth_getLogs", [{"address": [c[k] for k in CREATED], "topics": [list(CREATED.values())], "fromBlock": hex(lo), "toBlock": hex(lo + 7999)}]):
             t = [word(x["topics"][1]), word(x["topics"][2])]
             new = [i for i in t if i not in quotes]
             if len(new) == 1:
                 rows.append({"token": new[0], "pool": word(x["data"][:66] if x["topics"][0] != CREATED["v3_factory"] else x["data"]), "block": int(x["blockNumber"], 16)})
         return rows
     with ThreadPoolExecutor(4) as ex:
-        for rows in ex.map(part, range(head - a.from_back, head - a.to_back, STEP)):
+        for rows in ex.map(part, range(head - a.from_back, head - a.to_back, 8000)):
             out += rows
     with open(a.file, "w") as fh:
         json.dump(out, fh)
@@ -173,8 +174,8 @@ if __name__ == "__main__":
     ap.add_argument("what", choices=("pools", "label", "test"))
     ap.add_argument("file")
     ap.add_argument("out", nargs="?")
-    ap.add_argument("--from-back", type=int, default=10_000_000)
-    ap.add_argument("--to-back", type=int, default=100_000)
+    ap.add_argument("--from-back", type=int, default=11_500_000)
+    ap.add_argument("--to-back", type=int, default=450_000)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--want", type=int, default=40)
     ap.add_argument("--minutes", type=float, default=60)
