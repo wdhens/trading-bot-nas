@@ -1,6 +1,6 @@
 # crewai-agent-data-desk
 
-CrewAI tools for token checks, European power prices and package vulnerabilities.
+CrewAI tools that check a token for red flags before a trade, and show what its owner can still do to it.
 You pay per call, and the first answers are free.
 
 ```
@@ -18,7 +18,7 @@ analyst = Agent(
     backstory="You check the data before you give an opinion.",
     tools=get_tools(),
 )
-task = Task(description="Should we add ETH today?", expected_output="Yes or no, with the reasons", agent=analyst)
+task = Task(description="Does token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base have red flags?", expected_output="The red flags, with the reasons", agent=analyst)
 print(Crew(agents=[analyst], tasks=[task]).kickoff())
 ```
 
@@ -30,14 +30,10 @@ To give an agent fewer tools, filter the list by name: `[t for t in get_tools() 
 |---|---|---|
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
-| `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
-| `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
-| `list_data_feeds` | Which other feeds exist, at what price? | free |
-| `call_data_feed` | Any feed from that list | as listed |
 
-The packages also contain a few crypto market, event and pool tools. We don't promote those while we check the reuse terms
-of their data sources.
+The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
+any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
+their sources allow resale.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 

@@ -1,7 +1,7 @@
 # elizaos-plugin-agent-data-desk
 
-An elizaOS plugin that gives your agent token checks, European power
-prices and package vulnerabilities. You pay per call, and the first answers are free. Needs elizaOS 2.
+An elizaOS plugin that checks a token for red flags before a trade, and shows what its owner can still do to it.
+You pay per call, and the first answers are free. Needs elizaOS 2.
 
 ```
 npm install elizaos-plugin-agent-data-desk
@@ -22,14 +22,10 @@ The action names are the tool names below in capitals, such as `TOKEN_RISK`.
 |---|---|---|
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
-| `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
-| `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
-| `list_data_feeds` | Which other feeds exist, at what price? | free |
-| `call_data_feed` | Any feed from that list | as listed |
 
-The packages also contain a few crypto market, event and pool tools. We don't promote those while we check the reuse terms
-of their data sources.
+The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
+any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
+their sources allow resale.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 

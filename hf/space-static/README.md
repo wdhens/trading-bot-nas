@@ -6,11 +6,11 @@ colorTo: gray
 sdk: static
 pinned: false
 license: mit
-short_description: Pay-per-call data feeds for AI agents (x402, MCP)
+short_description: Pay-per-call token checks for AI agents (x402)
 tags:
 - x402
 - mcp
 - ai-agents
 - data-api
 ---
-Pay-per-call data feeds for AI agents. See index.html.
+Pay-per-call token checks for AI agents. See index.html.

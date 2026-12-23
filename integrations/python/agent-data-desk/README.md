@@ -1,7 +1,7 @@
 # agent-data-desk
 
-Data tools for AI agents: a token check before a trade, European power prices and package
-vulnerabilities. You pay per call, and the first answers are free.
+Tools that let an AI agent check a token for red flags before a trade, and see what its owner can still do to it.
+You pay per call, and the first answers are free.
 
 ```
 pip install agent-data-desk          # free answers and prepaid tokens
@@ -33,15 +33,8 @@ There are separate packages for LangChain (`langchain-agent-data-desk`) and Crew
 
 ## See an example first
 
-Three answers, each $0.005 per call. The examples are free and open in a browser.
-
-| Question | Example |
-|---|---|
-| Is gas cheap or expensive now? | [gas-pulse](https://strawberryking.synology.me/v1/gas-pulse/preview?src=a) |
-| What does power cost in the Netherlands today? | [nl-today](https://strawberryking.synology.me/v1/nl-today/preview?src=a) |
-| Does this token have red flags? | [token-check](https://strawberryking.synology.me/v1/token-check/preview?src=a) |
-
-`desk.get("/v1/gas-pulse")` gets the current answer, with the client shown below.
+[An example answer of the token check](https://strawberryking.synology.me/v1/token-check/preview?src=a) opens in a browser
+for free. A check of your own token costs $0.005.
 
 ## Check a token before your agent buys it
 
@@ -63,14 +56,10 @@ shows how to make the check a hard rule for a buy tool.
 |---|---|---|
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
-| `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
-| `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
-| `list_data_feeds` | Which other feeds exist, at what price? | free |
-| `call_data_feed` | Any feed from that list | as listed |
 
-The packages also contain a few crypto market, event and pool tools. We don't promote those while we check the reuse terms
-of their data sources.
+The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
+any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
+their sources allow resale.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 
@@ -94,5 +83,5 @@ from agent_data_desk import DataDeskClient, get_functions
 
 desk = DataDeskClient(max_price_usd=0.02, budget_usd=0.25)
 tools = get_functions(desk)
-rates = desk.get("/v1/fx", {"from": "USD", "to": "EUR"})["data"]
+risk = desk.get("/v1/token-risk", {"token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "chain": "base"})["data"]
 ```
