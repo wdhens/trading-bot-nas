@@ -34,6 +34,8 @@ LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
 CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
 ADMIN = os.environ.get("TG_ADMIN_ID", "")
+SUPPORT_MAIL = "claude.patriot489@passinbox.com"     # the public support address of the pay server's legal pages
+ASK_CHARS, ASK_DAYS, ASK_PER_USER, ASK_MAX = 1000, 90, 5, 500
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
 FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
@@ -93,7 +95,7 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {})):
+    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
         s.setdefault(k, v)
     return s
 
@@ -270,6 +272,7 @@ def write_status(s, error=""):
          "subscribers": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n")),
          "subscribers_active": sum(1 for k, u in s["users"].items() if k not in IGNORE and u.get("paid_n") and active(u)),
          "reports": st.get("reports", 0), "refunds": st.get("refunds", 0), "report_errors": st.get("report_errors", 0),
+         "questions_open": sum(1 for a in s.get("asks", {}).values() if a["uid"] not in IGNORE),
          "error": "conflict" if "onflict" in error else "error" if error else ""}
     with open(STATUS_F + ".tmp", "w") as f:
         json.dump(d, f)
@@ -676,6 +679,46 @@ def report_orders(s, t):
         POOL.submit(deliver_report, dict(o, charge=charge))
 
 
+# ---------- questions people type to the bot ----------
+def ask_store(s, uid, chat, m, t):
+    """Keep a private message that is no command and no token check. The text stays in the state file on this machine; outside only a count shows."""
+    text = " ".join((m.get("text") or m.get("caption") or "").split())[:ASK_CHARS]
+    if not text:
+        if any(k in m for k in ("photo", "document", "voice", "video", "sticker")):
+            send(chat, "I can only read text. Send a token address for a free check, or type your question.")
+        return
+    s["asks"] = {k: a for k, a in s["asks"].items() if a["t"] > t - ASK_DAYS * 86400}
+    if sum(1 for a in s["asks"].values() if a["uid"] == uid) >= ASK_PER_USER or len(s["asks"]) >= ASK_MAX:
+        send(chat, "We already have several open questions, so this one was not saved. Please mail %s and include your Telegram id %s." % (SUPPORT_MAIL, uid))
+        return
+    s["ask_n"] += 1
+    n = str(s["ask_n"])
+    s["asks"][n] = {"uid": uid, "chat": chat, "t": t, "text": text}
+    send(chat, "Saved as question %s. If you need an answer, for example about a payment, mail %s with this number; we answer mail within 2 days. For a token check send its contract address." % (n, SUPPORT_MAIL))
+    if ADMIN:
+        send(ADMIN, "Question %s: %s\n\n/answer %s your text, or /done %s" % (n, text, n, n))
+
+
+def ask_admin(s, chat, cmd, text):
+    """Only for the owner's own account (TG_ADMIN_ID): /open lists, /answer N text replies to the person, /done N closes without a reply."""
+    parts = text.split(None, 2)
+    if cmd == "/open":
+        rows = ["%s (%s): %s" % (n, time.strftime("%d %b", time.gmtime(a["t"])), a["text"][:300]) for n, a in list(s["asks"].items())[:10]]
+        send(chat, "%d open questions\n\n%s" % (len(s["asks"]), "\n\n".join(rows)))
+        return
+    a = s["asks"].get(parts[1]) if len(parts) > 1 else None
+    if not a or (cmd == "/answer" and len(parts) < 3):
+        send(chat, "Use /open, /answer 12 your text, or /done 12.")
+        return
+    if cmd == "/answer":
+        r = send(a["chat"], "Answer to your question %s:\n%s" % (parts[1], parts[2]))
+        if isinstance(r, dict) and r.get("error"):
+            send(chat, "Not delivered, the question stays open: %s" % r["error"])
+            return
+    del s["asks"][parts[1]]
+    send(chat, "Question %s closed." % parts[1])
+
+
 def handle_message(s, m, t=None):
     t = t or now()
     chat = m["chat"]["id"]
@@ -778,9 +821,12 @@ def handle_message(s, m, t=None):
     elif cmd in ("/watch", "/unwatch", "/wallets"):
         watch_command(s, u, chat, cmd, words[1] if len(words) > 1 else "", t)
     elif cmd == "/paysupport":
-        send(chat, "Payments are in Telegram Stars. For a refund or payment problem reply here with your question; we answer within 2 days. Refund for a month with no alert delivered is granted.")
+        send(chat, "Payments are in Telegram Stars. For a refund or payment problem mail %s and include your Telegram id %s; we answer within 2 days. "
+                   "You can also type your question here and we save it. Refund for a month with no alert delivered is granted." % (SUPPORT_MAIL, uid))
         if ADMIN:
             send(ADMIN, "paysupport from user %s" % uid)
+    elif cmd in ("/open", "/answer", "/done") and uid == ADMIN:
+        ask_admin(s, chat, cmd, m["text"].strip())
     elif cmd == "/terms":
         send(chat, "%s alerts are automated data notices from public sources. %s Not an offer, advice or recommendation. No guarantee of delivery or accuracy. Subscription renews every 30 days until you cancel in Telegram Settings > Subscriptions." % (BRAND, DISCLAIMER))
     elif cmd == "/stats" and uid == ADMIN:
@@ -791,6 +837,8 @@ def handle_message(s, m, t=None):
             s["stats"].get("checks", 0), s["stats"].get("inline", 0), s["stats"].get("loan_warnings", 0)))
     elif cmd.startswith("/"):
         send(chat, "Unknown command. /start")
+    elif uid != ADMIN:
+        ask_store(s, uid, chat, m, t)
 
 
 def handle_update(s, up, t=None):

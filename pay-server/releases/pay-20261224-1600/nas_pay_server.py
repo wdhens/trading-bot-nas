@@ -8776,7 +8776,7 @@ def telegram_status(now: Optional[float] = None) -> Dict[str, Any]:
             d = json.load(f)
         age = int((now or time.time()) - d["t"])
         out = {"running": age < 600 and not d.get("error"), "last_seen_sec": age, "error": str(d.get("error") or "")[:20] or None}
-        out.update({k: int(d.get(k) or 0) for k in ("groups", "checks", "inline_checks", "chats", "customers", "trials", "subscribers", "subscribers_active", "reports", "refunds", "report_errors")})
+        out.update({k: int(d.get(k) or 0) for k in ("groups", "checks", "inline_checks", "chats", "customers", "trials", "subscribers", "subscribers_active", "reports", "refunds", "report_errors", "questions_open")})
         out["inline"], out["paid"] = bool(d.get("inline")), bool(d.get("paid"))
         out["build"] = re.sub(r"[^0-9a-f]", "", str(d.get("build") or ""))[:12] or None
         name = str(d.get("username") or "")

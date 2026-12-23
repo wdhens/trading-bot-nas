@@ -29,6 +29,56 @@ class T(unittest.TestCase):
         self.assertEqual(len(self.sent), 3)
         self.assertIn("ends within a day", got[1]); self.assertIn("not renewed", got[2]); self.assertIn("1 alerts", got[3])
 
+    def test_private_question_is_saved_and_answered_by_the_owner_only(self):
+        s = tg.load(); tg.ADMIN = "99"
+        try:
+            tg.handle_message(s, self.msg("I paid but got nothing", uid=5), 1000)
+            self.assertEqual({k: s["asks"]["1"][k] for k in ("uid", "t", "text")}, {"uid": "5", "t": 1000, "text": "I paid but got nothing"})
+            self.assertEqual([c for c, _ in self.sent], [5, "99"])
+            self.assertIn(tg.SUPPORT_MAIL, self.sent[0][1])
+            self.sent.clear()
+            for text in ("/open", "/answer 1 hi", "/done 1"):                 # a stranger gets nowhere
+                tg.handle_message(s, self.msg(text, uid=6), 1001)
+            self.assertTrue(all("Unknown command" in x for _, x in self.sent)); self.assertIn("1", s["asks"])
+            tg.handle_message(s, self.msg("/open", uid=99), 1002)
+            self.assertIn("I paid but got nothing", self.sent[-1][1])
+            tg.handle_message(s, self.msg("a note of the owner", uid=99), 1003)
+            self.assertEqual(len(s["asks"]), 1)
+            tg.handle_message(s, self.msg("/answer 1", uid=99), 1004)          # no text: nothing goes out
+            self.assertIn("1", s["asks"])
+            ok, tg.send = tg.send, lambda chat, text, **kw: {"error": "blocked"} if chat == 5 else {}
+            tg.handle_message(s, self.msg("/answer 1 hello", uid=99), 1005)
+            self.assertIn("1", s["asks"])                                      # not delivered: stays open
+            tg.send = ok
+            tg.handle_message(s, self.msg("/answer 1 Your Stars were\nrefunded.", uid=99), 1006)
+            self.assertIn((5, "Answer to your question 1:\nYour Stars were\nrefunded."), self.sent)
+            self.assertEqual(s["asks"], {})
+        finally:
+            tg.ADMIN = ""
+
+    def test_questions_are_limited_kept_private_and_not_taken_from_groups(self):
+        import json
+        s = tg.load()
+        for i in range(7):
+            tg.handle_message(s, self.msg("secret text %d " % i + "x" * 3000), 1000)
+        self.assertEqual((len(s["asks"]), max(len(a["text"]) for a in s["asks"].values())), (tg.ASK_PER_USER, tg.ASK_CHARS))
+        self.assertIn("not saved", self.sent[-1][1])
+        g = self.msg("just chatting"); g["chat"] = {"id": -7, "type": "group"}
+        tg.handle_message(s, g, 1000)
+        tg.handle_message(s, self.msg(uid=8, photo=[1]), 1000)
+        self.assertIn("only read text", self.sent[-1][1])
+        self.assertEqual(len(s["asks"]), tg.ASK_PER_USER)
+        os.makedirs(tg.DIR, exist_ok=True); tg.write_status(s)
+        with open(tg.STATUS_F) as f:
+            raw = f.read()
+        self.assertEqual(json.loads(raw)["questions_open"], tg.ASK_PER_USER); self.assertNotIn("secret", raw)
+        tg.handle_message(s, self.msg("later"), 1001 + tg.ASK_DAYS * 86400)    # old ones are thrown away
+        self.assertEqual([a["text"] for a in s["asks"].values()], ["later"])
+
+    def test_paysupport_promises_only_what_works(self):
+        tg.handle_message(tg.load(), self.msg("/paysupport"), 1000)
+        self.assertIn(tg.SUPPORT_MAIL, self.sent[-1][1]); self.assertIn("Telegram id 5", self.sent[-1][1])
+
     def test_no_payment_link_unless_paid_on(self):
         tg.PAID = False
         try:
