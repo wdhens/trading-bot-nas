@@ -27,7 +27,7 @@ A machine-readable catalog of the pay-per-call data feeds served at `https://str
 
 Columns (`feeds.jsonl`, `feeds.csv`): `path`, `url`, `title`, `description`, `price_usd`, `network`, `cache_ttl_sec`, `optional_params`, `sources`.
 
-Topics: EU and Dutch electricity prices, crypto market and derivatives (funding, liquidations, positioning), DeFi (TVL, stablecoins, lending and yields), security (CVE and package risk), FX, signed point-in-time records.
+Topics: EU and Dutch electricity prices, crypto market, DeFi (TVL, stablecoins, lending and yields), security (CVE and package risk), FX, signed point-in-time records.
 
 ## How an agent uses it
 

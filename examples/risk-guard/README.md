@@ -1,8 +1,8 @@
 # Crypto risk guard
 
 One call to `/v1/regime` (about $0.02 USDC on Base, x402, no account or API key) returns a label
-(`risk_on`, `risk_off`, `neutral`, `liquidity_stress`, `crowded_long`, `crowded_short`), confidence and reason.
-`agent.py` turns it into `ok`, `reduce_size` or `stand_down` and an exit code your bot can branch on.
+(`risk_on`, `risk_off`, `neutral`, `liquidity_stress`), confidence and reason.
+`agent.py` turns it into `ok`, `stand_down` or `reduce_size` (for a label it doesn't know) and an exit code your bot can branch on.
 
 ```bash
 pip install "x402[evm,requests]"
@@ -17,7 +17,7 @@ python agent.py --loop --max-usd-per-day 0.20
 ```
 
 The free check is `GET /v1/changed?feed=/v1/regime&since=<unix time of your last paid answer>`; it also covers
-`/v1/signal`, `/v1/crowding` and `/v1/funding`. `changed: null` means unknown, not unchanged.
+`/v1/signal`. `changed: null` means unknown, not unchanged.
 
 Not investment advice. Rule-based, with evidence per component in the full response.
 Free preview of the response shape: the 402 reply of `GET /v1/regime` carries a sample.

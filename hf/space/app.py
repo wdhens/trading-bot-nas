@@ -11,11 +11,11 @@ def _get(path):
         return json.loads(r.read())
 
 def find_feeds(topic: str = "") -> str:
-    """Search the catalog of pay-per-call data feeds for AI agents (EU/Dutch electricity prices, crypto derivatives,
+    """Search the catalog of pay-per-call data feeds for AI agents (EU/Dutch electricity prices, crypto market,
     DeFi TVL/yields/Aave/stablecoins, CVE and package risk, ECB FX, signed point-in-time records).
 
     Args:
-        topic: words to match in feed path, title or description, e.g. "electricity", "funding", "cve". Empty lists all.
+        topic: words to match in feed path, title or description, e.g. "electricity", "fx", "cve". Empty lists all.
 
     Returns:
         JSON list of matching feeds with path, url, price in USD and description.
@@ -62,7 +62,7 @@ with gr.Blocks(title="Agent Data Desk feed finder") as demo:
     gr.Markdown("# Agent Data Desk feed finder\nFree MCP tools to find and preview pay-per-call data feeds for AI agents "
                 "(x402, USDC on Base, no API key). Add this Space as an MCP server, or try the tools below.")
     with gr.Tab("Find feeds"):
-        t = gr.Textbox(label="Topic", placeholder="electricity, funding, cve ...")
+        t = gr.Textbox(label="Topic", placeholder="electricity, fx, cve ...")
         o = gr.Code(language="json")
         gr.Button("Search").click(find_feeds, t, o)
     with gr.Tab("Preview"):

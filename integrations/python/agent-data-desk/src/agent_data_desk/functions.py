@@ -11,7 +11,7 @@ from typing import Any, Callable, Literal, Optional
 from .client import DataDeskClient, DataDeskError
 
 Ecosystem = Literal["npm", "pypi", "go", "maven", "nuget", "rubygems", "crates.io", "packagist"]
-MarketSignal = Literal["regime", "signal", "crowding", "funding"]
+MarketSignal = Literal["regime", "signal"]
 
 
 def _compact(value: Any) -> str:
@@ -46,9 +46,9 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
     def crypto_market_regime(coin: Optional[str] = None):
         """Check whether crypto market conditions favour taking risk before opening or resizing a position.
 
-        Returns a label (risk_on, risk_off, neutral, liquidity_stress, crowded_long or crowded_short) with a
-        confidence, the reason and the evidence. Rule-based, not investment advice. Costs about $0.02. In a
-        running agent, call the free market_signal_changed first and pay again only when it says true.
+        Returns a label (risk_on, risk_off, neutral or liquidity_stress) with a confidence, the reason and
+        the evidence. Rule-based, not investment advice. Costs about $0.02. In a running agent,
+        call the free market_signal_changed first and pay again only when it says true.
 
         Args:
             coin: Ticker for one coin, such as ETH. Leave empty for the whole market.
@@ -60,8 +60,8 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         """Check for free whether a market signal changed since your last paid answer, before paying for it again.
 
         Returns changed: true, false, or null when unknown. Null does not mean unchanged. It does not return the
-        new state. It covers the regime of the whole market, the breadth of 12 large coins (signal), and BTC for
-        crowding and funding, so it says nothing about an answer for another coin.
+        new state. It covers the regime of the whole market and the breadth of 12 large coins (signal),
+        so it says nothing about an answer for one coin.
 
         Args:
             signal: The signal to check. Each one is the feed /v1/<signal>.
@@ -151,7 +151,7 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
     def ask_data_question(question: str):
         """Get one fact in a fixed question format. Free text outside these formats is refused, at no cost.
 
-        Formats: "fx USD JPY 100", "tvl aave", "chain Base", "cve CVE-2021-44228", "funding BTC", "price ETH",
+        Formats: "fx USD JPY 100", "tvl aave", "chain Base", "cve CVE-2021-44228", "price ETH",
         "energy DE-LU", "weather NL", "fear-greed". Costs about $0.01.
 
         Args:

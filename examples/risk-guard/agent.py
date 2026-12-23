@@ -19,7 +19,7 @@ import urllib.request
 
 BASE = os.getenv("DATA_DESK_URL", "https://strawberryking.synology.me")
 STAND_DOWN = {"risk_off", "liquidity_stress"}
-REDUCE = {"crowded_long", "crowded_short"}
+OK = {"risk_on", "neutral"}
 
 
 def paid_get(path: str) -> dict:
@@ -44,10 +44,10 @@ def decide(d: dict) -> tuple[str, str]:
     label = dec.get("label", "unknown")
     if label in STAND_DOWN:
         verdict = "stand_down"
-    elif label in REDUCE:
-        verdict = "reduce_size"
-    else:
+    elif label in OK:
         verdict = "ok"
+    else:  # a label this script does not know: be careful
+        verdict = "reduce_size"
     return verdict, "{} (confidence {}): {}".format(label, dec.get("confidence"), dec.get("reason"))
 
 

@@ -1,6 +1,6 @@
 {
   "name": "agent-data-desk",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Data tools for the Vercel AI SDK: token checks, EU power prices, package vulnerabilities. Pay per call with x402, first answers free.",
   "license": "MIT",
   "type": "module",

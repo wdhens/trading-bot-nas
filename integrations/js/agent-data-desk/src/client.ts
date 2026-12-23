@@ -2,7 +2,7 @@ import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-export const VERSION = "0.1.4";
+export const VERSION = "0.1.5";
 const BASE_URL = "https://strawberryking.synology.me";
 const NETWORK = "eip155:8453";
 const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -121,7 +121,7 @@ export class DataDeskClient {
 
   /**
    * Check for free whether a market signal changed since `since` (unix seconds). Never pays. `changed` is true, false,
-   * or null when the server does not know. Covers /v1/regime, /v1/signal, /v1/crowding and /v1/funding without parameters.
+   * or null when the server does not know. Covers /v1/regime and /v1/signal without parameters.
    */
   async changed(path: string, since: number): Promise<{ changed: boolean | null; [key: string]: unknown }> {
     const reply = await this.send("/v1/changed", { feed: path, since: Math.trunc(since) }, {});

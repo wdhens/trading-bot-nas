@@ -43,7 +43,7 @@ export const toolDefinitions: ToolDefinition[] = [
   define(
     "crypto_market_regime",
     "Check whether crypto market conditions favour taking risk before opening or resizing a position. Returns a " +
-      "label (risk_on, risk_off, neutral, liquidity_stress, crowded_long or crowded_short) with a confidence, the " +
+      "label (risk_on, risk_off, neutral or liquidity_stress) with a confidence, the " +
       "reason and the evidence. Rule-based, not investment advice. Costs about $0.02. In a running agent, call the free " +
       "market_signal_changed first and pay again only when it says true.",
     { coin: z.string().optional().describe("Ticker for one coin, such as ETH. Leave out for the whole market.") },
@@ -53,11 +53,11 @@ export const toolDefinitions: ToolDefinition[] = [
     "market_signal_changed",
     "Check for free whether a market signal changed since your last paid answer, before paying for it again. Returns " +
       "changed: true, false, or null when unknown. Null does not mean unchanged. It does not return the new state. It " +
-      "covers the regime of the whole market, the breadth of 12 large coins (signal), and BTC for crowding and " +
-      "funding, so it says nothing about an answer for another coin.",
+      "covers the regime of the whole market and the breadth of 12 large coins (signal), so it says nothing about an " +
+      "answer for one coin.",
     {
       signal: z
-        .enum(["regime", "signal", "crowding", "funding"])
+        .enum(["regime", "signal"])
         .describe("The signal to check. Each one is the feed /v1/<signal>."),
       since: z.number().int().describe("The answered_at value of your last paid answer, in unix seconds."),
     },
@@ -133,7 +133,7 @@ export const toolDefinitions: ToolDefinition[] = [
   define(
     "ask_data_question",
     'Get one fact in a fixed question format: "fx USD JPY 100", "tvl aave", "chain Base", "cve CVE-2021-44228", ' +
-      '"funding BTC", "price ETH", "energy DE-LU", "weather NL" or "fear-greed". Free text outside these formats is ' +
+      '"price ETH", "energy DE-LU", "weather NL" or "fear-greed". Free text outside these formats is ' +
       "refused, at no cost. Costs about $0.01.",
     { question: z.string().describe("The question, in one of the listed formats.") },
     (client, { question }) => answer(client, "/v1/ask", { q: question }),
