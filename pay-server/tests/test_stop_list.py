@@ -17,7 +17,11 @@ def load(name, path):
 
 
 m = load("nps_stop", os.path.join(REL, "nas_pay_server.py"))
-GONE = sorted(m.STOPPED) + ["/v1/yields", "/v1/stablecoins"]
+# Written out here on purpose: a later release that forgets one of these must fail, whatever its own list says.
+# Take a route off this list only after /mnt/project-files/ops/SOURCE_TERMS.md says that its new source may be sold.
+NEVER = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning", "/v1/liquidation-levels",
+         "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi", "/v1/dex-volume", "/v1/fees"}
+GONE = sorted(NEVER) + ["/v1/yields", "/v1/stablecoins"]
 
 
 class StopList(unittest.TestCase):
@@ -84,7 +88,7 @@ class StopList(unittest.TestCase):
 
     def test_the_rest_still_sells(self):
         paths = [f["path"] for f in m.FEEDS]
-        self.assertFalse(set(paths) & m.STOPPED)
+        self.assertFalse(set(paths) & NEVER)
         self.assertGreater(len(paths), 40)
         for f in m.FEEDS:
             if f["path"] in m.PAUSED | m.STOPPED_PLAIN:

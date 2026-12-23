@@ -2546,7 +2546,7 @@ class RegimeDepegTests(unittest.TestCase):
         self.assertEqual(out["decision"]["label"], "liquidity_stress")
 
     def test_best_sellers_point_at_each_other(self):
-        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-funding", "/v1/lighter-depth"])
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-depth"])
         for p in m.FEEDS_BY_PATH:       # never point at a feed that has stopped
             self.assertFalse([r for r in m.related_feeds(p) + m.related_routes(p) if m.stop_reason(r["path"])], p)
 

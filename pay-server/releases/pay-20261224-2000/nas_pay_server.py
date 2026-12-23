@@ -6368,7 +6368,7 @@ STOPPED = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowdin
            "/v1/liquidation-levels", "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi",
            "/v1/dex-volume", "/v1/fees"}
 STOPPED_PLAIN = {"/v1/yields", "/v1/stablecoins"}          # only without parameters; with parameters read on-chain
-PAUSED = {"/v1/regime", "/v1/brief", "/v1/event-risk"}     # built partly on the above, back once rebuilt without it
+PAUSED = {"/v1/regime", "/v1/brief", "/v1/event-risk", "/v1/lighter-funding"}     # built partly on the above, back once rebuilt without it
 STOP_NOTE = "This answer has stopped for good: the terms of its data source do not allow us to sell it. Nothing was charged."
 PLAIN_NOTE = ("The plain list has stopped for good: the terms of its data source do not allow us to sell it. Nothing was "
               "charged. With parameters this feed still works, read on-chain: ")
