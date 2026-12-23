@@ -131,6 +131,31 @@ class OffSale(unittest.TestCase):
             self.assertIn("stopped for good", d["error"])
             self.assertNotIn("changed", d)
 
+    def test_coin_without_price_history_is_refused_before_the_price(self):
+        for path in ("/v1/pool-check", "/v1/pool-verdict", "/v1/impermanent-loss", "/v1/verdict", "/v1/yields", "/v1/aerodrome-pool", "/v1/pool-track"):
+            v = m.FEEDS_BY_PATH[path]["validate"]
+            for pool in ("OP-ETH", "eth-op", "VIRTUAL-USDC"):
+                got, why = v({"pool": [pool]})
+                self.assertIsNone(got, (path, pool))
+                self.assertIn("No price history", why)
+            for pool in ("ETH-USDC", "WETH-USDT", "CBBTC-WETH", "ARB-ETH"):
+                self.assertIsNotNone(v({"pool": [pool]})[0], (path, pool))
+
+    def test_old_regime_changes_are_not_counted(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "CHANGE_PATH", os.path.join(d, "c.json")):
+            now = 1798200000
+            old = {"state": "crowded_long", "tracked_since": now - 9 * 86400, "changes": [now - 5000], "checked": now - 100}
+            m._save_json(m.CHANGE_PATH, {"/v1/regime": dict(old), "/v1/signal": dict(old, state="mid")})
+            self.assertEqual(m.change_check({"since": [str(now - 6000)]}, now)[1]["status"], "unknown")
+            answers = {"/v1/regime": {"decision": {"label": "neutral"}}, "/v1/signal": {"breadth": {"up_24h": 6, "down_24h": 6}}}
+            with mock.patch.object(m, "build_feed_answer", lambda f, p: (answers[f["path"]], {})):
+                m.change_watch_once(now)
+                m.change_watch_once(now + 900)
+            got = m.change_check({"since": [str(now - 6000)]}, now + 900)[1]
+            self.assertEqual((got["status"], got["changes_7d"], got["changed"]), ("ok", 0, None))
+            self.assertEqual(m._load_json(m.CHANGE_PATH)["/v1/regime"]["tracked_since"], now)       # reset once, not each time
+            self.assertEqual(m.change_check({"feed": ["/v1/signal"]}, now + 900)[1]["changes_7d"], 1)
+
     def test_collector_is_off(self):
         self.assertFalse(m.LIQ_COLLECT)
 

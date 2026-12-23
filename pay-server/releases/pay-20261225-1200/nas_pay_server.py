@@ -3552,6 +3552,13 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
             "note": "Bridge, smart-contract and issuer risk are not scored beyond the tier. Not financial advice."}
 
 
+def pool_price_gap(pool: str) -> str:
+    """Why a pool cannot be judged because a coin has no price history, else "". Asked before any price is quoted."""
+    gaps = [t for t in (_norm_sym(x) for x in pool.split("-", 1)) if t not in POOL_STABLES and t not in CLOSE_FEEDS]
+    return "" if not gaps else "No price history we may use for {}. Covered: {} and dollar stablecoins".format(
+        " and ".join(gaps), ", ".join(CLOSE_FEEDS))
+
+
 def _closes(sym: str) -> List[float]:
     if sym in POOL_STABLES:
         return []
@@ -3915,6 +3922,8 @@ def validate_yields_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[s
     if "pool" in q:
         if not re.fullmatch(r"[a-z0-9.]{2,10}-[a-z0-9.]{2,10}", q["pool"]):
             return None, "pool must look like ETH-USDC"
+        if pool_price_gap(q["pool"]):
+            return None, pool_price_gap(q["pool"])
         out = {"pool": q["pool"].upper()}
         if q.get("range"):
             try:
@@ -6473,6 +6482,8 @@ def validate_verdict(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, st
         p = q["pool"].upper()
         if not re.fullmatch(r"[A-Z0-9.]{2,10}-[A-Z0-9.]{2,10}", p):
             return None, "pool must look like ETH-USDC"
+        if pool_price_gap(p):
+            return None, pool_price_gap(p)
         ch = q.get("chain", "").lower()
         if ch and ch not in LEND_RPCS:
             return None, "chain must be one of: " + ", ".join(c for c in LEND_RPCS if c != "ethereum-prime")
@@ -12658,6 +12669,8 @@ def validate_aero_pool(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, 
     p = (q.get("pool") or "ETH-USDC").upper()
     if not re.fullmatch(r"[A-Z0-9]{2,10}-[A-Z0-9]{2,10}", p):
         return None, "pool must look like ETH-USDC"
+    if pool_price_gap(p):
+        return None, pool_price_gap(p)
     out = {"pool": p}
     if q.get("range"):
         try:
@@ -18746,7 +18759,8 @@ def _breadth_state(d: Dict[str, Any]) -> str:
 
 
 CHANGE_FEEDS: Dict[str, Dict[str, Any]] = {
-    "/v1/regime": {"state": _regime_state, "what": "the market regime label"},
+    # "rules": raise it when the label is made in another way, so that old changes are not counted for the new label
+    "/v1/regime": {"state": _regime_state, "what": "the market regime label", "rules": 2},
     "/v1/signal": {"state": _breadth_state,
                    "what": "market breadth: 70%+ of the 12 coins up over 24h, 70%+ down, or mixed"},
 }
@@ -18782,7 +18796,12 @@ def change_watch_once(now: Optional[int] = None) -> None:
                 state = cf["state"](data)
             except Exception:  # noqa: BLE001 - no read: the check turns to unknown by itself
                 continue
-            change_step(db.setdefault(path, {}), state, int(now or time.time()))
+            rec = db.setdefault(path, {})
+            if rec.get("rules") != cf.get("rules"):
+                rec.clear()
+            change_step(rec, state, int(now or time.time()))
+            if cf.get("rules"):
+                rec["rules"] = cf["rules"]
         _save_json(CHANGE_PATH, db)
 
 
@@ -18799,6 +18818,8 @@ def change_check(query: Dict[str, List[str]], now: Optional[int] = None) -> Tupl
     if raw and not re.fullmatch(r"\d{9,11}", raw):
         return 400, {"error": "since must be unix seconds, e.g. the timestamp of your last paid answer"}
     rec = _load_json(CHANGE_PATH).get(path) or {}
+    if rec.get("rules") != CHANGE_FEEDS[path].get("rules"):
+        rec = {}
     known = bool(rec) and now - int(rec.get("checked") or 0) <= CHANGE_FRESH_SEC
     out: Dict[str, Any] = {"feed": path, "free": True, "watches": CHANGE_FEEDS[path]["what"],
                            "status": "ok" if known else "unknown"}
