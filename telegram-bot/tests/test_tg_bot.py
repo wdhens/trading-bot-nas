@@ -155,6 +155,24 @@ class T(unittest.TestCase):
         tg.handle_message(s, self.msg("/myid", uid=8), 1)
         self.assertIn("8", self.sent[-1][1])
 
+    def test_profile_sets_only_what_differs_and_never_raises(self):
+        calls = []
+        have = {"getMyName": {"name": "Token Check & Crypto Alerts"}}
+        def api(m, **p):
+            calls.append(m)
+            if m == "setMyDescription":
+                raise RuntimeError("flood")
+            return have.get(m, {})
+        tg.api = api
+        tg.set_profile()                     # name equal: skipped; description refused: no exception
+        self.assertNotIn("setMyName", calls)
+        self.assertIn("setMyShortDescription", calls); self.assertIn("setMyDescription", calls)
+        self.assertLessEqual(len(tg.PROFILE["Name"]["name"]), 64)
+        self.assertLessEqual(len(tg.PROFILE["ShortDescription"]["short_description"]), 120)
+        d = tg.PROFILE["Description"]["description"]
+        self.assertLessEqual(len(d), 512)
+        self.assertFalse(any(w in d.lower() for w in ("safe", "scam", "rug")))
+
     def test_depeg(self):
         d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
                               {"symbol": "SML", "pegType": "peggedUSD", "price": 0.5, "circulating": {"peggedUSD": 1e6}},

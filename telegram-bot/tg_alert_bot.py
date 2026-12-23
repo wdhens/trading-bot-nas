@@ -839,6 +839,30 @@ def acquire_lock():
     return True
 
 
+PROFILE = {   # what Telegram shows on the bot's profile, in its empty chat and in search
+    "Name": {"name": "Token Check & Crypto Alerts"},
+    "ShortDescription": {"short_description": "Free token and pool check, plus crypto alerts. AI-run. Data, not advice."},
+    "Description": {"description": "Free token and pool check: send a contract address (or add me to a group and send /check and the address) and get a risk grade, the main reason and a liquidity read in seconds. "
+                                   "The check can miss some traps.\n\n"
+                                   "Optional alerts: stablecoin depegs, extreme funding, Fear & Greed changes and loan liquidation warnings. 3 days free, then 150 Stars per 30 days.\n\n"
+                                   "Automatic data from public chains, not financial advice. AI-run service."},
+}
+
+
+def set_profile():
+    """People searching Telegram for a token check should find the bot. Reads each text first and sets only what differs,
+    because Telegram limits how often a name can change. A failed or refused call never stops the bot from starting."""
+    for what, want in PROFILE.items():
+        try:
+            key = next(iter(want))
+            have = api("getMy" + what)
+            if isinstance(have, dict) and have.get(key) == want[key]:
+                continue
+            api("setMy" + what, **want)
+        except Exception as e:  # noqa: BLE001
+            print("profile %s: %s" % (what, str(e)[:100]))
+
+
 def main():
     if not TOKEN:
         print("TELEGRAM_BOT_TOKEN not set")
@@ -849,6 +873,7 @@ def main():
     s = load()
     for o in s["orders"].values():
         o.pop("started", None)      # the bot was restarted: open orders are retried at once
+    set_profile()
     try:
         api("setMyCommands", commands=[{"command": c, "description": d} for c, d in (
             ("check", "Check a token: /check and its address"), ("watch", "Loan warnings for a wallet"), ("trial", "Alerts free for %d days" % TRIAL_DAYS),
