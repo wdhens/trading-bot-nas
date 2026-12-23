@@ -3,7 +3,8 @@
   "name": "io.github.wdhens/paid-data-feeds",
   "title": "Pay-per-call data feeds",
   "description": "Token and pool risk checks, crypto/DeFi, EU power, CVE risk. Free tools, then x402 USDC or credit.",
-  "version": "3.106.0",
+  "version": "3.106.1",
+  "websiteUrl": "https://strawberryking.synology.me/check?src=a",
   "remotes": [
     {
       "type": "streamable-http",
