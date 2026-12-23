@@ -37,6 +37,8 @@ Fixed on 2026-12-23 before the run: Ethereum is also tried on tools/traps/ethere
 its design half and without tokens used here). The sale test did not change since 26 of 31, so both sets count together: 90% of all of them.
 Result: 27 of the 29 tokens have no pool with $250 left, one is caught, and one label was wrong (1,518 holders sold elsewhere). Together 27 of 32
 (84%): Ethereum stays closed. Old lists run dry within days, so a next set has to be collected while the pools are still filled.
+Stricter from 2026-12-23: real sales no longer take a label out. On Base we found tokens (DIA, BCAT) where insiders sell all day at full price
+and a new wallet gets nothing. The BNB Chain result stays 20 of 22, because no label there was set aside on sales alone.
 The first BNB run also led to a fix: the sale is now tested again an hour and 20 blocks after the purchase.
 """
 import argparse
@@ -62,7 +64,7 @@ def outside_evidence(chain, token):
     pairs = acc.get("https://api.dexscreener.com/latest/dex/tokens/" + token).get("pairs") or []
     sales = max([((p.get("txns") or {}).get("h24") or {}).get("sells") or 0 for p in pairs] or [0])
     wrong = "SELL LIMIT" not in str(res.get("honeypotReason")).upper() and (
-        res.get("isHoneypot") is False or (sold + failed >= 5 and sold >= 0.8 * (sold + failed)) or sales >= 10)
+        res.get("isHoneypot") is False or (sold + failed >= 5 and sold >= 0.8 * (sold + failed)))
     return {"holders_sold_elsewhere": sold, "holders_failed_elsewhere": failed, "real_sales_24h": sales, "label_wrong": wrong}
 
 

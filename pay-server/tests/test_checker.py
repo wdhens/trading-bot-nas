@@ -181,7 +181,7 @@ class Checker(unittest.TestCase):
 
     def test_title_shows_address_because_symbols_can_be_faked(self):
         m.build_verdict_query, _ = fake()
-        self.assertIn("<title>TKN (0x8335...2913) on base: Caution", self.get("/check/token/base/" + A)[1].decode())
+        self.assertIn("<title>TKN (0x8335...2913) token risk check on Base,", self.get("/check/token/base/" + A)[1].decode())
 
     def test_engine_failure_is_502_not_cached(self):
         def boom(params):
