@@ -8769,6 +8769,27 @@ def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool,
 TG_STATUS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot", "status.json")
 
 
+def telegram_setup() -> Dict[str, Any]:
+    """Why the bot is not running, for /health. The updater writes in pay_state.json what it did with the bot. Fixed words only: never a token,
+    a part of it or a line from the log, just the type of the last error."""
+    here = os.path.dirname(TG_STATUS_PATH)
+    try:
+        with open(os.path.join(here, "..", "pay_state.json")) as f:
+            said = str(json.load(f).get("last_tg") or "")
+    except (OSError, ValueError, AttributeError):
+        return {"token_set": None, "start": "unknown", "last_error": None}
+    word = next((w for part, w in (("checksum", "wrong_file"), ("failed", "failed"), ("started", "started"), ("running", "started")) if part in said), "not_tried")
+    err = None
+    try:
+        with open(os.path.join(here, "bot.log"), "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4000))
+            err = (re.findall(r"^([A-Z][A-Za-z]{2,30}(?:Error|Exception|Interrupt))\b", f.read().decode("utf-8", "replace"), re.M) or [None])[-1]
+    except OSError:
+        pass
+    return {"token_set": bool(said), "start": word, "last_error": err}      # the updater says nothing at all when its task has no token
+
+
 def telegram_status(now: Optional[float] = None) -> Dict[str, Any]:
     """3.113.0: is our Telegram bot alive and used? Written by the bot itself every round (about 25 seconds)."""
     try:
@@ -8783,7 +8804,7 @@ def telegram_status(now: Optional[float] = None) -> Dict[str, Any]:
         out["username"] = name if re.fullmatch(r"[A-Za-z0-9_]{5,32}", name) else None
         return out
     except (OSError, ValueError, KeyError, TypeError):
-        return {"running": False, "last_seen_sec": None}
+        return {"running": False, "last_seen_sec": None, "setup": telegram_setup()}
 
 
 def telegram_card() -> str:

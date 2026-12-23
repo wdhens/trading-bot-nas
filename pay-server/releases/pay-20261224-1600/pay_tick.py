@@ -380,6 +380,11 @@ def tg_run(st):
             f.write(data)
         os.replace(TG + ".tmp", TG)
         restart = True
+    # a changed token or TG_ setting restarts the bot by itself; only a fingerprint is kept, in this folder
+    env = hashlib.sha256("|".join(k + "=" + v for k, v in sorted(os.environ.items()) if k.startswith(("TG_", "TELEGRAM_"))).encode()).hexdigest()
+    if st.get("tg_env") != env:
+        st["tg_env"] = env
+        restart = True
     d = os.path.join(D, "telegram-bot")
     os.makedirs(d, exist_ok=True)
     lock = os.path.join(d, "bot.lock")

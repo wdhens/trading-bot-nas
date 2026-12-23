@@ -228,6 +228,47 @@ class Page(unittest.TestCase):
                 json.dump(dict(d, t=m.time.time(), username='x"><script>'), f)
             self.assertNotIn("In Telegram", m.checker_home_page([]))
 
+    def test_telegram_setup_says_why_without_leaking(self):
+        top = tempfile.mkdtemp(); here = os.path.join(top, "telegram-bot"); os.makedirs(here)
+        with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(here, "status.json")):
+            self.assertEqual(m.telegram_status()["setup"], {"token_set": None, "start": "unknown", "last_error": None})
+            with open(os.path.join(here, "bot.log"), "w") as f:
+                f.write("Traceback\nValueError: bad 123456:SECRET\nRuntimeError: https://api.telegram.org/bot123456:SECRET/x\nSECRETError123: no\n")
+            for said, token, start in ((None, False, "not_tried"), ("telegram bot started (pid 7)", True, "started"), ("telegram bot running (pid 7)", True, "started"),
+                                       ("telegram bot: download checksum wrong, not run", True, "wrong_file"), ("telegram bot failed: 123456:SECRET", True, "failed")):
+                with open(os.path.join(top, "pay_state.json"), "w") as f:
+                    json.dump({"last_tg": said}, f)
+                got = m.telegram_status()
+                self.assertEqual(got["setup"], {"token_set": token, "start": start, "last_error": "RuntimeError"})
+                self.assertNotIn("SECRET", json.dumps(got))
+
+    def test_updater_restarts_the_bot_when_its_settings_change(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tick_tg", os.path.join(os.path.dirname(m.__file__), "pay_tick.py"))
+        tick = importlib.util.module_from_spec(spec); spec.loader.exec_module(tick)
+        d = tempfile.mkdtemp(); killed, started, st = [], [], {}
+        def kill(pid, sig):
+            if sig:
+                killed.append(pid)
+        def popen(*a, **k):
+            started.append(k["env"]["TELEGRAM_BOT_TOKEN"])
+            with open(os.path.join(d, "telegram-bot", "bot.lock"), "w") as f:
+                f.write("4242")
+            return mock.Mock(pid=4242)
+        with mock.patch.object(tick, "D", d), mock.patch.object(tick, "TG", os.path.join(d, "bot.py")), mock.patch.object(tick, "TG_SHA256", m.hashlib.sha256(b"x").hexdigest()), \
+                mock.patch.object(tick, "fetch", lambda u: b"x"), mock.patch.object(tick.os, "kill", kill), mock.patch.object(tick.subprocess, "Popen", popen), \
+                mock.patch.object(tick.time, "sleep", lambda s: None), mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "old:SECRET"}):
+            tick.tg_run(st); tick.tg_run(st)
+            self.assertEqual((started, killed), (["old:SECRET"], []))              # no needless restart
+            os.environ["TELEGRAM_BOT_TOKEN"] = "new:SECRET"
+            tick.tg_run(st); tick.tg_run(st)
+            self.assertEqual((started, killed), (["old:SECRET", "new:SECRET"], [4242]))
+            os.environ["TG_ADMIN_ID"] = "5"
+            tick.tg_run(st)
+            self.assertEqual((len(started), "SECRET" in json.dumps(st)), (3, False))
+            del os.environ["TELEGRAM_BOT_TOKEN"]
+            self.assertIsNone(tick.tg_run(st))
+
     def test_loan_view(self):
         res = {"answer": {"label": "caution", "health_factor": 1.2}, "as_of": 1, "markets_failed": [],
                "positions": {"base": {"collateral_fall_to_liquidation_pct": 9.0}, "gnosis": {"collateral_fall_to_liquidation_pct": 30.0}},
