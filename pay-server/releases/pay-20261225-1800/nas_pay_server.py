@@ -14496,6 +14496,17 @@ def _track_active_keys(db: Dict[str, Any], now: int) -> set:
     return {s["key"] for s in (db.get("subs") or {}).values() if s.get("exp", 0) > now}
 
 
+CODE_OF_FINDING = {"HIGH_RISK_FOUND": "AVOID"}      # tracking only
+
+
+def track_view(x: Dict[str, Any]) -> Dict[str, Any]:
+    """A tracking row as the buyer sees it: `finding` and no `decision`, also for rows stored before `finding` existed."""
+    code = x.get("decision")
+    out = {"finding": [finding_of(c) for c in code] if isinstance(code, list) else finding_of(code)}
+    out.update((k, v) for k, v in x.items() if k not in ("finding", "decision", "finding_note"))
+    return out
+
+
 def track_snap(data: Dict[str, Any], now: int) -> Dict[str, Any]:
     a = data.get("answer") or {}
     return {"ts": now, "finding": finding_of(a.get("decision")), "decision": a.get("decision"), "confidence": a.get("confidence"), "rules": VERDICT_RULES,
@@ -14562,12 +14573,12 @@ def build_track_preview(params: Dict[str, str]) -> Dict[str, Any]:
     if _track_key(item) not in active and len(active) >= TRACK_MAX_TOKENS:
         raise TrackRefused("Tracking capacity is full right now ({} tokens and pools). Not charged; try again in a few days."
                            .format(TRACK_MAX_TOKENS), 503)
-    return {"feed": "token_track", "query": item, "first_read": data["answer"], "dimensions": data["dimensions"],
-            "tracking": {"days": TRACK_DAYS, "snapshots": "one verdict per day, plus an entry whenever the decision, "
+    return {"feed": "token_track", "query": item, "first_read": track_view(data["answer"]), "dimensions": data["dimensions"],
+            "tracking": {"days": TRACK_DAYS, "snapshots": "one verdict per day, plus an entry whenever the finding, "
                                                           "a dimension or a risk flag changes",
                          "preview_only": True},
             "alerts_cover": {k: TRACK_EVENT_KINDS[k] for k in track_watch_covers(watch)},
-            "first_snapshot": track_snap(data, now), "first_watch": watch,
+            "first_snapshot": track_view(track_snap(data, now)), "first_watch": watch,
             "not_checked": data.get("not_checked"), "as_of": data.get("as_of")}
 
 
@@ -14576,7 +14587,8 @@ def track_after_paid(params: Dict[str, str], settlement: Optional[Dict[str, Any]
     item = data["query"]
     key = _track_key(item)
     tid = "trk_" + secrets.token_urlsafe(18)
-    snap = dict(data["first_snapshot"], ts=now)  # read before payment, so nothing can fail here on RPC
+    found = data["first_snapshot"]["finding"]
+    snap = dict(data["first_snapshot"], ts=now, decision=CODE_OF_FINDING.get(found, found))  # read before payment, so nothing can fail here on RPC
     exp = now + TRACK_DAYS * 86400
     wallet = str((settlement or {}).get("payer") or "")[:80]
     with _TRACK_LOCK:
@@ -14643,8 +14655,8 @@ def track_status(tid: str) -> Tuple[int, Dict[str, Any]]:
                  "active": active, "started_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(sub["start"])),
                  "expires_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(sub["exp"])),
                  "days_left": max(0, round((sub["exp"] - now) / 86400, 1)),
-                 "current": snaps[-1], "snapshot_count": len(snaps), "history": snaps[-TRACK_MAX_SNAPS:],
-                 "changes": changes[-30:], "changed_since_start": bool(changes),
+                 "current": track_view(snaps[-1]), "snapshot_count": len(snaps), "history": [track_view(x) for x in snaps[-TRACK_MAX_SNAPS:]],
+                 "changes": [track_view(x) for x in changes[-30:]], "changed_since_start": bool(changes),
                  "last_read_failed": err if active and err.get("ts", 0) > snaps[-1]["ts"] else None,
                  "tracked_by": sum(1 for s in db["subs"].values() if s["key"] == sub["key"] and s["exp"] > now),
                  "next_snapshot_after_utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(rec["last_run"] + TRACK_INTERVAL_SEC)) if active else None,
@@ -15312,7 +15324,7 @@ TRACK_ALIASES: List[Dict[str, Any]] = [
                     "contract upgrade, owner or admin change, pause, large mint, liquidity drop and stablecoin depeg, as far as "
                     "readable for that token. Plus a daily risk verdict and change log. Poll free or have alerts sent to your "
                     "https address. Unreadable tokens are refused before payment. No auto-renew. Not advice. $1.",
-     "example": {"feed": "token_track", "first_read": {"decision": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.8},
+     "example": {"feed": "token_track", "first_read": {"finding": "NO_MATERIAL_RED_FLAGS_DETECTED", "confidence": 0.8},
                  "alerts_cover": {"contract_upgraded": "contract code replaced (proxy upgrade)"}, "tracking": _TRACK_EXAMPLE}}),
     dict(_TRACK_COMMON, **{"path": "/v1/pool-track", "key": "pool_track",
      "builder": lambda: build_track_preview({"chain": "base", "pool": "ETH-USDC"}),
@@ -15323,7 +15335,7 @@ TRACK_ALIASES: List[Dict[str, Any]] = [
                     "15 to 60 minutes for a liquidity drop and, for both tokens, contract upgrade, owner or admin change, pause, "
                     "large mint and depeg, as far as readable. Plus a daily pool verdict and change log. Poll free or have alerts "
                     "sent to your https address. Unreadable pools are refused before payment. No auto-renew. Not advice. $1.",
-     "example": {"feed": "token_track", "first_read": {"subject": "pool", "decision": "CAUTION", "confidence": 0.55},
+     "example": {"feed": "token_track", "first_read": {"subject": "pool", "finding": "CAUTION", "confidence": 0.55},
                  "alerts_cover": {"liquidity_drop": "watched pool lost 50% or more of its liquidity within 24 h"}, "tracking": _TRACK_EXAMPLE}}),
 ]
 ALIAS_FEEDS.extend(TRACK_ALIASES)

@@ -66,7 +66,7 @@ class TokenTrack(unittest.TestCase):
         self.assertEqual(st["snapshot_count"], 2)
         self.assertTrue(st["changed_since_start"])
         ch = st["changes"][0]
-        self.assertEqual(ch["decision"], ["NO_MATERIAL_RED_FLAGS_DETECTED", "CAUTION"])
+        self.assertEqual(ch["finding"], ["NO_MATERIAL_RED_FLAGS_DETECTED", "CAUTION"])
         self.assertEqual(ch["flags_added"], ["can_pause"])
 
     def test_not_run_before_interval_and_stops_after_expiry(self):

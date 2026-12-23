@@ -70,6 +70,27 @@ class HighRiskLabel(unittest.TestCase):
         self.assertIsNone(m.track_diff(old, m.track_snap(verdict(), 2)))
         self.assertEqual(m.track_diff(old, dict(old, ts=2, decision="CAUTION"))["finding"], ["HIGH_RISK_FOUND", "CAUTION"])
 
+    def test_tracking_answers_never_carry_the_old_code_and_the_file_keeps_it(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "TRACK_PATH", os.path.join(d, "track.json")):
+            data = dict(verdict(), dimensions={"contract": {"level": "critical"}})
+            with mock.patch.object(m, "_track_build", lambda rec: data), mock.patch.object(m, "track_new_watch", lambda *a: {}), \
+                    mock.patch.object(m, "track_watch_covers", lambda w: []):
+                preview = m.build_track_preview({"token": A, "chain": "base"})
+                paid = m.track_after_paid({}, {"payer": "0x1"}, preview)
+            stored = m._load_json_strict(m.TRACK_PATH)
+            rec = next(iter(stored["tokens"].values()))
+            self.assertEqual(rec["snaps"][-1]["decision"], "AVOID")
+            now = rec["snaps"][-1]["ts"]
+            rec["snaps"].append({"ts": now, "decision": "AVOID", "dims": {}, "factors": [], "rules": 1})          # as 3.124.0 stored it
+            rec["changes"].append({"ts": now, "decision": ["CAUTION", "AVOID"], "dimensions": {}})
+            m._save_json(m.TRACK_PATH, stored)
+            status = m.track_status(paid["tracking"]["id"])[1]
+        self.assertEqual(status["current"]["finding"], "HIGH_RISK_FOUND")
+        self.assertEqual(status["changes"][-1]["finding"], ["CAUTION", "HIGH_RISK_FOUND"])
+        for answer in (preview, paid, status):
+            self.assertIsNone(OLD.search(json.dumps(answer)))
+            self.assertNotIn('"decision"', json.dumps(answer))
+
     def test_offers_do_not_say_what_to_do(self):
         for f in m.FEEDS:
             text = json.dumps([f["title"], f["description"], f.get("tags"), f.get("example")])
