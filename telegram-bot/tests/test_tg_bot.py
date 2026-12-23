@@ -75,6 +75,74 @@ class T(unittest.TestCase):
         tg.handle_message(s, self.msg("later"), 1001 + tg.ASK_DAYS * 86400)    # old ones are thrown away
         self.assertEqual([a["text"] for a in s["asks"].values()], ["later"])
 
+    def test_token_never_reaches_the_log(self):
+        import contextlib, io, subprocess
+        tok = "123456789:AAsecretSECRET_x-1"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tg.log("URL can't contain control characters. '/bot%s /getMyName'" % tok)          # any token, also one with a typo in the middle
+        self.assertNotIn("secret", out.getvalue())
+        def start(value, code="import tg_alert_bot as t; print(repr(t.TOKEN)); print(t.main() if t.TOKEN != '%s' else 'go')" % tok):
+            env = dict(os.environ, TELEGRAM_BOT_TOKEN=value, TG_BOT_DIR=tempfile.mkdtemp())
+            return subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(os.path.abspath(tg.__file__)), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
+        for ok in (tok, tok + " ", " " + tok + "\n", "'%s'" % tok, '"%s"' % tok):
+            self.assertTrue(start(ok).strip().endswith("go"), ok)
+        for bad in ("", "PASTE_THE_NEW_TOKEN", tok.replace("secret", " ")):                     # stops with a word that /health can show
+            self.assertIn("\nTokenShapeError: ", start(bad)); self.assertTrue(start(bad).strip().endswith("2"))
+
+    def test_unknown_report_chain_never_calls_the_server(self):
+        real = tg.token_check
+        tg.token_check = lambda *a: self.fail("called in the main loop")
+        try:
+            tg.handle_message(tg.load(), self.msg("/start rep-foo-xxxx"), 1000)
+            tg.handle_message(tg.load(), self.msg("/start rep-foo-0x" + "a" * 40), 1000)
+        finally:
+            tg.token_check = real
+        self.assertTrue(all("no full report" in x for _, x in self.sent))
+
+    def test_checkout_refuses_a_closed_chain(self):
+        got = []
+        tg.api = lambda m, **p: got.append((m, p["ok"]))
+        for payload in ("rep:base:0x1", "rep:bnb:0x1", "sub30", "rep"):
+            tg.handle_update(tg.load(), {"pre_checkout_query": {"id": "1", "invoice_payload": payload}})
+        self.assertEqual([ok for _, ok in got], [False, True, True, False])
+
+    def test_lock_of_another_program_does_not_stop_the_bot(self):
+        import subprocess
+        os.makedirs(tg.DIR, exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]); q = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "tg_alert_bot.py"])
+        try:
+            for pid, free in ((p.pid, True), (q.pid, False)):
+                with open(tg.LOCK_F, "w") as f:
+                    f.write(str(pid))
+                self.assertEqual(tg.acquire_lock(), free)
+        finally:
+            p.kill(); q.kill(); p.wait(); q.wait(); os.remove(tg.LOCK_F)
+
+    def test_loop_saves_before_telegram_forgets(self):
+        class Stop(BaseException):
+            pass
+        calls = []
+        def api(m, **p):
+            if m == "getUpdates":
+                calls.append(p["offset"])
+                if len(calls) == 1:
+                    return [{"update_id": 7, "message": self.msg("where is my refund")}, {"update_id": 8, "message": {"broken": 1}}]
+                with open(tg.STATE_F) as f:
+                    calls.append(f.read())
+                raise Stop()
+            return {"username": "adbot"}
+        old, tg.api, tg.TOKEN = tg.TOKEN, api, "123456:" + "A" * 20
+        zz, tg.time.sleep = tg.time.sleep, lambda x: None
+        try:
+            with self.assertRaises(Stop):
+                tg.main()
+        finally:
+            tg.TOKEN = old; tg.time.sleep = zz
+            for f in (tg.LOCK_F, tg.STATE_F):
+                os.path.exists(f) and os.remove(f)
+        self.assertEqual(calls[1], 9); self.assertIn("where is my refund", calls[2])
+
     def test_paysupport_promises_only_what_works(self):
         tg.handle_message(tg.load(), self.msg("/paysupport"), 1000)
         self.assertIn(tg.SUPPORT_MAIL, self.sent[-1][1]); self.assertIn("Telegram id 5", self.sent[-1][1])
@@ -158,6 +226,9 @@ class T(unittest.TestCase):
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
         ton = "EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT"
         tg.desk = lambda path, who, form=None: (200, {"chain": "ton", "decision": "CAUTION", "accuracy_tested": True})
+        tg.handle_message(s, self.msg("/start rep-ton-" + ton, uid=9), 1000)
+        self.assertEqual([m for m, p in calls if m == "sendInvoice"], [])            # not known yet; the server is never asked from the main loop
+        tg.token_check(ton, "x")                                                     # what a free check does
         tg.handle_message(s, self.msg("/start rep-ton-" + ton, uid=9), 1000)
         self.assertEqual([p["payload"] for m, p in calls if m == "sendInvoice"], ["rep:ton:" + ton])
         self.assertEqual(tg.TOKEN_RE.search("look at %s now" % ton).group(1), ton)

@@ -26,14 +26,21 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(" \t\r\n'\"")      # pasted by hand: a stray space or quote must not break it
+
+
+def log(text):
+    """Everything this program writes goes through here: an error text can hold the whole address, and the token is part of that."""
+    print(re.sub(r"\d{5,}:[A-Za-z0-9_-]{8,}", "***", (str(text).replace(TOKEN, "***") if len(TOKEN) > 8 else str(text))), flush=True)
+
+
 DIR = os.environ.get("TG_BOT_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot")
 STATE_F = os.path.join(DIR, "state.json")
 STATUS_F = os.path.join(DIR, "status.json")      # counts only, read by the pay server for /health and the link on /check
 LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
 CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
-ADMIN = os.environ.get("TG_ADMIN_ID", "")
+ADMIN = os.environ.get("TG_ADMIN_ID", "").strip()
 SUPPORT_MAIL = "claude.patriot489@passinbox.com"     # the public support address of the pay server's legal pages
 ASK_CHARS, ASK_DAYS, ASK_PER_USER, ASK_MAX = 1000, 90, 5, 500
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
@@ -185,7 +192,7 @@ def fetch_all():
             g[name] = http_json(url, timeout=20)
         except Exception as e:
             g[name] = None
-            print("fetch %s failed: %s" % (name, str(e)[:80]))
+            log("fetch %s failed: %s" % (name, str(e)[:80]))
     return g
 
 
@@ -307,7 +314,7 @@ def renewal_link():
     try:
         return invoice_link()
     except RuntimeError as e:
-        print("renewal link: %s" % e)
+        log("renewal link: %s" % e)
         return None
 
 
@@ -448,7 +455,7 @@ def answer_inline(qid, uid, token):
              "input_message_content": {"message_text": check_text(d), "link_preview_options": {"is_disabled": True}},
              "reply_markup": check_buttons(d)}])
     except RuntimeError as e:                    # Telegram forgets a query after some seconds; the result is cached for the next one
-        print("inline: %s" % e)
+        log("inline: %s" % e)
 
 
 def handle_check(s, m, t):
@@ -772,7 +779,7 @@ def handle_message(s, m, t=None):
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
     elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
         parts = words[1].split("-", 2)
-        if len(parts) == 3 and (report_open(parts[1]) or (parts[1] not in REPORT_CHAINS and token_check(parts[2], "tg-%s" % chat)[0] == 200 and report_open(parts[1]))) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", parts[2]):
+        if len(parts) == 3 and report_open(parts[1]) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", parts[2]):
             try:
                 report_invoice(chat, parts[1], parts[2])
             except RuntimeError as e:
@@ -844,10 +851,14 @@ def handle_message(s, m, t=None):
 def handle_update(s, up, t=None):
     if "pre_checkout_query" in up:
         q = up["pre_checkout_query"]
+        what = str(q.get("invoice_payload") or "").split(":")
         try:
-            api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=True)
+            if what[0] == "rep" and not report_open(what[1] if len(what) > 1 else ""):      # an old invoice of a chain that is closed now
+                api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=False, error_message="We no longer sell this report. The free check still works: send the token address.")
+            else:
+                api("answerPreCheckoutQuery", pre_checkout_query_id=q["id"], ok=True)
         except RuntimeError as e:
-            print("precheckout: %s" % e)
+            log("precheckout: %s" % e)
     elif "inline_query" in up:
         q = up["inline_query"]
         hit = TOKEN_RE.fullmatch((q.get("query") or "").strip())
@@ -877,7 +888,9 @@ def acquire_lock():
             pid = int(f.read().strip() or 0)
         if pid and pid != os.getpid():
             os.kill(pid, 0)
-            return False
+            with open("/proc/%d/cmdline" % pid, "rb") as f:      # after a reboot the number can belong to any program
+                if b"tg_alert_bot" in f.read():
+                    return False
     except (FileNotFoundError, ValueError, ProcessLookupError):
         pass
     except PermissionError:
@@ -908,15 +921,15 @@ def set_profile():
                 continue
             api("setMy" + what, **want)
         except Exception as e:  # noqa: BLE001
-            print("profile %s: %s" % (what, str(e)[:100]))
+            log("profile %s: %s" % (what, str(e)[:100]))
 
 
 def main():
-    if not TOKEN:
-        print("TELEGRAM_BOT_TOKEN not set")
+    if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{8,}", TOKEN):
+        log("TokenShapeError: TELEGRAM_BOT_TOKEN is missing or does not look like 123456:letters")      # /health shows the first word
         return 2
     if not acquire_lock():
-        print("already running")
+        log("already running")
         return 0
     s = load()
     for o in s["orders"].values():
@@ -928,7 +941,7 @@ def main():
             ("subscribe", "Alerts, %d Stars per 30 days" % PRICE), ("status", "Your access"), ("unwatch", "Stop and delete watched wallets"),
             ("invite", "Invite a friend, both get free days"), ("stop", "Mute alerts"), ("help", "What this bot does"))])
     except Exception as e:  # noqa: BLE001
-        print("setMyCommands: %s" % str(e)[:120])
+        log("setMyCommands: %s" % str(e)[:120])
     last_poll = 0
     g = {}
     while True:
@@ -938,7 +951,10 @@ def main():
                     return 0  # someone else took the lock
             for up in api("getUpdates", offset=s["offset"], timeout=25, allowed_updates=["message", "pre_checkout_query", "inline_query", "my_chat_member"]):
                 s["offset"] = up["update_id"] + 1
-                handle_update(s, up)
+                try:
+                    handle_update(s, up)
+                finally:
+                    save(s)                      # the next getUpdates tells Telegram that this one is done, so it must be on disk
             t = now()
             if t - last_poll >= 300:
                 last_poll = t
@@ -954,7 +970,7 @@ def main():
             save(s)
             write_status(s)
         except Exception as e:  # keep running; the watchdog restarts us if we die
-            print("loop error: %s" % str(e)[:160])
+            log("loop error: %s" % str(e)[:160])
             try:
                 write_status(s, str(e))
             except OSError:

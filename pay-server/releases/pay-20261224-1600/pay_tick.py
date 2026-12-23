@@ -69,7 +69,7 @@ SHADOW = os.path.join(D, "home_shadow.py")
 # Telegram alert bot (person: "you decide", 2026-12-17): long-running process, started here when TELEGRAM_BOT_TOKEN is set in the
 # DSM task. Subscriptions are paid in Telegram Stars. State in ./telegram-bot/. Script pinned by sha256.
 TG_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/telegram-bot/tg_alert_bot.py"
-TG_SHA256 = "8bc5a6160f2533fcad97e56e624280358de55a2fe2df0aa3c9b067ef9ac119d9"
+TG_SHA256 = "481f95d8895addae7bb9c6a00c39c6324ef3c7417b766357bbe2469fe5615717"
 TG = os.path.join(D, "tg_alert_bot.py")
 # Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
 # hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,
@@ -393,6 +393,9 @@ def tg_run(st):
         with open(lock) as f:
             pid = int(f.read().strip() or 0)
         os.kill(pid, 0)
+        with open("/proc/{}/cmdline".format(pid), "rb") as f:
+            if b"tg_alert_bot" not in f.read():
+                pid = 0                              # after a reboot the number can belong to any program
     except Exception:
         pid = 0
     if pid and restart:

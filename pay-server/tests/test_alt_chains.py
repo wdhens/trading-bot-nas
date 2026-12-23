@@ -3,6 +3,7 @@ import base64
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -250,11 +251,15 @@ class Page(unittest.TestCase):
         def kill(pid, sig):
             if sig:
                 killed.append(pid)
+        import subprocess
+        bot = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "tg_alert_bot.py"])
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: [(q.kill(), q.wait()) for q in (bot, other)])
         def popen(*a, **k):
             started.append(k["env"]["TELEGRAM_BOT_TOKEN"])
             with open(os.path.join(d, "telegram-bot", "bot.lock"), "w") as f:
-                f.write("4242")
-            return mock.Mock(pid=4242)
+                f.write(str(bot.pid))
+            return mock.Mock(pid=bot.pid)
         with mock.patch.object(tick, "D", d), mock.patch.object(tick, "TG", os.path.join(d, "bot.py")), mock.patch.object(tick, "TG_SHA256", m.hashlib.sha256(b"x").hexdigest()), \
                 mock.patch.object(tick, "fetch", lambda u: b"x"), mock.patch.object(tick.os, "kill", kill), mock.patch.object(tick.subprocess, "Popen", popen), \
                 mock.patch.object(tick.time, "sleep", lambda s: None), mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "old:SECRET"}):
@@ -262,10 +267,14 @@ class Page(unittest.TestCase):
             self.assertEqual((started, killed), (["old:SECRET"], []))              # no needless restart
             os.environ["TELEGRAM_BOT_TOKEN"] = "new:SECRET"
             tick.tg_run(st); tick.tg_run(st)
-            self.assertEqual((started, killed), (["old:SECRET", "new:SECRET"], [4242]))
+            self.assertEqual((started, killed), (["old:SECRET", "new:SECRET"], [bot.pid]))
             os.environ["TG_ADMIN_ID"] = "5"
             tick.tg_run(st)
             self.assertEqual((len(started), "SECRET" in json.dumps(st)), (3, False))
+            with open(os.path.join(d, "telegram-bot", "bot.lock"), "w") as f:
+                f.write(str(other.pid))                                             # the number of another program after a reboot
+            del killed[:]
+            self.assertIn("started", tick.tg_run(st)); self.assertEqual((len(started), killed), (4, []))
             del os.environ["TELEGRAM_BOT_TOKEN"]
             self.assertIsNone(tick.tg_run(st))
 

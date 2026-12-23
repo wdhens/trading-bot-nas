@@ -19656,7 +19656,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"accounts": ["0xef5eB65C50CDc309Ba168E4f0a94B707951bA71e"]})
             return
         if path == "/internal/tg-full":  # 3.115.0: the Telegram bot hands a paid full report (bought in Stars) to its buyer; secret from the bot token
-            tg_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+            tg_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(" \t\r\n'\"")      # same cleaning as in the bot
             want = hashlib.sha256(("tgfull:" + tg_tok).encode()).hexdigest()
             if not tg_tok or not hmac.compare_digest(self.headers.get("X-Desk-Key", ""), want):
                 self._send(404, b"Not found", "text/plain")

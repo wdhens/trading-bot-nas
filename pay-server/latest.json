@@ -3,11 +3,11 @@
   "files": {
     "nas_pay_server.py": {
       "url": "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/pay-server/releases/pay-20261224-1600/nas_pay_server.py",
-      "sha256": "499941688d80c8a5b2de39dce682a2840b757830d62e0e591704b17ebdf9b211"
+      "sha256": "269349235c0033a00119d45d99d50bfd65d44f8ebfd890f973a3466a3700e507"
     },
     "pay_tick.py": {
       "url": "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/pay-server/releases/pay-20261224-1600/pay_tick.py",
-      "sha256": "b5985c0caabf220294def4bb6d6cbd03797f806831c7a634a16f3cc48188d833"
+      "sha256": "5d895fa129468b606e58775f85e2b7306e523d1bf09db40c277472e83d765f82"
     }
   }
 }
