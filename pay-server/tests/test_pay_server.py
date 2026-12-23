@@ -182,11 +182,8 @@ class CatalogTests(unittest.TestCase):
             self.assertGreater(int(f["price"]), 0)
         self.assertLessEqual(len(m.FEEDS) + 8, m.CACHE_MAX_ENTRIES)
 
-    def test_crowding_wording(self):
-        self.assertIn("not a backtested signal", m.FEEDS_BY_PATH["/v1/crowding"]["description"])
-
     def test_new_feeds_present(self):
-        self.assertIn("/v1/crowding", m.FEEDS_BY_PATH)
+        self.assertNotIn("/v1/crowding", m.FEEDS_BY_PATH)     # 3.123.0: off sale, see test_off_sale.py
         self.assertIn("/v1/lighter-depth", m.FEEDS_BY_PATH)
 
     def test_payto_unchanged(self):
@@ -452,7 +449,7 @@ class OwnDiscoverabilityTests(unittest.TestCase):
             info = m.resource_info(f)
             self.assertLessEqual(len(info["serviceName"]), 32, f["path"])
             self.assertLessEqual(len(info["tags"]), 5)
-        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/funding"])["serviceName"], "Crypto Funding Rate")
+        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/lighter-funding"])["serviceName"], "Funding Rates Compared")
         self.assertIn("our_numbers", m.build_discoverability())
         self.assertIn("Base URL:", m.llms_txt())
         self.assertIn("electricity", m.llms_txt().split("\n")[2])
@@ -918,8 +915,8 @@ class FeedTapeTests(unittest.TestCase):
         self.assertEqual(m.feedtape_days(self.tmp), ["2026-12-12"])
 
     def test_as_of_validate(self):
-        self.assertEqual(m.validate_as_of_params({"source": ["feedtape"], "at": ["2026-12-10T12:00Z"]})[0],
-                         {"source": "feedtape", "at": "2026-12-10T12:00:00Z"})
+        self.assertEqual(m.validate_as_of_params({"source": ["ecb-fx"], "at": ["2026-12-10T12:00Z"]})[0],
+                         {"source": "ecb-fx", "at": "2026-12-10T12:00:00Z"})
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
@@ -1376,7 +1373,7 @@ class FeedCardTests(unittest.TestCase):
         c = m.feed_card("market_signal", cy, "2026-12-13")
         self.assertIn("CoinGecko", c["sources"][0])
         self.assertTrue(c["canary"]["btc_price"]["verified"])
-        self.assertEqual(c["history"][0]["from"], "2026-12-13")
+        self.assertNotIn("history", c)                        # 3.123.0: the feed tape is not for sale
         self.assertNotIn("canary", m.feed_card("fx", cy, None))
         self.assertIn("DefiLlama", " ".join(m.feed_card("defi_tvl")["sources"]))
 

@@ -303,14 +303,14 @@ class T(unittest.TestCase):
         self.assertEqual([x["key"] for x in a], ["depeg:AAA"])
         self.assertEqual(tg.detect_depeg(None), [])
 
-    def test_funding(self):
-        prem = [{"symbol": "BTCUSDT", "lastFundingRate": "0.0005"}, {"symbol": "XUSDT", "lastFundingRate": "0.003"},
-                {"symbol": "THINUSDT", "lastFundingRate": "0.01"}, {"symbol": "BTCUSD", "lastFundingRate": "0.5"}]
-        tick = [{"symbol": "BTCUSDT", "quoteVolume": "9e9"}, {"symbol": "XUSDT", "quoteVolume": "1e8"}, {"symbol": "THINUSDT", "quoteVolume": "1e5"}]
-        a = tg.detect_funding(prem, tick, {})
-        self.assertEqual([x["key"] for x in a], ["fund:XUSDT"])  # BTC 54%/yr below 100, thin and non-USDT skipped
-        a = tg.detect_funding(prem, tick, {"XUSDT": 1})  # 1h interval: 8x annualised
-        self.assertEqual(len(a), 1)
+    def test_no_exchange_data(self):
+        """Binance, Bybit and OKX do not allow their data in a paid service."""
+        with open(tg.__file__, encoding="utf-8") as fh:
+            src = fh.read().lower()
+        for word in ("binance", "bybit", "okx", "funding"):
+            self.assertNotIn(word, src)
+        text = tg.digest_text({"prem": [{"symbol": "BTCUSDT", "lastFundingRate": "0.01"}], "tick": [{"symbol": "BTCUSDT", "quoteVolume": "9e9"}]})
+        self.assertNotIn("BTC", text)
 
     def test_fng(self):
         d = {"data": [{"value": "12", "value_classification": "Extreme Fear"}]}
