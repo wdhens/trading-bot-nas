@@ -276,6 +276,37 @@ class TokenTrack(unittest.TestCase):
         finally:
             m.socket.getaddrinfo, m._own_ips = orig, own
 
+    # ---- 3.122.0 self-test
+    def test_selftest_drill_fires_exactly_the_altered_fields(self):
+        m.TRACK_SELFTEST_PATH = m.TRACK_PATH + ".selftest"
+        orig = m._PinnedHTTPS, m.track_public_ip, m.TRACK_SELFTEST_ITEMS
+        m._PinnedHTTPS = lambda *a: type("C", (), {"connect": lambda s: None, "close": lambda s: None})()
+        m.track_public_ip = lambda h: "8.8.8.8"
+        m.TRACK_SELFTEST_ITEMS = (dict(P),)
+        try:
+            self.assertEqual(m.track_selftest_view()["status"], "not run yet")
+            res = m.track_selftest_run()
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["items"][0]["drill_alerts"], ["contract_upgraded", "large_mint", "liquidity_drop", "owner_changed", "unpaused"])
+            self.assertFalse(m._load_json(m.TRACK_PATH).get("tokens"))  # a self-test is not a tracking
+            good, n = m.track_probe, []
+            # the owner can be read once, then no more: that alert must be reported as missing, and the test fails
+            m.track_probe = lambda c, t, have=None: dict(good(c, t, have), **({"token.owner": None} if n or n.append(1) else {}))
+            res = m.track_selftest_run()
+            self.assertEqual((res["ok"], res["items"][0]["drill_missing"]), (False, ["owner_changed token.owner"]))
+            self.cur = verdict("INSUFFICIENT_DATA")
+            self.assertEqual(m.track_selftest_run()["items"][0]["error"], "TrackRefused")
+            v = m.track_selftest_view()
+            self.assertEqual((v["status"], v["runs_ok"], v["runs"]), ("FAILED", 1, 3))
+        finally:
+            m._PinnedHTTPS, m.track_public_ip, m.TRACK_SELFTEST_ITEMS = orig
+
+    def test_shared_v4_address_and_unknown_quote_are_not_watched(self):
+        f = self.saved["track_watch_target"]
+        liq = {"pool": "0x" + "1" * 40, "quote": "WETH", "venue": "Uniswap v4", "depth_usd": 1e6}
+        self.assertIsNone(f(dict(P), {"liquidity": liq})["liq"])
+        self.assertIsNone(f({"chain": "robinhood", "token": T}, {"liquidity": dict(liq, venue="Uniswap v2")})["liq"])
+
 
 if __name__ == "__main__":
     unittest.main()

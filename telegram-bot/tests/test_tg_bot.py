@@ -278,7 +278,7 @@ class T(unittest.TestCase):
 
     def test_profile_sets_only_what_differs_and_never_raises(self):
         calls = []
-        have = {"getMyName": {"name": "Token Check & Crypto Alerts"}}
+        have = {"getMyName": {"name": "Token Check & Loan Warnings"}}
         def api(m, **p):
             calls.append(m)
             if m == "setMyDescription":
@@ -294,29 +294,12 @@ class T(unittest.TestCase):
         self.assertLessEqual(len(d), 512)
         self.assertFalse(any(w in d.lower() for w in ("safe", "scam", "rug")))
 
-    def test_depeg(self):
-        d = {"peggedAssets": [{"symbol": "AAA", "pegType": "peggedUSD", "price": 0.95, "circulating": {"peggedUSD": 5e8}},
-                              {"symbol": "SML", "pegType": "peggedUSD", "price": 0.5, "circulating": {"peggedUSD": 1e6}},
-                              {"symbol": "OK", "pegType": "peggedUSD", "price": 1.001, "circulating": {"peggedUSD": 9e9}},
-                              {"symbol": "EUR", "pegType": "peggedEUR", "price": 1.1, "circulating": {"peggedEUR": 9e9}}]}
-        a = tg.detect_depeg(d)
-        self.assertEqual([x["key"] for x in a], ["depeg:AAA"])
-        self.assertEqual(tg.detect_depeg(None), [])
-
-    def test_funding(self):
-        prem = [{"symbol": "BTCUSDT", "lastFundingRate": "0.0005"}, {"symbol": "XUSDT", "lastFundingRate": "0.003"},
-                {"symbol": "THINUSDT", "lastFundingRate": "0.01"}, {"symbol": "BTCUSD", "lastFundingRate": "0.5"}]
-        tick = [{"symbol": "BTCUSDT", "quoteVolume": "9e9"}, {"symbol": "XUSDT", "quoteVolume": "1e8"}, {"symbol": "THINUSDT", "quoteVolume": "1e5"}]
-        a = tg.detect_funding(prem, tick, {})
-        self.assertEqual([x["key"] for x in a], ["fund:XUSDT"])  # BTC 54%/yr below 100, thin and non-USDT skipped
-        a = tg.detect_funding(prem, tick, {"XUSDT": 1})  # 1h interval: 8x annualised
-        self.assertEqual(len(a), 1)
-
-    def test_fng(self):
-        d = {"data": [{"value": "12", "value_classification": "Extreme Fear"}]}
-        self.assertEqual(tg.detect_fng(d, None)[0], [])          # first run: no alert
-        a, z = tg.detect_fng(d, "Fear"); self.assertEqual(len(a), 1); self.assertEqual(z, "Extreme Fear")
-        self.assertEqual(tg.detect_fng(None, "Fear"), ([], "Fear"))
+    def test_no_market_data_source(self):
+        """Binance, DefiLlama and CoinGecko do not allow resale; Fear & Greed left the bot with them."""
+        with open(tg.__file__) as f:
+            src = f.read()
+        for bad in ("binance", "llama", "coingecko", "alternative.me", "fear & greed", "digest\""):
+            self.assertNotIn(bad, src.lower())
 
     def test_trial_and_payment(self):
         s = tg.load()
@@ -344,13 +327,6 @@ class T(unittest.TestCase):
         n = len(self.sent)
         tg.handle_message(s, {"chat": {"id": 9, "type": "group"}, "from": {"id": 9}, "text": "/start"})
         self.assertEqual(len(self.sent), n)
-
-    def test_digest_once_a_day(self):
-        s = tg.load(); s["users"] = {"1": {"chat": 1, "until": 10**10}}
-        g = {"fng": {"data": [{"value": "50", "value_classification": "Neutral"}]}}
-        t = 1766000000 // 86400 * 86400 + 8 * 3600
-        tg.maybe_digest(s, g, t); tg.maybe_digest(s, g, t + 60)
-        self.assertEqual(len(self.sent), 1)
 
     def test_redelivered_payment_booked_once(self):
         s = tg.load()

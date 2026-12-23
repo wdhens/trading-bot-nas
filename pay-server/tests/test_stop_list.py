@@ -21,7 +21,7 @@ m = load("nps_stop", os.path.join(REL, "nas_pay_server.py"))
 # Take a route off this list only after /mnt/project-files/ops/SOURCE_TERMS.md says that its new source may be sold.
 NEVER = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning", "/v1/liquidation-levels",
          "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi", "/v1/dex-volume", "/v1/fees"}
-GONE = sorted(NEVER) + ["/v1/yields", "/v1/stablecoins"]
+GONE = sorted(NEVER)      # plain yields and stablecoins are read on-chain since 3.124.0
 
 
 class StopList(unittest.TestCase):
@@ -66,39 +66,39 @@ class StopList(unittest.TestCase):
                 self.refused(p, want, data=b"{}")
                 for h in ({"X-Trial": "1"}, {"Authorization": "Bearer adt_x"}, {"X-Bridge-Token": "x"}, {"PAYMENT-SIGNATURE": "e30="}, {"X-PAYMENT": "e30="}):
                     self.refused(p, want, headers=h)
-            for p in ("/v1/defi?protocol=aave", "/v1/signal?coin=ETH", "/v1/regime?coin=ETH", "/v1/as-of?source=feedtape&at=2026-12-20",
+            for p in ("/v1/defi?protocol=aave", "/v1/signal?coin=ETH", "/v1/as-of?source=feedtape&at=2026-12-20",
                       "/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=FeedTape&at=2026-12-20&trial=1"):
                 self.assertIn(self.get(p)[0], (410, 503), p)
-            self.assertEqual(self.get("/stablecoin-watch")[0], 503)
 
     def test_second_door_after_the_question_is_read(self):
         """Even when the first check misses a spelling, the feed's own reading of the question is checked before a price."""
         with mock.patch.object(m.Handler, "_stopped", lambda self: False):
-            for p in ("/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=%20feedtape&at=2026-12-20", "/v1/defi?protocol=AAVE", "/v1/yields?", "/v1/stablecoins"):
-                self.refused(p, 410)
+            self.assertEqual(self.get("/v1/defi?protocol=AAVE")[0], 404)
+            self.assertIsNone(m.validate_as_of_params({"source": ["FEEDTAPE"], "at": ["2026-12-20"]})[0])
+            with mock.patch.object(m, "PAUSED", {"/v1/fx"}):
+                self.refused("/v1/fx?from=USD&to=JPY", 503)
 
     def test_inner_doors(self):
-        for f, params in [(m.FEEDS_BY_PATH[p], None) for p in GONE + sorted(m.PAUSED)] + [
-                (m.FEEDS_BY_PATH["/v1/defi"], {"protocol": "aave"}), (m.FEEDS_BY_PATH["/v1/as-of"], {"source": "feedtape", "at": "2026-12-20"})]:
+        for f, params in [(m.FEEDS_BY_PATH.get(p, {"path": p}), None) for p in GONE + sorted(m.PAUSED)] + [
+                ({"path": "/v1/defi"}, {"protocol": "aave"}), (m.FEEDS_BY_PATH["/v1/as-of"], {"source": "feedtape", "at": "2026-12-20"})]:
             self.assertRaises(m.StoppedFeed, m.build_feed_answer, f, params)
         for q in ("tvl aave", "chain Base", "price ETH", "funding BTC"):
             self.assertIsNone(m.ask_parse(q)[0], q)
         self.assertEqual(m.ask_parse("fear-greed")[0]["path"], "/v1/fear-greed")
         with mock.patch.object(m, "_cached", side_effect=AssertionError("a source was asked")):
-            for t, a in (("get_paid_data", {"feed": "/v1/defi"}), ("get_paid_data", {"feed": "/v1/regime"}), ("get_paid_data", {"feed": "/v1/yields"})):
+            for t, a in (("get_paid_data", {"feed": "/v1/defi"}), ("get_paid_data", {"feed": "/v1/crowding"})):
                 name = next(x["name"] for x in m.MCP_TOOLS if x["fn"] is m.mcp_tool_get_data)
                 body = self.mcp(name, a)
                 self.assertIn("Nothing was charged", body)
                 self.assertNotIn("a source was asked", body)
-            for fn in (m.mcp_tool_event_risk, m.mcp_tool_defi_regime):
-                self.assertIn("Nothing was charged", self.mcp(next(x["name"] for x in m.MCP_TOOLS if x["fn"] is fn), {}))
+        self.assertNotIn("defi_regime", m.MCP_BY_NAME)
 
     def test_the_rest_still_sells(self):
         paths = [f["path"] for f in m.FEEDS]
         self.assertFalse(set(paths) & NEVER)
         self.assertGreater(len(paths), 40)
         for f in m.FEEDS:
-            if f["path"] in m.PAUSED | m.STOPPED_PLAIN:
+            if f["path"] in m.PAUSED:
                 continue
             self.assertIn(self.get(f["path"])[0], (402, 422), f["path"])
         for p in ("/v1/yields?protocol=aave&chain=base", "/v1/yields?asset=USDC", "/v1/yields?park=usd", "/v1/stablecoins?coin=USDC",
@@ -110,7 +110,7 @@ class StopList(unittest.TestCase):
 
     def test_own_trading_data_goes_on(self):
         for k in m.FEEDTAPE_KEYS + m.ARCHIVE_FEEDS:
-            self.assertTrue(callable(m.FEEDS_BY_KEY[k]["builder"]), k)
+            self.assertTrue(callable((m.OWN_USE_FEEDS.get(k) or m.FEEDS_BY_KEY[k])["builder"]), k)
 
     def test_the_nas_would_install_it(self):
         """The updater's own test: list the feeds and ask the first one for a price. It refuses the release otherwise."""
