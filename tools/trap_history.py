@@ -10,8 +10,8 @@ Rules, fixed on 2026-12-23 before the first run:
   sample   new Uniswap v2, v3 and Aerodrome pools against WETH or USDC, in random order (the seed). Nothing of our own check is used to choose them.
   window   the first 24 hours of the pool (432,000 blocks). A buyer is a wallet that got the token straight from the pool, a seller one that sent
            the token to it. The pool, the token itself, burn addresses and whoever put in the first liquidity do not count.
-  trap     at least 20 different buyers, and at most 5% of them ever sold in the window.
-  normal   at least 20 different buyers, and at least 40% of them sold. Everything in between is left out: we don't know what it is.
+  trap     at least 10 different buyers, and at most 5% of them ever sold in the window.
+  normal   at least 10 different buyers, and at least 40% of them sold. Everything in between is left out: we don't know what it is.
   moment   the block after the median buyer: half of the buyers came later, and those are the people a check could have warned.
   counts   only when the pool holds at least $250 of WETH or USDC at that moment.
   earlier buyers for buyers_test: the last 100 buyers before that moment, as the NAS gets them from Alchemy.
@@ -19,6 +19,8 @@ Rules, fixed on 2026-12-23 before the first run:
   pass     at least 20 traps and at least 90% caught, and at most 5% of at least 40 normal tokens called a trap.
   A trap that still let everybody sell at that moment and was closed later counts as missed too: the buyer lost the money all the same.
 Corrected before any token was tested or labelled as trap or normal: a Base block takes 0.2 seconds, not 2, so the window was 2.4 hours.
+Changed on 2026-12-23, also before any token was tested: at least 10 buyers instead of 20, for traps and normal tokens alike. Of the first 4,000
+pools only 3 were traps, so the whole period would not give 20. With 10 to 19 buyers, 5% means that not one of them sold.
 """
 import argparse
 import json
@@ -38,7 +40,7 @@ TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 CREATED = {"v2_factory": "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9",
            "v3_factory": "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b4e6b7118",
            "aero_factory": "0x2128d88d14c80cb081c1252a5acff7a264671bf199ce226b53788fb26065005e"}
-MIN_BUYERS, TRAP_MAX, NORMAL_MIN = 20, 0.05, 0.40
+MIN_BUYERS, TRAP_MAX, NORMAL_MIN = 10, 0.05, 0.40
 
 
 def rpc(m, method, params, real=None):
@@ -103,7 +105,7 @@ def label(m, a):
     with open(a.file) as fh:
         todo = json.load(fh)
     random.Random(a.seed).shuffle(todo)
-    found, seen, n, end = {"trap": [], "normal": [], "unclear": 0}, set(), 0, time.time() + 60 * a.minutes
+    found, seen, n, end = {"trap": [], "normal": [], "unclear": []}, set(), 0, time.time() + 60 * a.minutes
 
     def one(p):
         try:
@@ -128,10 +130,10 @@ def label(m, a):
             elif share >= NORMAL_MIN:
                 found["normal"].append(row)
             else:
-                found["unclear"] += 1
+                found["unclear"].append(dict(row, earlier=[]))
         with open(a.out, "w") as fh:
             json.dump(found, fh)
-        print(n, "pools read, traps", len(found["trap"]), "normal", len(found["normal"]), "unclear", found["unclear"], flush=True)
+        print(n, "pools read, traps", len(found["trap"]), "normal", len(found["normal"]), "unclear", len(found["unclear"]), flush=True)
         if time.time() > end or len(found["trap"]) >= a.want:
             break
 
