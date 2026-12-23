@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crewai-agent-data-desk"
-version = "0.1.3"
-description = "CrewAI tools for token checks, crypto event risk, EU power prices and package vulnerabilities. Pay per call with x402, first answers free."
+version = "0.1.4"
+description = "CrewAI tools for token checks, EU power prices and package vulnerabilities. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["crewai", "crewai-tools", "ai-agents", "x402", "crypto", "defi", "electricity-prices", "vulnerability"]
+keywords = ["crewai", "crewai-tools", "ai-agents", "x402", "crypto", "electricity-prices", "vulnerability"]
 classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Programming Language :: Python :: 3"]
 dependencies = ["agent-data-desk>=0.1.1,<0.2", "crewai>=1.0,<2"]
 

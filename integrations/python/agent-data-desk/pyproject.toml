@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-data-desk"
-version = "0.1.3"
-description = "Data tools for AI agents: token check before a trade, crypto event risk, EU power prices, package vulnerabilities. Pay per call with x402, first answers free."
+version = "0.1.4"
+description = "Data tools for AI agents: token check before a trade, EU power prices, package vulnerabilities. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "openai-agents", "pydantic-ai", "crypto", "defi", "electricity-prices", "vulnerability"]
+keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "openai-agents", "pydantic-ai", "crypto", "electricity-prices", "vulnerability"]
 classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Programming Language :: Python :: 3"]
 dependencies = ["requests>=2.31"]
 
