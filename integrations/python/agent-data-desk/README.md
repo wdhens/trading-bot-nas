@@ -1,6 +1,6 @@
 # agent-data-desk
 
-Data tools for AI agents: a token check before a trade, crypto market regime, pool risk, European power prices and package
+Data tools for AI agents: a token check before a trade, crypto event risk, European power prices and package
 vulnerabilities. You pay per call, and the first answers are free.
 
 ```
@@ -17,7 +17,7 @@ from agents import Agent, Runner, function_tool
 from agent_data_desk import get_functions
 
 agent = Agent(name="Trader", tools=[function_tool(f) for f in get_functions()])
-print(Runner.run_sync(agent, "Is this a good moment to open an ETH position?").final_output)
+print(Runner.run_sync(agent, "Any red flags in 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base?").final_output)
 ```
 
 Pydantic AI:
@@ -64,17 +64,17 @@ shows how to make the check a hard rule for a buy tool.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `crypto_market_regime` | Do market conditions favour taking risk now? | $0.02 |
-| `market_signal_changed` | Did a market signal change since my last paid answer? | free |
 | `crypto_event_risk` | Which Fed decisions, option expiries or exploits matter? | $0.005 |
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `liquidity_pool_check` | Do this pool's fees cover the impermanent loss? | $0.02 |
 | `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
 | `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
 | `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
 | `list_data_feeds` | Which other feeds exist, at what price? | free |
 | `call_data_feed` | Any feed from that list | as listed |
+
+The packages also contain a few crypto market and pool tools. We don't promote those while we check the reuse terms
+of their data sources.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 
@@ -98,5 +98,5 @@ from agent_data_desk import DataDeskClient, get_functions
 
 desk = DataDeskClient(max_price_usd=0.02, budget_usd=0.25)
 tools = get_functions(desk)
-regime = desk.get("/v1/regime", {"coin": "ETH"})["data"]
+rates = desk.get("/v1/fx", {"from": "USD", "to": "EUR"})["data"]
 ```
