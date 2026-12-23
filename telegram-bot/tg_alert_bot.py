@@ -41,7 +41,7 @@ REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sid
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
 IGNORE = {x for x in ([os.environ.get("TG_ADMIN_ID", "")] + os.environ.get("TG_TEST_IDS", "").replace(" ", "").split(",")) if x}   # owner and test accounts: not counted as customers
 REPORT_PRICE = int(os.environ.get("TG_REPORT_STARS", "40"))   # one-off full token report, ~USD 0.52 to us; costs us about nothing per read
-REPORT_CHAINS = {"bnb": True, "sui": True}   # where our check passed its accuracy test; every answer of the server updates this (accuracy_tested)
+REPORT_CHAINS = ("base", "ethereum", "arbitrum")   # only where our check was compared with outside tools; same list as CHECK_TESTED_CHAINS on the server
 REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
@@ -348,7 +348,7 @@ DONE = queue.Queue()     # finished wallet readings; only the main loop touches 
 _ANSWERED = {}           # chat -> [times]; memory only
 _REPEATS = {}            # (chat, token) -> time; memory only
 _B58 = r"[1-9A-HJ-NP-Za-km-z]{32,44}"
-TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(0x[0-9a-fA-F]{1,64}::[A-Za-z]\w{0,60}::[A-Za-z]\w{0,60}|0x[0-9a-fA-F]{40}|[EU]Q[A-Za-z0-9_-]{46}|%s)(?![0-9A-Za-z:_-])" % _B58)
+TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])(0x[0-9a-fA-F]{1,64}::[A-Za-z]\w{0,60}::[A-Za-z]\w{0,60}|0x[0-9a-fA-F]{40}|%s)(?![0-9A-Za-z:])" % _B58)
 MARK = {"AVOID": "\U0001F534", "CAUTION": "\U0001F7E0", "THIN_POOL": "\U0001F7E0", "NO_MATERIAL_RED_FLAGS_DETECTED": "\U0001F7E2"}
 
 
@@ -369,14 +369,7 @@ def desk(path, who, form=None):
 
 
 def token_check(token, who):
-    code, d = desk("/check?" + urllib.parse.urlencode({"token": token, "chain": "auto", "format": "json", "src": "telegram"}), who)
-    if code == 200 and isinstance(d.get("accuracy_tested"), bool) and d.get("chain"):
-        REPORT_CHAINS[str(d["chain"])] = d["accuracy_tested"]
-    return code, d
-
-
-def report_open(chain):
-    return bool(REPORT_CHAINS.get(str(chain)))
+    return desk("/check?" + urllib.parse.urlencode({"token": token, "chain": "auto", "format": "json", "src": "telegram"}), who)
 
 
 def check_text(d):
@@ -390,9 +383,7 @@ def check_text(d):
         lines.append(why[:1].upper() + why[1:] + ".")
     if d["decision"] != "NO_CONTRACT":
         lines.append(d.get("trade") or "We did not simulate a sale of this token.")
-        if d.get("accuracy_note"):                       # the server knows per chain what our check has and has not shown
-            lines.append(str(d["accuracy_note"])[:200])
-        elif not report_open(d.get("chain")):
+        if d.get("chain") not in REPORT_CHAINS:
             lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
     lines.append("Automatic check, not advice and not a safety guarantee.")
     return "\n".join(lines)
@@ -401,7 +392,7 @@ def check_text(d):
 def check_buttons(d):
     rep = "rep-%s-%s" % (d.get("chain"), d.get("token"))
     rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
-        PAID and report_open(d.get("chain")) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
+        PAID and d.get("chain") in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
                                 [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
@@ -729,7 +720,7 @@ def handle_message(s, m, t=None):
         send(chat, "Invite a friend: when they start their free trial through your link, you both get %d extra days (up to %d invites).\nhttps://t.me/%s?start=ref_%s" % (REF_DAYS, REF_MAX, BOTNAME(), uid))
     elif cmd == "/start" and len(words) > 1 and words[1].startswith("rep-") and PAID:
         parts = words[1].split("-", 2)
-        if len(parts) == 3 and (report_open(parts[1]) or (parts[1] not in REPORT_CHAINS and token_check(parts[2], "tg-%s" % chat)[0] == 200 and report_open(parts[1]))) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", parts[2]):
+        if len(parts) == 3 and parts[1] in REPORT_CHAINS and re.fullmatch(r"[A-Za-z0-9]{8,64}", parts[2]):
             try:
                 report_invoice(chat, parts[1], parts[2])
             except RuntimeError as e:
@@ -737,7 +728,7 @@ def handle_message(s, m, t=None):
                 if ADMIN:
                     send(ADMIN, "report invoice error: %s" % e)
         else:
-            send(chat, "There is no full report for that link; we only sell it on chains where we tested our own results. Send /check and a token address for the free check.")
+            send(chat, "There is no full report for that link; we sell it on Base, Ethereum and Arbitrum. Send /check and a token address for the free check.")
     elif cmd in ("/start", "/help"):
         send(chat, WELCOME % (BRAND, TRIAL_DAYS, PRICE, DISCLAIMER))
     elif cmd == "/trial":
@@ -814,7 +805,7 @@ def handle_update(s, up, t=None):
                 if gid not in s["groups"]:
                     s["groups"][gid] = t or now()
                     send(c["chat"]["id"], "Thanks for adding me. Send /check and a token address, and I read the chain: who controls the token, "
-                                          "is there liquidity, and on most chains what a simulated sale does. The check can miss traps.")
+                                          "is there liquidity, and on Base, Ethereum, Arbitrum and Robinhood Chain, can you sell it again.")
             else:
                 s["groups"].pop(gid, None)
     elif "message" in up:

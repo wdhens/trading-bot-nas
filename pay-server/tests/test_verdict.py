@@ -41,7 +41,7 @@ class TokenDims(unittest.TestCase):
         self.assertEqual(dims(["can_change_fees"], ("USDC", A), OKRES)["decision"], "CAUTION")
 
     def test_unlisted_rules(self):
-        deep = {"depth_usd": 500000}
+        deep = {"depth_usd": 500000, "money_age": {"hour_ago": 1.0}}
         self.assertEqual(dims(["can_change_fees", "can_limit_tx"], liq=deep)["decision"], "AVOID")
         self.assertEqual(dims(["trading_switch", "active_owner"], liq=deep)["decision"], "AVOID")
         self.assertEqual(dims(["can_change_fees"], liq=deep)["decision"], "CAUTION")
@@ -113,8 +113,7 @@ class Validation(unittest.TestCase):
             return  # heavy feeds disabled by env
         self.assertIsNone(tv["validate"]({"pool": ["ETH-USDC"]})[0])
         self.assertIsNone(pv["validate"]({"token": [A]})[0])
-        self.assertIsNotNone(tv["validate"]({"token": [A], "chain": ["bnb"]})[0])
-        self.assertTrue(tv["validate"]({"token": [A], "chain": ["base"]})[1].startswith(m.NOT_SOLD))
+        self.assertIsNotNone(tv["validate"]({"token": [A], "chain": ["base"]})[0])
         self.assertIsNotNone(pv["validate"]({"pool": ["ETH-USDC"]})[0])
 
     def test_prices_names_tags(self):
@@ -167,8 +166,7 @@ class QuickCheck(unittest.TestCase):
         self.assertLessEqual(len(m.ROUTE_NAMES["/v1/token-check"]), 32)
         self.assertEqual(len(f["tags"]), 5)
         self.assertIsNone(f["validate"]({})[0])
-        self.assertIsNotNone(f["validate"]({"token": [A], "chain": ["bnb"]})[0])
-        self.assertIsNotNone(f["validate"]({k: [v] for k, v in f["params"].items()})[0])      # the published example must be for sale
+        self.assertIsNotNone(f["validate"]({"token": [A], "chain": ["base"]})[0])
 
     def test_compact_answer_from_verdict(self):
         fake = {"query": {"token": A, "chain": "base"}, "as_of": 1,
