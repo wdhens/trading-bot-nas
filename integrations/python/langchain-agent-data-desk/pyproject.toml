@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "langchain-agent-data-desk"
-version = "0.1.0"
+version = "0.1.1"
 description = "LangChain tools for crypto regime, token and LP risk, EU power prices and package vulnerabilities. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"
@@ -12,15 +12,16 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["langchain", "langchain-tools", "ai-agents", "x402", "crypto", "defi", "electricity-prices", "vulnerability"]
 classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Programming Language :: Python :: 3"]
-dependencies = ["agent-data-desk>=0.1,<0.2", "langchain-core>=1.0,<2"]
+dependencies = ["agent-data-desk>=0.1.1,<0.2", "langchain-core>=1.0,<2"]
 
 [project.optional-dependencies]
-pay = ["agent-data-desk[pay]>=0.1,<0.2"]
+pay = ["agent-data-desk[pay]>=0.1.1,<0.2"]
 test = ["pytest>=8"]
 
 [project.urls]
 Homepage = "https://github.com/wdhens/trading-bot-nas/tree/main/integrations"
-Catalogue = "https://strawberryking.synology.me/v1/feeds"
+Catalogue = "https://strawberryking.synology.me/v1/feeds?src=a"
+"Free token check" = "https://strawberryking.synology.me/check?src=a"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/langchain_agent_data_desk"]
