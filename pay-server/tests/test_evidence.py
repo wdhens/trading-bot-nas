@@ -34,7 +34,7 @@ class Evidence(unittest.TestCase):
             self.assertEqual(check(flags, owner="wallet", s=s)["decision"], "CAUTION", s)
         for s in (sim(sell_ok=False), sim(buy_ok=False), sim(sell_tax_pct=30.0),
                   sim(owner_test={"can_trap_buyers": True, "how": ["pause"]})):
-            self.assertEqual(check(flags, owner="wallet", s=s)["decision"], "AVOID", s)
+            self.assertEqual(check(flags, owner="wallet", s=s)["decision"], "HIGH_RISK_FOUND", s)
 
     def test_kinds(self):
         kind = lambda *a, **k: check(*a, **k)["evidence"]["kind"]
@@ -54,7 +54,7 @@ class Evidence(unittest.TestCase):
         self.assertIn("stays under 5%", check([], THIN, s=sim(40.0))["evidence"]["measured"][1])
 
     def test_a_rule_change_is_not_reported_as_a_token_change(self):
-        old = {"dims": {"contract": "critical"}, "factors": ["can_mint"], "decision": "AVOID"}
+        old = {"dims": {"contract": "critical"}, "factors": ["can_mint"], "decision": "HIGH_RISK_FOUND"}
         new = {"ts": 1, "dims": {"contract": "elevated"}, "factors": ["can_mint"], "decision": "CAUTION", "rules": m.VERDICT_RULES}
         self.assertIsNone(m.track_diff(old, new))
         self.assertEqual(m.track_diff(old, dict(new, factors=[]))["flags_removed"], ["can_mint"])
@@ -62,7 +62,7 @@ class Evidence(unittest.TestCase):
 
     def test_stored_avoid_on_switches_alone_is_converted(self):
         for r in m.census_results().values():
-            if r["decision"] == "AVOID" and r["trade"].get("sell_ok"):
+            if r["decision"] == "HIGH_RISK_FOUND" and r["trade"].get("sell_ok"):
                 t = r["trade"]
                 self.assertTrue(t["owner_can_trap_buyers"] or max(t["buy_tax_pct"] or 0, t["sell_tax_pct"] or 0, t["round_trip_loss_pct"] or 0) >= 10, r["symbol"])
 
@@ -243,7 +243,7 @@ class RefusalMustRepeat(unittest.TestCase):
 class NewPoolMoney(unittest.TestCase):
     def test_new_money_is_its_own_kind(self):
         d = check([], liq=dict(DEEP, money_age={"hour_ago": 0.0, "day_ago": 0.0}), s=sim())
-        self.assertEqual((d["decision"], d["evidence"]["kind"]), ("AVOID", "new_market"))
+        self.assertEqual((d["decision"], d["evidence"]["kind"]), ("HIGH_RISK_FOUND", "new_market"))
         self.assertTrue(any("less than an hour" in x for x in d["evidence"]["measured"]))
 
     def test_a_refused_sale_stays_the_main_finding(self):

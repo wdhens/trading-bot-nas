@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Fixed on 2026-12-22 before any held-out result was seen. Do not loosen them to let a chain pass.
+HIGH_RISK = ("HIGH_RISK_FOUND", "AVOID")      # AVOID: the name before 3.125.0
 MAX_WRONG_AVOID_PCT, MAX_BAD_CLEAN_PCT, MIN_BAD_CAUGHT_PCT, MIN_TESTED_PCT, MAX_ONE_KIND_PCT = 2.0, 5.0, 80.0, 70.0, 60.0
 MIN_GOOD, MIN_BAD = 100, 20
 SWAPS = {"0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822": "v2",
@@ -229,9 +230,9 @@ def report(a, rel, got, rows):
     kinds = collections.Counter(kind(v) for _, _, v in rows)
     top = kinds.most_common(1)[0] if kinds else ("none", 0)
     checks = [
-        ("wrong AVOID on good tokens", sum(v["decision"] == "AVOID" for _, _, v in good), len(good), MIN_GOOD, lambda p: p <= MAX_WRONG_AVOID_PCT, "<= {}%".format(MAX_WRONG_AVOID_PCT)),
+        ("wrong HIGH_RISK_FOUND on good tokens", sum(v["decision"] in HIGH_RISK for _, _, v in good), len(good), MIN_GOOD, lambda p: p <= MAX_WRONG_AVOID_PCT, "<= {}%".format(MAX_WRONG_AVOID_PCT)),
         ("bad tokens with no red flags", sum(v["decision"].startswith("NO_MAT") for _, _, v in bad), len(bad), MIN_BAD, lambda p: p <= MAX_BAD_CLEAN_PCT, "<= {}%".format(MAX_BAD_CLEAN_PCT)),
-        ("tested bad tokens: AVOID or measured problem", sum(v["decision"] == "AVOID" or kind(v) == "measured_problem" for _, _, v in bt), len(bt), MIN_BAD, lambda p: p >= MIN_BAD_CAUGHT_PCT, ">= {}%".format(MIN_BAD_CAUGHT_PCT)),
+        ("tested bad tokens: HIGH_RISK_FOUND or measured problem", sum(v["decision"] in HIGH_RISK or kind(v) == "measured_problem" for _, _, v in bt), len(bt), MIN_BAD, lambda p: p >= MIN_BAD_CAUGHT_PCT, ">= {}%".format(MIN_BAD_CAUGHT_PCT)),
         ("good tokens: trade tested, Aave-listed or found empty", sum(tested(v) or bool(v.get("listed")) or empty(v) for _, _, v in good), len(good), MIN_GOOD, lambda p: p >= MIN_TESTED_PCT, ">= {}%".format(MIN_TESTED_PCT)),
         ("largest single evidence kind ({})".format(top[0]), top[1], len(rows), MIN_GOOD, lambda p: p <= MAX_ONE_KIND_PCT, "<= {}%".format(MAX_ONE_KIND_PCT))]
     print("{} | release {} | {} half | {} tokens checked: {} good, {} bad, {} unclear | blocks {}".format(

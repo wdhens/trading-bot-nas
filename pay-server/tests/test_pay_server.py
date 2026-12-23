@@ -1139,7 +1139,7 @@ class PoolFeeTests(unittest.TestCase):
         self.assertIn("range_il_7d_1sigma_pct", d)
         self.assertIn("on-chain", d["sources"])
         self.assertNotIn("DefiLlama", d["sources"])
-        self.assertIn(d["answer"]["label"], ("enter_ok", "caution", "avoid"))
+        self.assertIn(d["answer"]["label"], ("enter_ok", "caution", "fees_below_loss"))
 
     def test_factories_verified_shape(self):
         for ch, a in m.UNI_V3_FACTORY.items():
