@@ -23,7 +23,7 @@ Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON t
 - DeFi state: `/v1/defi`, `/v1/yields`, `/v1/stablecoins`
 - Dutch and EU power: `/v1/nl-energy`, `/v1/eu-energy`
 - Crypto risk and events: `/v1/event-risk`, `/v1/token-risk`
-- Before buying a token or entering a liquidity pool: check for free first at [the token check](https://strawberryking.synology.me/check?src=a), `/check/token/<chain>/<0x address>` or `/check/pool/<chain>/<ETH-USDC>` (a web page) or with the MCP tool `check_token_or_pool` (use it only if `tools/list` shows it). Paid JSON: `/v1/token-check?token=0x...&chain=base` ($0.005, short, before every trade), `/v1/token-verdict` ($0.02, four dimensions with reasons). Watching a token: `/v1/token-track` ($1 for 30 days). None of these simulates a buy or sell, and none ever says "safe"
+- Before buying a token or entering a liquidity pool: check for free first at [the token check](https://strawberryking.synology.me/check?src=a), `/check/token/<chain>/<0x address>` or `/check/pool/<chain>/<ETH-USDC>` (a web page) or with the MCP tool `check_token_or_pool` (use it only if `tools/list` shows it). Paid JSON: `/v1/token-check?token=0x...&chain=base` ($0.005, short, before every trade), `/v1/token-verdict` ($0.02, four dimensions with reasons). None of these simulates a buy or sell, and none ever says "safe"
 - Security: `/v1/cve-risk?cve=...`, `/v1/package-risk?ecosystem=npm&name=...&version=...`, `/v1/security-changes`
 
 Unpaid or invalid requests are refused before payment, and upstream failures are not charged. Questions or missing data: `POST /requests` (free).
