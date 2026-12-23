@@ -8,7 +8,7 @@ m = t.m
 
 class RelatedTests(unittest.TestCase):
     def test_targets_exist(self):
-        paths = {f["path"] for f in m.FEEDS}
+        paths = set(m.FEEDS_BY_PATH)
         for src, items in m.RELATED_ROUTES.items():
             self.assertIn(src, paths)
             for p, why in items:
@@ -17,7 +17,7 @@ class RelatedTests(unittest.TestCase):
                 self.assertTrue(why)
 
     def test_only_on_billable(self):
-        feed = m.FEEDS_BY_PATH["/v1/regime"]
+        feed = m.FEEDS_BY_PATH["/v1/nl-energy"]
         paid = m.answer_meta(feed, {}, {}, billable=True)
         free = m.answer_meta(feed, {}, {}, billable=False)
         self.assertEqual(len(paid["related"]), 2)

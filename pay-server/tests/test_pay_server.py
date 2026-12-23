@@ -182,8 +182,11 @@ class CatalogTests(unittest.TestCase):
             self.assertGreater(int(f["price"]), 0)
         self.assertLessEqual(len(m.FEEDS) + 8, m.CACHE_MAX_ENTRIES)
 
+    def test_crowding_wording(self):
+        self.assertIn("not a backtested signal", m.FEEDS_BY_PATH["/v1/crowding"]["description"])
+
     def test_new_feeds_present(self):
-        self.assertNotIn("/v1/crowding", m.FEEDS_BY_PATH)     # 3.123.0: off sale, see test_off_sale.py
+        self.assertIn("/v1/crowding", m.FEEDS_BY_PATH)
         self.assertIn("/v1/lighter-depth", m.FEEDS_BY_PATH)
 
     def test_payto_unchanged(self):
@@ -233,8 +236,8 @@ class DefiTests(unittest.TestCase):
         self.assertAlmostEqual(t["change_7d_pct"], 10.0)
         self.assertIsNone(m.defi_total_changes([])["change_7d_pct"])
 
-    def test_defi_listed_first(self):
-        self.assertEqual(m.FEEDS[0]["path"], "/v1/defi")
+    def test_first_feed_has_a_price(self):      # the updater asks the first listed feed for its price
+        self.assertIsNone(m.stop_reason(m.FEEDS[0]["path"]))
         self.assertLessEqual(len(m.FEEDS[0]["description"]), 500)
 
 
@@ -393,8 +396,8 @@ class McpTests(unittest.TestCase):
         c = m.a2a_agent_card()
         self.assertEqual(len(c["skills"]), len(m.FEEDS)); self.assertEqual(c["protocolVersion"], "0.3.0")
         self.assertTrue(m.skill_md().startswith("---\nname: agent-data-desk"))
-        rel = m.related_feeds("/v1/regime")
-        self.assertTrue(rel and all(r["path"] != "/v1/regime" for r in rel))
+        rel = m.related_feeds("/v1/fear-greed")
+        self.assertTrue(rel and all(r["path"] != "/v1/fear-greed" for r in rel))
 
 
 class GiveToGetTests(unittest.TestCase):
@@ -449,7 +452,7 @@ class OwnDiscoverabilityTests(unittest.TestCase):
             info = m.resource_info(f)
             self.assertLessEqual(len(info["serviceName"]), 32, f["path"])
             self.assertLessEqual(len(info["tags"]), 5)
-        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/lighter-funding"])["serviceName"], "Funding Rates Compared")
+        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/funding"])["serviceName"], "Crypto Funding Rate")
         self.assertIn("our_numbers", m.build_discoverability())
         self.assertIn("Base URL:", m.llms_txt())
         self.assertIn("electricity", m.llms_txt().split("\n")[2])
@@ -915,8 +918,8 @@ class FeedTapeTests(unittest.TestCase):
         self.assertEqual(m.feedtape_days(self.tmp), ["2026-12-12"])
 
     def test_as_of_validate(self):
-        self.assertEqual(m.validate_as_of_params({"source": ["ecb-fx"], "at": ["2026-12-10T12:00Z"]})[0],
-                         {"source": "ecb-fx", "at": "2026-12-10T12:00:00Z"})
+        self.assertEqual(m.validate_as_of_params({"source": ["feedtape"], "at": ["2026-12-10T12:00Z"]})[0],
+                         {"source": "feedtape", "at": "2026-12-10T12:00:00Z"})
         self.assertIsNone(m.validate_as_of_params({"source": ["nope"], "at": ["2026-12-10T12:00Z"]})[0])
 
 
@@ -1373,7 +1376,7 @@ class FeedCardTests(unittest.TestCase):
         c = m.feed_card("market_signal", cy, "2026-12-13")
         self.assertIn("CoinGecko", c["sources"][0])
         self.assertTrue(c["canary"]["btc_price"]["verified"])
-        self.assertNotIn("history", c)                        # 3.123.0: the feed tape is not for sale
+        self.assertEqual(c["history"][0]["from"], "2026-12-13")
         self.assertNotIn("canary", m.feed_card("fx", cy, None))
         self.assertIn("DefiLlama", " ".join(m.feed_card("defi_tvl")["sources"]))
 
@@ -2543,8 +2546,9 @@ class RegimeDepegTests(unittest.TestCase):
         self.assertEqual(out["decision"]["label"], "liquidity_stress")
 
     def test_best_sellers_point_at_each_other(self):
-        self.assertEqual([r["path"] for r in m.related_feeds("/v1/signal")][:2], ["/v1/regime", "/v1/defi"])
-        self.assertEqual(m.related_feeds("/v1/defi")[0]["path"], "/v1/regime")
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-funding", "/v1/lighter-depth"])
+        for p in m.FEEDS_BY_PATH:       # never point at a feed that has stopped
+            self.assertFalse([r for r in m.related_feeds(p) + m.related_routes(p) if m.stop_reason(r["path"])], p)
 
 
 class FeedbackPromptTests(unittest.TestCase):

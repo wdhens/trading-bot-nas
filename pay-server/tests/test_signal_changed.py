@@ -68,6 +68,8 @@ class Changed(unittest.TestCase):
         self.assertEqual(f["/v1/signal"]["state"]({"breadth": {"up_24h": 9, "down_24h": 3}}), "high")
         self.assertEqual(f["/v1/signal"]["state"]({"breadth": {"up_24h": 6, "down_24h": 6}}), "mid")
         self.assertRaises(ValueError, f["/v1/signal"]["state"], {"breadth": {"up_24h": 2, "down_24h": 1}})
+        self.assertEqual(f["/v1/crowding"]["state"]({"assets": {"BTC": {"score": -60}}}), "low")
+        self.assertEqual(f["/v1/funding"]["state"]({"rates": {"BTCUSDT": {"annualized_pct": 21}}}), "high")
 
     def test_paid_answers_point_to_the_check(self):
         for p in m.CHANGE_FEEDS:

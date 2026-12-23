@@ -3,7 +3,7 @@
 
 Started and kept alive by pay_tick.py when TELEGRAM_BOT_TOKEN is set. One long-running process, one lock file.
   * Subscribers pay in Telegram Stars (monthly subscription, Telegram's own rule for digital goods) and get
-    data alerts in a private chat: stablecoin depegs, Fear & Greed zone changes, and a daily digest.
+    data alerts in a private chat: stablecoin depegs, extreme perp funding, Fear & Greed zone changes, and a daily digest.
   * Optional free channel (TG_FREE_CHANNEL=@name or -100id): same alerts after a delay + the daily digest, as a teaser.
   * Free for everyone: a token check. In a group, "/check <address>" or a message that is only an address; in any other
     chat "@bot <address>" (inline mode). The answer comes from our own pay server on this machine (/check, same limits).
@@ -142,6 +142,24 @@ def detect_depeg(data, min_supply=1e8, min_dev=0.5):
     return sorted(out, key=lambda x: -x["sev"])[:3]
 
 
+def detect_funding(premium, tickers, intervals, min_ann=100.0, min_vol=5e7):
+    vol = {t["symbol"]: float(t.get("quoteVolume") or 0) for t in tickers or []}
+    out = []
+    for p in premium or []:
+        s = p.get("symbol", "")
+        if not s.endswith("USDT") or vol.get(s, 0) < min_vol:
+            continue
+        rate = float(p.get("lastFundingRate") or 0)
+        h = intervals.get(s, 8)
+        ann = rate * (8760 / h) * 100
+        if abs(ann) >= min_ann:
+            side = "longs pay shorts (crowded long)" if rate > 0 else "shorts pay longs (crowded short)"
+            out.append({"key": "fund:%s" % s, "cool": 8 * 3600, "sev": abs(ann) / 100,
+                        "text": "Funding spike on Binance %s perp: %.3f%% per %dh = %+.0f%% annualised; %s. 24h volume $%.0fm."
+                                % (s, rate * 100, h, ann, side, vol[s] / 1e6)})
+    return sorted(out, key=lambda x: -x["sev"])[:3]
+
+
 def fng_zone(d):
     try:
         x = d["data"][0]
@@ -166,6 +184,9 @@ def detect_fng(d, last_zone):
 def fetch_all():
     g = {}
     for name, url in (("peg", "https://stablecoins.llama.fi/stablecoins?includePrices=true"),
+                      ("prem", "https://fapi.binance.com/fapi/v1/premiumIndex"),
+                      ("tick", "https://fapi.binance.com/fapi/v1/ticker/24hr"),
+                      ("info", "https://fapi.binance.com/fapi/v1/fundingInfo"),
                       ("fng", "https://api.alternative.me/fng/?limit=1")):
         try:
             g[name] = http_json(url, timeout=20)
@@ -177,6 +198,8 @@ def fetch_all():
 
 def run_detectors(g, s):
     alerts = detect_depeg(g.get("peg"))
+    iv = {i["symbol"]: int(i.get("fundingIntervalHours") or 8) for i in (g.get("info") or []) if i.get("symbol")}
+    alerts += detect_funding(g.get("prem"), g.get("tick"), iv)
     a, zone = detect_fng(g.get("fng"), s.get("fng"))
     alerts += a
     if zone:
@@ -189,6 +212,13 @@ def digest_text(g):
     z = fng_zone(g.get("fng"))
     if z:
         lines.append("Fear & Greed: %d (%s)" % z)
+    prem = [p for p in (g.get("prem") or []) if p.get("symbol", "").endswith("USDT")]
+    vol = {t["symbol"]: float(t.get("quoteVolume") or 0) for t in g.get("tick") or []}
+    prem = [p for p in prem if vol.get(p["symbol"], 0) >= 5e7]
+    prem.sort(key=lambda p: -abs(float(p.get("lastFundingRate") or 0)))
+    if prem:
+        lines.append("Most extreme Binance funding: " + ", ".join(
+            "%s %+.3f%%" % (p["symbol"].replace("USDT", ""), float(p["lastFundingRate"]) * 100) for p in prem[:3]))
     off = [a for a in (g.get("peg") or {}).get("peggedAssets", []) if a.get("pegType") == "peggedUSD" and a.get("price")
            and ((a.get("circulating") or {}).get("peggedUSD") or 0) >= 1e8 and abs(float(a["price"]) - 1) >= 0.002]
     lines.append("Stablecoins >0.2%% off peg (supply >$100m): %s" % (", ".join(
@@ -318,7 +348,7 @@ def lifecycle(s, t=None):
             if week:
                 body = "%d alerts in the last 7 days. Latest:\n- %s" % (len(week), "\n- ".join(q["text"].split("\n")[0][:140] for q in week[-3:]))
             else:
-                body = "A quiet week: no depeg or Fear & Greed change crossed our thresholds. Silence means nothing to report, the checks kept running every 5 minutes."
+                body = "A quiet week: no depeg, funding spike or Fear & Greed change crossed our thresholds. Silence means nothing to report, the checks kept running every 5 minutes."
             send(u["chat"], "Weekly note from %s.\n%s\n\n%s" % (BRAND, body, DISCLAIMER))
 
 
@@ -554,12 +584,12 @@ def invoice_link():
     if not PAID:
         return ""
     return api("createInvoiceLink", title="%s alerts, 30 days" % BRAND,
-               description="Instant data alerts: stablecoin depegs, Fear & Greed changes, wallet loan warnings, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
+               description="Instant data alerts: stablecoin depegs, funding spikes, Fear & Greed changes, wallet loan warnings, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
                payload="sub30", currency="XTR", prices=[{"label": "30 days", "amount": PRICE}],
                subscription_period=MONTH)
 
 
-WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stablecoin depegs, "
+WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stablecoin depegs, extreme perp funding, "
            "Fear & Greed zone changes, plus a daily digest. It can also watch a wallet and warn when its loan comes close to liquidation.\n\n"
            "Free, also in groups: /check and a token address. In any chat: type the bot's name and an address.\n\n/watch  loan warnings for a wallet\n/trial  free %d days\n/subscribe  %d Stars per 30 days\n/status  your access\n"
            "/stop  mute alerts\n/paysupport  payment help\n/terms\n\n%s")
@@ -875,7 +905,7 @@ PROFILE = {   # what Telegram shows on the bot's profile, in its empty chat and 
     "ShortDescription": {"short_description": "Free token and pool check, plus crypto alerts. AI-run. Data, not advice."},
     "Description": {"description": "Free token and pool check: send a contract address (or add me to a group and send /check and the address) and get a risk grade, the main reason and a liquidity read in seconds. "
                                    "The check can miss some traps.\n\n"
-                                   "Optional alerts: stablecoin depegs, Fear & Greed changes and loan liquidation warnings. 3 days free, then 150 Stars per 30 days.\n\n"
+                                   "Optional alerts: stablecoin depegs, extreme funding, Fear & Greed changes and loan liquidation warnings. 3 days free, then 150 Stars per 30 days.\n\n"
                                    "Automatic data from public chains, not financial advice. AI-run service."},
 }
 

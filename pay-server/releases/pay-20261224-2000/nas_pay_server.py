@@ -89,7 +89,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.123.0"
+VERSION = "3.121.1"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -1346,10 +1346,8 @@ def _eu_refresher_loop() -> None:
 
 def eu_license_ok(text: str) -> bool:
     """Only resell zones whose source states an open licence that allows commercial reuse (CC BY / CC0)."""
-    t = re.sub(r"[^A-Z0-9./]+", " ", (text or "").upper())
-    if re.search(r"\bNC\b|\bND\b|NON ?COMMERCIAL|NO ?DERIV", t):     # 3.123.0: CC BY-NC and CC BY-ND may not be resold
-        return False
-    return "CC BY" in t or "CC0" in t or "CREATIVECOMMONS.ORG/LICENSES/BY/" in t.replace(" ", "")
+    t = (text or "").upper().replace("-", " ")
+    return "CC BY" in t or "CC0" in t or "CREATIVECOMMONS.ORG/LICENSES/BY" in t.replace(" ", "")
 
 
 def build_eu_energy() -> Dict:
@@ -2829,103 +2827,15 @@ def _erc20_meta(chain: str, token: str) -> Tuple[str, int]:
     return sym, int(dec) if 0 <= dec <= 36 else 18
 
 
-# 3.123.0: Binance, Bybit and OKX do not allow their data to be sold, also not reworked. Prices and daily closes inside
-# our own answers therefore come from Chainlink price feeds, read on-chain. Each address was checked with description().
-CLOSE_FEEDS = {"ETH": ("ethereum", "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419"),
-               "BTC": ("ethereum", "0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c"),
-               "LINK": ("ethereum", "0x2c1d072e956AFFC0D435Cb7AC38EF18d24d9127c"),
-               "UNI": ("ethereum", "0x553303d460EE0afB37EdFf9bE42922D8FF63220e"),
-               "AAVE": ("ethereum", "0x547a514d5e3769680Ce22B2361c10Ea13619e8a9"),
-               "EURC": ("ethereum", "0x04F84020Fdf10d9ee64D1dcC2986EDF2F556DA11"),
-               "SOL": ("ethereum", "0x4ffC43a60e009B551865A93d232E33Fce9f01507"),
-               "ARB": ("ethereum", "0x31697852a68433DbCc2Ff612c516d69E3D9bd08F"),
-               "AERO": ("base", "0x4EC5970fC728C5f65ba413992CD5fF6FD70fcfF0")}
-MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11"     # same address on every chain used here
-
-
 def _usd_price(sym: str) -> Optional[float]:
     s = _norm_sym(sym)
     if s in POOL_STABLES:
         return 1.0
-    if s not in CLOSE_FEEDS:
-        return None
     try:
-        px, upd = chainlink_read(*CLOSE_FEEDS[s])
-        return px if time.time() - upd < 26 * 3600 else None      # these feeds write at least once a day
+        r = _http_get_json("https://api.binance.com/api/v3/ticker/price?symbol={}USDT".format(s), timeout=8)
+        return float(r["price"])
     except Exception:  # noqa: BLE001
         return None
-
-
-def _chainlink_rounds(chain: str, feed: str, ids: List[int]) -> Dict[int, Tuple[int, float]]:
-    """{round id: (time, raw price)} for many rounds in one read (Multicall3.aggregate3, each call may fail)."""
-    out: Dict[int, Tuple[int, float]] = {}
-    for k in range(0, len(ids), 250):
-        part = ids[k:k + 250]
-        w = lambda n: "{:064x}".format(n)  # noqa: E731
-        item = lambda rid: (_addr_arg(feed) + w(1) + w(96) + w(36) + "9a6fc8f5" + w(rid) + "0" * 56)  # noqa: E731
-        items = [item(rid) for rid in part]
-        size = len(items[0]) // 2
-        data = "0x82ad56cb" + w(32) + w(len(part)) + "".join(w(32 * len(part) + n * size) for n in range(len(part))) + "".join(items)
-        ws = _words(_eth_call(chain, MULTICALL3, data))
-        base = 2                                                     # words before the offsets of the results
-        for n, rid in enumerate(part):
-            at = base + ws[base + n] // 32
-            if ws[at] == 1 and ws[at + 2] >= 160:
-                ans, upd = ws[at + 4], ws[at + 6]
-                if 0 < ans < 1 << 200 and upd:
-                    out[rid] = (upd, float(ans))
-    return out
-
-
-_DAILY_PX: Dict[Tuple[str, int], Tuple[float, List[float]]] = {}
-
-
-def chain_daily_closes(sym: str, days: int, now: Optional[float] = None) -> List[float]:
-    """The last `days` closes at 00:00 UTC, oldest first, then the latest price. A close is the last price Chainlink had
-    written by then. First a coarse look at the rounds, then closer and closer around each midnight."""
-    t = now or time.time()
-    hit = _DAILY_PX.get((sym, days))
-    if hit and t - hit[0] < 3600 and int(hit[0] // 86400) == int(t // 86400):
-        return list(hit[1])
-    if sym not in CLOSE_FEEDS:
-        raise RuntimeError("no price history for {}: we only use sources that allow it".format(sym))
-    chain, feed = CLOSE_FEEDS[sym]
-    last = _words(_eth_call(chain, feed, "0x" + _SEL["latestRoundData"]))
-    rid, start = last[0], (int(t // 86400) - days + 1) * 86400
-    if t - last[3] > 26 * 3600:
-        raise RuntimeError("price feed for {} is not up to date".format(sym))
-    in_phase = rid & (1 << 64) - 1
-    span, seen, tried = min(in_phase - 1, days * 60), {}, set()     # type: ignore[var-annotated]
-    for _ in range(6):                                               # wider until the first day is covered
-        step = max(1, span // 200)
-        seen = _chainlink_rounds(chain, feed, [rid - n for n in range(0, span + 1, step)])
-        if seen and min(u for u, _ in seen.values()) <= start or span >= in_phase - 1:
-            break
-        span = min(in_phase - 1, span * 4)
-    marks = [start + d * 86400 for d in range(days)]
-    for _ in range(8):                                               # close in on the last round before each midnight
-        ask: List[int] = []
-        for m in marks:
-            before = max((r for r, (u, _p) in seen.items() if u <= m), default=None)
-            if before is None:
-                raise RuntimeError("price history for {} is too short".format(sym))
-            after = min((r for r, (u, _p) in seen.items() if u > m), default=rid + 1)
-            ask += range(before + 1, after, max(1, (after - before) // 20))
-        ask = sorted(set(ask) - tried)
-        if not ask:
-            break
-        tried.update(ask)
-        seen.update(_chainlink_rounds(chain, feed, ask))
-    else:
-        raise RuntimeError("price history for {} could not be read".format(sym))
-    rows = sorted(seen.values())
-    closes = [[p for u, p in rows if u <= m][-1] for m in marks]
-    newest = [max(u for u, _ in rows if u <= m) for m in marks]
-    if any(m - u > 26 * 3600 for m, u in zip(marks, newest)):
-        raise RuntimeError("price history for {} has a gap".format(sym))
-    out = closes + [float(last[1])]
-    _DAILY_PX[(sym, days)] = (t, out)
-    return list(out)
 
 
 def morpho_label(util: float, avail_usd: Optional[float]) -> Tuple[str, str]:
@@ -3394,9 +3304,11 @@ def apy_windows(rets: List[float], windows: Tuple[int, ...] = (7, 30, 90, 365)) 
 
 
 def btc_link(rets: List[float], days: int = 90) -> Dict[str, Optional[float]]:
-    """Correlation of daily returns with BTC (Chainlink BTC/USD at 00:00 UTC, read on-chain) and the mean return on BTC down days (< -3%)."""
+    """Correlation of daily returns with BTC (Binance daily closes) and the mean return on BTC down days (< -3%)."""
     try:
-        closes = chain_daily_closes("BTC", days + 1)[:-1]  # without today's unfinished day
+        k = _http_get_json("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1d&limit={}".format(days + 2),
+                           timeout=10)
+        closes = [float(x[4]) for x in k][:-1]  # drop today's unfinished candle
         b = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
     except Exception:  # noqa: BLE001
         return {"btc_corr_90d": None, "mean_return_on_btc_down_days_pct": None, "btc_down_days": None}
@@ -3552,17 +3464,11 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
             "note": "Bridge, smart-contract and issuer risk are not scored beyond the tier. Not financial advice."}
 
 
-def pool_price_gap(pool: str) -> str:
-    """Why a pool cannot be judged because a coin has no price history, else "". Asked before any price is quoted."""
-    gaps = [t for t in (_norm_sym(x) for x in pool.split("-", 1)) if t not in POOL_STABLES and t not in CLOSE_FEEDS]
-    return "" if not gaps else "No price history we may use for {}. Covered: {} and dollar stablecoins".format(
-        " and ".join(gaps), ", ".join(CLOSE_FEEDS))
-
-
 def _closes(sym: str) -> List[float]:
     if sym in POOL_STABLES:
         return []
-    return chain_daily_closes(sym, 30)
+    k = _http_get_json("https://api.binance.com/api/v3/klines?symbol={}USDT&interval=1d&limit=31".format(sym), timeout=10)
+    return [float(x[4]) for x in k if isinstance(x, list) and len(x) > 4]
 
 
 def expected_il_pct(sigma_daily: float, days: float = 7) -> float:
@@ -3787,7 +3693,7 @@ def build_pool_check(pool: str, chain: str = "", range_pct: Optional[float] = No
                                                        "range_pct": range_pct},
                            "expected_il_7d_pct": il7, "price_ratio_vol_daily_pct": round(sig * 100, 3),
                            "il_method": "E[IL] ~ sigma^2 x 7 / 8 (50/50 constant product), sigma = std of daily log "
-                                        "change of the price ratio over 30 days (Chainlink daily prices; stablecoins = $1)"}
+                                        "change of the price ratio over 30 days (Binance closes; stablecoins = $1)"}
     if range_pct:
         mv = math.exp(sig * math.sqrt(7)) - 1 if sig else 0.0
         up = v3_il_pct(1.0, 1 + mv, 1 - range_pct / 100, 1 + range_pct / 100)
@@ -3797,7 +3703,7 @@ def build_pool_check(pool: str, chain: str = "", range_pct: Optional[float] = No
         out["range_move_1sigma_7d_pct"] = round(mv * 100, 2)
         out["out_of_range_risk"] = "high" if mv * 100 >= range_pct else ("medium" if mv * 100 >= range_pct / 2 else "low")
         out["il_method"] = ("concentrated-liquidity IL for a +-{}% range after a 1-sigma 7-day move (average of up and "
-                            "down), sigma from 30 daily Chainlink prices".format(range_pct))
+                            "down), sigma from 30 daily Binance closes".format(range_pct))
     onchain = None
     try:
         onchain = pool_onchain(a, b, chain, range_pct)
@@ -3841,7 +3747,7 @@ def build_pool_check(pool: str, chain: str = "", range_pct: Optional[float] = No
             label, why = "caution", "fees only just cover expected IL"
         conf = 0.65 if onchain and windows else 0.55
     out["answer"] = {"label": label, "confidence": conf, "horizon": "7 days", "reason": why}
-    out["sources"] = "IL: Chainlink daily prices read on-chain; fees: Uniswap v3 feeGrowthGlobal read on-chain (public RPC)"
+    out["sources"] = "IL: Binance daily closes; fees: Uniswap v3 feeGrowthGlobal read on-chain (public RPC)"
     out["note"] = ("Estimate, not financial advice; excludes smart-contract and depeg risk. Range figures assume the "
                    "price stays in range; out of range a position earns no fees.")
     return out
@@ -3922,8 +3828,6 @@ def validate_yields_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[s
     if "pool" in q:
         if not re.fullmatch(r"[a-z0-9.]{2,10}-[a-z0-9.]{2,10}", q["pool"]):
             return None, "pool must look like ETH-USDC"
-        if pool_price_gap(q["pool"]):
-            return None, pool_price_gap(q["pool"])
         out = {"pool": q["pool"].upper()}
         if q.get("range"):
             try:
@@ -4483,8 +4387,8 @@ VERDICT_SOURCES = [
      "commercial": "yes", "checked": "2026-12-21"},
     {"input": "simulated buy, sell and owner powers (Base, Ethereum, Arbitrum, Robinhood Chain)", "source": "eth_simulateV1 on public RPCs",
      "terms": "RPC provider terms; public chain state", "commercial": "verify per provider", "checked": "2026-12-22"},
-    {"input": "pool fee APR and expected IL", "source": "Uniswap v3 feeGrowth on-chain; Chainlink daily prices on-chain (volatility)",
-     "terms": "chain state", "commercial": "as used by /v1/pool-check",
+    {"input": "pool fee APR and expected IL", "source": "Uniswap v3 feeGrowth on-chain; Binance daily closes (volatility)",
+     "terms": "chain state; Binance public market data already used by other feeds", "commercial": "as used by /v1/pool-check",
      "checked": "2026-12-21"}]
 VERDICT_NOT_CHECKED = ["buy/sell simulation and real tax (trading is not_tested; the simulation runs on Base, Ethereum, Arbitrum and Robinhood Chain)", "holder and deployer concentration (only the share of owner() is read, where the trade is simulated)",
                        "pair age and launch history", "liquidity on Aerodrome, Uniswap v2 and other venues (only Uniswap v3 vs USDC or WETH is read)", "liquidity lock", "liquidity trend over time",
@@ -6458,6 +6362,36 @@ def build_verdict_pool(pool: str, chain: str = "", range_pct: Optional[float] = 
 NOT_SOLD = "Not for sale on "
 
 
+# 3.121.1 STOP LIST: sources whose terms do not allow resale (Binance, Bybit, OKX, DefiLlama) or do not clearly allow it
+# (CoinGecko). The routes keep their builders for our own use only; nobody else gets a price or an answer.
+STOPPED = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning",
+           "/v1/liquidation-levels", "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi",
+           "/v1/dex-volume", "/v1/fees"}
+STOPPED_PLAIN = {"/v1/yields", "/v1/stablecoins"}          # only without parameters; with parameters read on-chain
+PAUSED = {"/v1/regime", "/v1/brief", "/v1/event-risk"}     # built partly on the above, back once rebuilt without it
+STOP_NOTE = "This answer has stopped for good: the terms of its data source do not allow us to sell it. Nothing was charged."
+PLAIN_NOTE = ("The plain list has stopped for good: the terms of its data source do not allow us to sell it. Nothing was "
+              "charged. With parameters this feed still works, read on-chain: ")
+PAUSE_NOTE = "Paused while we rebuild this answer without a data source that we may not sell. Nothing was charged. Try again tomorrow."
+
+
+class StoppedFeed(RuntimeError):
+    def __init__(self, status: int, note: str) -> None:
+        super().__init__(note)
+        self.http_status = status
+
+
+def stop_reason(path: str, query: Any = None) -> Optional[Tuple[int, str]]:
+    """(HTTP status, text) when this answer may not go to anyone else, else None."""
+    if path in STOPPED or path == "/v1/as-of" and "feedtape" in str((query or {}).get("source") or ""):
+        return 410, STOP_NOTE
+    if path in PAUSED:
+        return 503, PAUSE_NOTE
+    if path in STOPPED_PLAIN and not any(v for k, v in (query or {}).items() if k not in ("trial", "src", "ref")):
+        return 410, PLAIN_NOTE + ("?asset=USDC or ?protocol=aave&chain=base" if path == "/v1/yields" else "?coin=USDC or ?view=chains")
+    return None
+
+
 def only_where_tested(validate: Callable, chains: Optional[Tuple[str, ...]] = None) -> Callable:
     """3.119.0: paid token answers only on chains where our check passed its accuracy test, for agents as for people. The refusal comes
     before any charge and names the free check. chains = refuse only on these when they are closed (default: every closed chain)."""
@@ -6482,8 +6416,6 @@ def validate_verdict(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, st
         p = q["pool"].upper()
         if not re.fullmatch(r"[A-Z0-9.]{2,10}-[A-Z0-9.]{2,10}", p):
             return None, "pool must look like ETH-USDC"
-        if pool_price_gap(p):
-            return None, pool_price_gap(p)
         ch = q.get("chain", "").lower()
         if ch and ch not in LEND_RPCS:
             return None, "chain must be one of: " + ", ".join(c for c in LEND_RPCS if c != "ethereum-prime")
@@ -7325,16 +7257,16 @@ def _chain_price(sym: str) -> Optional[float]:
 
 
 def native_price(sym: str) -> Optional[float]:
-    """The chain's own largest pool first; when that cannot be read, Chainlink where it has the coin."""
+    """3.119.0: Binance first; when it does not answer, the chain itself, so that one outside service cannot blank a whole chain."""
     at, px = _NATIVE_PX.get(sym, (0.0, 0.0))
     if time.time() - at < 300:
         return px
-    px = None
-    try:
-        px = _chain_price(sym)
-    except Exception as exc:  # noqa: BLE001
-        print("price {}: {}".format(sym, str(exc)[:120]), file=sys.stderr)
-    px = px or _usd_price(sym)
+    px = None if sym == "TON" else _usd_price(sym)       # Toncoin was renamed Gram in 2026: exchange tickers for TON can be old
+    if not px:
+        try:
+            px = _chain_price(sym)
+        except Exception as exc:  # noqa: BLE001
+            print("price {}: {}".format(sym, str(exc)[:120]), file=sys.stderr)
     if not px:
         return None
     _NATIVE_PX[sym] = (time.time(), px)
@@ -7792,7 +7724,7 @@ def build_alt_verdict(chain: str, token: str) -> Dict[str, Any]:
             "not_checked": (ALT_NOT_CHECKED[chain][1:] if (sim or {}).get("tested") else ALT_NOT_CHECKED[chain][:1] + ALT_NOT_CHECKED[chain][2:]) + ([chain_note(chain)] if chain_note(chain) else []) + list((risk or {}).get("unknown") or []),
             "sources": [{"input": "token account and pools", "source": "public {} node".format(ALT_NAMES[chain]) + (" (toncenter.com) and STON.fi" if chain == "ton" else ""), "terms": "public chain state",
                          "commercial": "verify per provider", "checked": "2026-12-22"},
-                        {"input": "SOL and SUI price", "source": "the largest pool on the chain itself", "terms": "chain state",
+                        {"input": "SOL and SUI price", "source": "Binance public market data", "terms": "as used by other feeds",
                          "commercial": "as used by /v1/pool-check", "checked": "2026-12-21"}],
             "as_of": int(time.time()),
             "note": "Decision from on-chain facts and fixed, published rules; not a prediction or advice. "
@@ -9774,18 +9706,18 @@ def validate_lighter_pool(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[st
 # BUNDLE: market regime (composite of other feeds, shares their cache)
 # ─────────────────────────────────────────────────────────────
 
-_REGIME_INPUTS = ["fear_greed", "global_market", "market_signal", "stablecoins", "lighter_depth"]
-_REGIME_OWN_INPUTS = _REGIME_INPUTS + ["funding_rates", "crowding", "funding_arb"]      # own trading only, see OFF_SALE
+_REGIME_INPUTS = ["fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins",
+                  "crowding", "funding_arb", "lighter_depth"]
 REGIME_HORIZON = {"horizon": "24-72h", "valid_for_sec": 3600, "recheck_after_sec": 900,
                   "why": "Inputs are 24h changes, 1h positioning and 7d stablecoin flows: a read for the next 1 to 3 days, not intraday."}
 
 
-def _regime_inputs(own: bool = False) -> Tuple[Dict[str, Dict], Dict[str, int], Dict[str, str]]:
+def _regime_inputs() -> Tuple[Dict[str, Dict], Dict[str, int], Dict[str, str]]:
     def get(key: str) -> Tuple[Dict, Dict]:
-        f = (OWN_USE_FEEDS.get(key) if own else None) or FEEDS_BY_KEY[key]
+        f = FEEDS_BY_KEY[key]
         return _cached(key, f["ttl"], f["builder"])
 
-    res, errs = _parallel({k: (lambda k=k: get(k)) for k in (_REGIME_OWN_INPUTS if own else _REGIME_INPUTS)}, workers=8)
+    res, errs = _parallel({k: (lambda k=k: get(k)) for k in _REGIME_INPUTS}, workers=8)
     if len(res) < 2:
         raise RuntimeError("Not enough inputs for regime: {}".format(errs))
     data, ages = {k: v[0] for k, v in res.items()}, {k: v[1]["age_sec"] for k, v in res.items()}
@@ -9803,7 +9735,7 @@ REGIME_DEPEG_SYSTEMIC_USD = float(os.getenv("REGIME_DEPEG_SYSTEMIC_USD", "1e9"))
 
 
 def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, str],
-                  coin: Optional[str] = None, own: bool = False) -> Dict:
+                  coin: Optional[str] = None) -> Dict:
     """Pure rules: direction score from 5 components, then overrides for liquidity stress and crowding.
     Every component carries its value, its reading, what it points to, the feed it came from and its age."""
     comps: Dict[str, float] = {}
@@ -9963,7 +9895,7 @@ def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, s
     vals = list(comps.values())
     sign = 1 if score > 0 else -1 if score < 0 else 0
     agree = (sum(1 for v in vals if v * sign > 0.05) / len(vals)) if vals and sign else 0.5
-    coverage = len(data) / float(len(_REGIME_OWN_INPUTS if own else _REGIME_INPUTS))
+    coverage = len(data) / float(len(_REGIME_INPUTS))
     if label in ("risk_on", "risk_off"):
         conf = agree * coverage * min(1.0, 0.5 + abs(score) / 100.0)
     elif label == "neutral":
@@ -9986,7 +9918,7 @@ def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, s
         "feed": "regime",
         "decision": {"label": label, "confidence": conf, "confidence_band": confidence_band, "reason": why,
                      "action_hint": action_hint, "scope": coin or "crypto_market",
-                     "labels": ["risk_on", "risk_off", "neutral", "liquidity_stress"] + (["crowded_long", "crowded_short"] if own else [])},
+                     "labels": ["risk_on", "risk_off", "neutral", "liquidity_stress", "crowded_long", "crowded_short"]},
         "horizon": REGIME_HORIZON,
         "evidence": evidence,
         "risk_on_score": score,
@@ -9999,8 +9931,7 @@ def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, s
         "input_errors": errs or None,
         "method": ("Direction score = mean of sentiment, momentum, breadth, total mcap and stablecoin flow (each -1..+1) x 100. "
                    "Label priority: liquidity_stress (depeg of a stablecoin >= $1B, or 2+ of: smaller depeg, stablecoin supply <= -1% in 7d, thin Lighter book) > "
-                   + ("crowded_long/short (crowding score >= 60 / <= -60) > " if own else "")
-                   + "risk_on/off (score >= 20 / <= -20) > neutral. "
+                   "crowded_long/short (crowding score >= 60 / <= -60) > risk_on/off (score >= 20 / <= -20) > neutral. "
                    "Confidence = component agreement x input coverage x strength, capped 0.05..0.95."),
         "note": "Rule-based, descriptive and not backtested as a trading signal. Not advice.",
     }
@@ -10010,15 +9941,9 @@ def regime_decide(data: Dict[str, Dict], ages: Dict[str, int], errs: Dict[str, s
 
 
 def build_regime() -> Dict:
-    """One call -> a decision label (risk-on, risk-off, liquidity stress) with evidence."""
+    """One call -> a decision label (risk-on, risk-off, liquidity stress, crowded long/short) with evidence."""
     data, ages, errs = _regime_inputs()
     return regime_decide(data, ages, errs)
-
-
-def build_regime_own() -> Dict:
-    """For our own trading and its daily tape only: also reads exchange data that may not be sold."""
-    data, ages, errs = _regime_inputs(own=True)
-    return regime_decide(data, ages, errs, own=True)
 
 
 def build_regime_query(params: Dict[str, str]) -> Dict:
@@ -10026,22 +9951,20 @@ def build_regime_query(params: Dict[str, str]) -> Dict:
     if not params:
         return regime_decide(data, ages, errs)
     coin = params["coin"]
-    known = set((data.get("market_signal") or {}).get("assets") or {})
+    known = set((data.get("crowding") or {}).get("assets") or {}) | set((data.get("funding_arb") or {}).get("assets") or {}) \
+        | set((data.get("market_signal") or {}).get("assets") or {})
     if coin not in known:
         raise ValueError("No regime data for {} right now; try BTC, ETH, SOL, XRP, DOGE or SUI".format(coin))
     return regime_decide(data, ages, errs, coin)
 
 
 # ── Lighter (zk perp DEX): funding vs CEXs and market stats, incl. US stock/ETF perps ──
-LIGHTER_FUNDING_SOLD = ("lighter", "hyperliquid")      # Lighter also passes on Binance and Bybit rates: not ours to sell
-
-
-def build_lighter_funding(venues_sold: Optional[Tuple[str, ...]] = LIGHTER_FUNDING_SOLD) -> Dict:
+def build_lighter_funding() -> Dict:
     raw = _lighter_get("/funding-rates", timeout=10)
     by: Dict[str, Dict[str, float]] = {}
     for r in raw.get("funding_rates") or []:
         rate = _f(r.get("rate"))
-        if rate is None or not r.get("symbol") or (venues_sold and r.get("exchange") not in venues_sold):
+        if rate is None or not r.get("symbol"):
             continue
         by.setdefault(r["symbol"], {})[r.get("exchange", "?")] = rate
     rows = []
@@ -10056,7 +9979,7 @@ def build_lighter_funding(venues_sold: Optional[Tuple[str, ...]] = LIGHTER_FUNDI
     rows.sort(key=lambda r: -(r.get("spread_annualized_pct") or 0))
     top = [r for r in rows if "lighter" in r["annualized_pct"] and r.get("spread_annualized_pct") is not None]
     return {"feed": "lighter_funding", "basis": "8h funding rates, annualized x1095",
-            "venues": list(venues_sold or ("lighter", "binance", "bybit", "hyperliquid")), "markets": len(rows),
+            "venues": ["lighter", "binance", "bybit", "hyperliquid"], "markets": len(rows),
             "top_spreads": top[:15], "all": rows}
 
 
@@ -10251,7 +10174,7 @@ def build_crowding() -> Dict:
     pos, _ = _cached("positioning", 120, build_positioning)
     fund, _ = _cached("funding_rates", 60, build_funding_rates)
     try:
-        lf, _ = _cached("own:lighter_funding", 120, OWN_USE_FEEDS["lighter_funding"]["builder"])
+        lf, _ = _cached("lighter_funding", 120, build_lighter_funding)
         lf_by = {r["symbol"]: r["annualized_pct"] for r in lf.get("all", [])}
     except Exception:
         lf_by = {}
@@ -10290,6 +10213,8 @@ def build_crowding() -> Dict:
 
 # ── Free source-health probe: which upstreams work from this NAS right now ──
 _PROBES: Dict[str, Callable[[], Any]] = {
+    "binance_funding": lambda: _http_get_json("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT", timeout=6),
+    "binance_positioning": lambda: _http_get_json("https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1", timeout=6),
     "lighter_funding": lambda: _lighter_get("/funding-rates", timeout=6),
     "lighter_orderbook": lambda: _lighter_get("/orderBookOrders?market_id=1&limit=5", timeout=6),
     "hyperliquid": lambda: _http_post_json("https://api.hyperliquid.xyz/info", {"type": "l2Book", "coin": "BTC"}, timeout=6),
@@ -10887,7 +10812,7 @@ def build_dependency_risk(p: Dict[str, str]) -> Dict[str, Any]:
 # ─────────────────────────────────────────────────────────────
 ASK_TOPICS = {
     "fx": "fx <FROM> <TO> [amount]", "tvl": "tvl <protocol slug>", "chain": "chain <name>",
-    "cve": "cve <CVE id>", "package": "package <ecosystem> <name> <version>",
+    "cve": "cve <CVE id>", "package": "package <ecosystem> <name> <version>", "funding": "funding <coin>",
     "fear-greed": "fear-greed", "energy": "energy <nl or zone, e.g. DE-LU>",
     "weather": "weather <country, e.g. NL>", "price": "price <coin>",
 }
@@ -10903,6 +10828,12 @@ def _ask_usage() -> str:
 
 
 def ask_parse(q: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    route, err = _ask_route(q)
+    stop = stop_reason(route["path"], route["params"]) if route else None
+    return (None, stop[1]) if stop else (route, err)
+
+
+def _ask_route(q: str) -> Tuple[Optional[Dict[str, Any]], str]:
     """Question text -> {"topic", "path", "params"} or (None, reason). Pure rules, runs before any charge."""
     q = " ".join(q.strip().split())[:200]
     if not q:
@@ -10946,7 +10877,14 @@ def ask_parse(q: str) -> Tuple[Optional[Dict[str, Any]], str]:
             return None, "format: " + ASK_TOPICS["package"]
         return via("/v1/package-risk", {"ecosystem": [args[0]], "name": [args[1]], "version": [args[2]]})
     if topic == "funding":
-        return None, OFF_SALE_NOTE
+        if len(args) != 1 or not re.match(r"^[A-Za-z0-9]{2,10}$", args[0]):
+            return None, "format: " + ASK_TOPICS["funding"]
+        coin = args[0].upper()
+        if coin.endswith("USDT"):
+            coin = coin[:-4]
+        if coin not in MAJORS:
+            return None, "funding covers: " + ", ".join(MAJORS)
+        return {"topic": topic, "path": "/v1/funding", "params": {"coin": coin}}, ""
     if topic == "fear-greed":
         return {"topic": topic, "path": "/v1/fear-greed", "params": {}}, ""
     if topic == "energy":
@@ -11782,14 +11720,12 @@ def _parse_at(s: str) -> Optional[float]:
 
 
 def validate_as_of_params(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, str]], str]:
-    need = "source (one of {}) and at (UTC time, e.g. 2026-12-08T12:00Z)".format(", ".join(LEDGER_SOURCES))
+    need = "source (one of {}, feedtape) and at (UTC time, e.g. 2026-12-08T12:00Z)".format(", ".join(LEDGER_SOURCES))
     if set(query) != {"source", "at"} or len(query["source"]) != 1 or len(query["at"]) != 1:
         return None, "Required: " + need
     src = query["source"][0].strip().lower()
     at = _parse_at(query["at"][0])
-    if src == "feedtape":      # 3.123.0: the tape holds answers built on exchange data that may not be sold
-        return None, "The feed tape is no longer for sale. Required: " + need
-    if src not in LEDGER_SOURCES or at is None or at > time.time() + 60:
+    if (src not in LEDGER_SOURCES and src != "feedtape") or at is None or at > time.time() + 60:
         return None, "Required: " + need + "; at may not be in the future"
     return {"source": src, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))}, ""
 
@@ -11801,6 +11737,23 @@ def _entry_ts(e: Dict[str, Any]) -> float:
 def build_as_of(params: Dict[str, str]) -> Dict:
     at = _parse_at(params["at"]) or 0.0
     src = params["source"]
+    if src == "feedtape":
+        day = time.strftime("%Y-%m-%d", time.gmtime(at))
+        days = [d for d in feedtape_days() if d <= day]
+        if not days:
+            raise ValueError("No feed tape at or before {} (tape starts {}; not charged)".format(
+                params["at"], (feedtape_days() or ["after the 3.56.0 install"])[0]))
+        with gzip.open(feedtape_path(days[-1]), "rt", encoding="utf-8") as fh:
+            tape = json.load(fh)
+        if _parse_at(tape.get("taken_utc", "")) and _parse_at(tape["taken_utc"]) > at:
+            if len(days) < 2:
+                raise ValueError("The first tape was taken after {} (not charged)".format(params["at"]))
+            with gzip.open(feedtape_path(days[-2]), "rt", encoding="utf-8") as fh:
+                tape = json.load(fh)
+        return {"feed": "as_of", "query": params, "source": "feedtape", "recorded_utc": tape.get("taken_utc"),
+                "tape": tape, "note": "Daily point-in-time copy of every decision feed's full answer (regime, "
+                                      "signal, funding, crowding, depth, fear-greed, stablecoins, DeFi, event risk, "
+                                      "park=usd), as served then."}
     es = _ledger_entries()
     if src == "nl-price-forecast":
         hits = [e for e in es if e.get("type") == "forecast" and _entry_ts(e) <= at]
@@ -12654,7 +12607,7 @@ def build_aero_pool(pool: str, range_pct: Optional[float] = None) -> Dict[str, A
         "unstaked_fees": "feeGrowthGlobal snapshots (fees per unit of unstaked liquidity), simple annualised",
         "staked_emissions": "pool rewardRate x AERO price x 1 year / (staked in-range liquidity x value of one unit)",
         "aero_price": "Slipstream AERO/USDC pool price (most liquid tick spacing)",
-        "il": "Chainlink daily prices read on-chain, 30 days (stablecoins = $1)" + ("; +-{}% range".format(range_pct) if range_pct else "")}
+        "il": "Binance daily closes, 30 days (stablecoins = $1)" + ("; +-{}% range".format(range_pct) if range_pct else "")}
     out["note"] = ("Staked positions earn AERO and give up swap fees (they go to voters); unstaked positions earn "
                    "fees only. Emissions change every weekly epoch. Range figures assume the price stays in range. "
                    "Not financial advice.")
@@ -12669,8 +12622,6 @@ def validate_aero_pool(query: Dict[str, List[str]]) -> Tuple[Optional[Dict[str, 
     p = (q.get("pool") or "ETH-USDC").upper()
     if not re.fullmatch(r"[A-Z0-9]{2,10}-[A-Z0-9]{2,10}", p):
         return None, "pool must look like ETH-USDC"
-    if pool_price_gap(p):
-        return None, pool_price_gap(p)
     out = {"pool": p}
     if q.get("range"):
         try:
@@ -12869,7 +12820,7 @@ LIQ_DIR = os.path.join(DATA_DIR, "liq")
 LIQ_AGG_PATH = os.path.join(LIQ_DIR, "agg.json")
 LIQ_BUCKET = 300
 LIQ_KEEP_SEC = 8 * 86400
-LIQ_COLLECT = os.getenv("LIQ_COLLECT", "0") == "1" and str(PORT) != os.getenv("PAY_TEST_PORT", "18403")
+LIQ_COLLECT = os.getenv("LIQ_COLLECT", "1") == "1" and str(PORT) != os.getenv("PAY_TEST_PORT", "18403")
 LIQ_VENUES = ("binance", "bybit", "okx")
 _LIQ_LOCK = threading.Lock()
 _LIQ: Dict[str, Any] = {"buckets": {}, "largest": [], "daily": {}, "status": {v: {} for v in LIQ_VENUES},
@@ -13607,7 +13558,7 @@ FEEDS: List[Dict[str, Any]] = [
      "params": {"source": "ecb-fx", "at": "2026-12-08T15:00Z"},
      "title": "What did a source say at time T: signed point-in-time record",
      "tags": ["point-in-time", "audit", "archive", "provenance", "backtest"],
-     "description": "Point-in-time lookup: what ECB FX rates, CISA KEV or NL day-ahead prices said at a given UTC time, or which NL price forecast we signed before the market published (with its later score). Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. For backtests without look-ahead. No record = not charged. ?source=ecb-fx&at=2026-12-08T15:00Z",
+     "description": "Point-in-time lookup: what ECB FX rates, CISA KEV or NL day-ahead prices said at a given UTC time, or which NL price forecast we signed before the market published (with its later score). Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. source=feedtape: the daily copy of all our decision feeds (regime, signal, funding, park=usd...). Backtests without look-ahead. No record = not charged. ?source=ecb-fx&at=2026-12-08T15:00Z",
      "example": {"feed": "as_of", "query": {"source": "ecb-fx", "at": "2026-12-08T15:00:00Z"},
                  "recorded_utc": "2026-12-08T13:05:11Z", "record": {"type": "snapshot", "source": "ecb-fx",
                  "sha256": "9f2c...", "n": 12, "prev": "4ab1...", "h": "c03e...", "sig": "77d0..."},
@@ -13754,12 +13705,12 @@ FEEDS: List[Dict[str, Any]] = [
     # ── premium ──
     {"path": "/v1/lighter-funding", "key": "lighter_funding", "ttl": 120, "tier": "premium",
      "builder": build_lighter_funding,
-     "title": "Lighter vs Hyperliquid funding rates",
+     "title": "Lighter vs Binance/Bybit/Hyperliquid funding",
      "tags": ["funding-rate", "lighter", "hyperliquid", "cross-exchange", "perpetuals"],
-     "description": "Compare funding rates on two on-chain perp exchanges: every crypto and US stock perp on Lighter, next to Hyperliquid where it trades there, on one 8h basis and annualized, with the spread, the cheaper venue to be long and the richer to be short.",
+     "description": "Compare funding rates across exchanges: 200+ crypto and US stock perps on Lighter, Binance, Bybit and Hyperliquid on one 8h basis and annualized, with cross-venue spread, cheapest venue to be long and richest to be short. For delta-neutral funding screens.",
      "example": {"feed": "lighter_funding", "top_spreads": [{"symbol": "ETH", "annualized_pct": {"lighter": -53.4,
-                 "hyperliquid": -44.0}, "spread_annualized_pct": 9.4,
-                 "cheapest_long_on": "lighter", "richest_short_on": "hyperliquid"}]}},
+                 "binance": -20.0, "hyperliquid": -44.0}, "spread_annualized_pct": 33.4,
+                 "cheapest_long_on": "lighter", "richest_short_on": "binance"}]}},
     {"path": "/v1/lighter-depth", "key": "lighter_depth", "ttl": 60, "tier": "premium", "builder": build_lighter_depth,
      "title": "Execution quality: order-book depth and slippage",
      "tags": ["order-book", "slippage", "liquidity", "lighter", "perpetuals"],
@@ -13920,23 +13871,23 @@ FEEDS: List[Dict[str, Any]] = [
     {"path": "/v1/brief", "key": "brief", "ttl": 60, "tier": "bundle", "builder": build_brief,
      "title": "Crypto market brief in one call",
      "tags": ["market brief", "crypto market summary", "market overview", "daily brief", "crypto news"],
-     "description": "Crypto market brief in one call, no parameters: market regime label with confidence, BTC and ETH price and 24h/7d change, breadth, fear and greed, Ethereum and Base gas, DeFi TVL and top mover, stablecoin supply and depegs, and the next high-impact event. Every component shows its source feed and age; stale parts are dropped and listed, never guessed. $0.01.",
-     "example": {"feed": "brief", "headline": "Regime risk_on; event risk elevated; 7 of 7 components fresh.",
-                 "components": {"regime": {"value": "risk_on", "confidence": 0.62, "source_feed": "/v1/regime",
+     "description": "Crypto market brief in one call, no parameters: market regime label with confidence, BTC and ETH price and 24h/7d change, breadth, cross-venue funding, fear and greed, Ethereum and Base gas, DeFi TVL and top mover, stablecoin supply and depegs, and the next high-impact event. Every component shows its source feed and age; stale parts are dropped and listed, never guessed. $0.01.",
+     "example": {"feed": "brief", "headline": "Regime crowded_long; event risk elevated; 8 of 8 components fresh.",
+                 "components": {"regime": {"value": "crowded_long", "confidence": 0.62, "source_feed": "/v1/regime",
                                            "age_sec": 30}}, "dropped": {}}},
     {"path": "/v1/regime", "key": "regime", "ttl": 60, "tier": "bundle", "builder": build_regime,
      "validate": validate_coin_params, "qbuilder": build_regime_query, "optional_params": {"coin": "ETH"},
-     "title": "Crypto market regime decision: risk-on, risk-off or liquidity stress",
+     "title": "Crypto market regime decision: risk-on, risk-off, liquidity stress or crowded",
      "tags": ["risk on risk off crypto", "crypto market regime", "risk on risk off", "market sentiment", "trading signals"],
-     "description": "One call instead of five: crypto market regime label (risk_on, risk_off, neutral, liquidity_stress) with 0-1 confidence, reason, 24-72h horizon and evidence per component (sentiment, momentum, breadth, stablecoin flow and depegs, Lighter depth), each with source and age. Free check whether the label changed: /v1/changed. Optional ?coin=ETH.",
+     "description": "One call instead of nine: crypto market regime label (risk_on, risk_off, neutral, liquidity_stress, crowded_long, crowded_short) with 0-1 confidence, reason, 24-72h horizon and evidence per component (sentiment, momentum, breadth, stablecoin flow and depegs, crowding, cross-venue funding, Lighter depth), each with source and age. Free check whether the label changed: /v1/changed. Optional ?coin=ETH.",
      "example": {"feed": "regime",
-                 "decision": {"label": "risk_on", "confidence": 0.62, "confidence_band": "medium",
-                              "reason": "direction score 34.0 (>= 20)",
-                              "action_hint": "Conditions support adding risk; size within your own limits.", "scope": "crypto_market"},
+                 "decision": {"label": "crowded_long", "confidence": 0.62, "confidence_band": "medium",
+                              "reason": "crowding score 66 (>= 60): longs pay up, squeeze-down risk",
+                              "action_hint": "Avoid chasing longs; tighten stops, watch for a flush.", "scope": "crypto_market"},
                  "horizon": {"horizon": "24-72h", "valid_for_sec": 3600},
-                 "evidence": [{"component": "breadth", "value": "9/3", "reading": "9 of 12 large coins up in 24h",
-                               "points_to": "risk_on", "source_feed": "/v1/signal", "age_sec": 40}],
-                 "risk_on_score": 34.0, "regime": "risk_on", "flags": []}},
+                 "evidence": [{"component": "funding", "value": 34.2, "reading": "BTC funding +34.2% a year across 3 venues",
+                               "points_to": "crowded_long", "source_feed": "/v1/funding-arb", "age_sec": 40}],
+                 "risk_on_score": 18.4, "regime": "lean_risk_on", "flags": ["crowded_longs"]}},
     {"path": "/v1/security-changes", "key": "security_changes", "ttl": 3600, "tier": "basic",
      "builder": build_security_changes,
      "title": "What changed in security: new exploited CVEs and new critical advisories",
@@ -14194,6 +14145,8 @@ def xm_context(now: Optional[float] = None) -> Dict[str, Any]:
 
     def get(key: str) -> Tuple[Optional[Dict], Optional[float]]:
         f = FEEDS_BY_KEY.get(key)
+        if f and stop_reason(f["path"]):
+            return None, None
         try:
             d, meta = _cached(f["key"], f["ttl"], f["builder"])
             return d, (None if meta.get("stale") else now - (meta.get("age_sec") or 0))
@@ -15104,17 +15057,6 @@ for _f_ in FEEDS:
 
 if not NS_API_KEY:  # list the train feed only once the NAS has an NS key
     FEEDS = [f for f in FEEDS if f["key"] != "ns_trains"]
-# 3.123.0: OFF SALE. The terms of Binance (21 Dec 2026), Bybit (16 Oct 2026) and OKX (28 Jul 2026) do not allow their
-# data to be sold, also not reworked. These routes answer 410 for free. The builders stay for our own trading only
-# (daily tape and archive on our own disk); nothing of them may reach an answer for others.
-OFF_SALE = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning",
-            "/v1/liquidation-levels", "/v1/liquidations"}
-OFF_SALE_NOTE = ("No longer for sale: this feed was built on exchange data whose terms do not allow resale. Nothing was "
-                 "charged. See /v1/feeds for what we do sell.")
-OWN_USE_FEEDS = {f["key"]: {"key": f["key"], "ttl": f["ttl"], "builder": f["builder"]} for f in FEEDS if f["path"] in OFF_SALE}
-OWN_USE_FEEDS["lighter_funding"] = {"key": "own:lighter_funding", "ttl": 120, "builder": lambda: build_lighter_funding(None)}
-OWN_USE_FEEDS["regime"] = {"key": "own:regime", "ttl": 60, "builder": build_regime_own}
-FEEDS = [f for f in FEEDS if f["path"] not in OFF_SALE]
 _COIN_FEEDS = {"/v1/signal": "ETH", "/v1/funding": "BTC", "/v1/positioning": "SOL", "/v1/crowding": "ETH",
                "/v1/funding-arb": "ETH", "/v1/lighter-funding": "BTC", "/v1/lighter-markets": "ETH",
                "/v1/lighter-depth": "BTC"}
@@ -15543,7 +15485,8 @@ if ENERGY_LIVE:   # the paid report is listed for agents (catalog, llms.txt, ope
     FEEDS.append(_br)
     FEEDS_BY_PATH[_br["path"]] = _br
 FEEDS_BY_KEY = {f["key"]: f for f in FEEDS}
-for _dep in ("fear_greed", "global_market", "market_signal", "stablecoins"):
+FEEDS = [f for f in FEEDS if f["path"] not in STOPPED]     # out of every list; the lookups above keep them for our own use
+for _dep in ("fear_greed", "global_market", "market_signal", "funding_rates", "stablecoins"):
     assert _dep in FEEDS_BY_KEY, _dep
 
 
@@ -16069,7 +16012,7 @@ def public_stats() -> Dict[str, Any]:
                                "ask_price_usd_by_topic": {t: int(ask_price({"q": ex})) / 1e6 for t, ex in (
                                    ("fx", "fx USD JPY"), ("tvl", "tvl aave"), ("chain", "chain Base"),
                                    ("cve", "CVE-2021-44228"), ("package", "package npm lodash 1.0.0"),
-                                   ("fear-greed", "fear-greed"), ("energy", "energy nl"))},
+                                   ("funding", "funding BTC"), ("fear-greed", "fear-greed"), ("energy", "energy nl"))},
                                "rule": "direct costs only: facilitator fee x margin + model/paid-source cost; "
                                        "/v1/ask adds the price of the paid feed it answers from"},
                 "history_archive": archive_summary(),
@@ -16286,7 +16229,7 @@ SEARCH_TAGS = {
     "/v1/funding": ["funding rates", "perp funding rate", "perpetual futures", "crypto funding rate", "binance"],
     "/v1/fear-greed": ["fear and greed", "fear greed index", "crypto sentiment", "market sentiment", "crypto"],
     "/v1/defi": ["defi tvl", "protocol tvl", "total value locked", "defi liquidity", "chain rotation"],
-    "/v1/regime": ["market regime", "crypto market regime", "market sentiment", "risk on risk off", "breadth"],
+    "/v1/regime": ["market regime", "crypto market regime", "funding rates", "risk on risk off", "crowding"],
     "/v1/stablecoins": ["stablecoin supply", "stablecoin depeg", "stablecoin market cap", "usdt", "usdc"],
     "/v1/dex-volume": ["dex volume", "dex", "decentralized exchange", "defi", "trading volume"],
     "/v1/yields": ["defi yield", "apy", "stablecoin yield", "lending rate", "liquidity pool"],
@@ -16884,6 +16827,9 @@ MCP_PROTOCOL = "2025-06-18"
 
 def _teaser(key: str) -> Dict:
     f = FEEDS_BY_KEY[key]
+    stop = stop_reason(f["path"])
+    if stop:
+        raise StoppedFeed(*stop)
     data, meta = _cached(f["key"], f["ttl"], f["builder"])
     return data
 
@@ -16957,8 +16903,6 @@ def mcp_tool_get_data(args: Dict) -> Dict:
     answers (same quota as X-Trial: 1 over HTTP). Otherwise returns the x402 URL and price."""
     args = args or {}
     feed = FEEDS_BY_PATH.get(str(args.get("feed") or ""))
-    if str(args.get("feed") or "") in OFF_SALE:
-        raise McpInputError(OFF_SALE_NOTE)
     if not feed or feed["key"] in NO_TOKEN_KEYS:
         raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/eu-energy")
     raw = args.get("params") or {}
@@ -17021,11 +16965,11 @@ MCP_TOOLS = [
      "schema": {"type": "object", "properties": {"cve": {"type": "string", "description": "CVE id, e.g. CVE-2021-44228"}}, "required": ["cve"], "additionalProperties": False},
      "description": "Free. What: checks whether a CVE is in the CISA Known Exploited Vulnerabilities catalog. When: triaging a vulnerability or deciding patch urgency. Input: cve, e.g. CVE-2021-44228. Output: known_exploited_in_cisa_kev (true/false), date_added, and the paid URL for EPSS and patch priority."},
     {"name": "ask", "fn": mcp_tool_ask,
-     "schema": {"type": "object", "properties": {"q": {"type": "string", "description": "Fixed-format question: fx USD JPY 100 | tvl aave | chain Base | cve CVE-2021-44228 | package npm lodash 4.17.20 | price ETH | energy DE-LU | weather NL | fear-greed"}}, "required": ["q"], "additionalProperties": False},
-     "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, a protocol's TVL, CVE or package risk, a coin's price, EU power price or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'tvl aave', 'price ETH', 'energy DE-LU', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
+     "schema": {"type": "object", "properties": {"q": {"type": "string", "description": "Fixed-format question: fx USD JPY 100 | tvl aave | chain Base | cve CVE-2021-44228 | package npm lodash 4.17.20 | funding BTC | price ETH | energy DE-LU | weather NL | fear-greed"}}, "required": ["q"], "additionalProperties": False},
+     "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, a protocol's TVL, CVE or package risk, a coin's price or funding, EU power price or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'tvl aave', 'price ETH', 'energy DE-LU', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
     {"name": "get_data", "fn": mcp_tool_get_data,
      "schema": {"type": "object", "properties": {
-         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/eu-energy, /v1/regime, /v1/token-check"},
+         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/eu-energy, /v1/regime, /v1/funding"},
          "params": {"type": "object", "description": "Optional query params, e.g. {\"zone\": \"NL\"} or {\"coin\": \"ETH\"}", "additionalProperties": {"type": "string"}},
          "credit_token": {"type": "string", "description": "Optional prepaid token adt_... from /v1/credit; the feed price is deducted"}},
          "required": ["feed"], "additionalProperties": False},
@@ -17691,7 +17635,7 @@ def openapi_doc() -> Dict[str, Any]:
                                                "409": {"description": "Duplicate"}, "429": {"description": "Limit"}}},
     }
     paths["/v1/changed"] = {"get": {
-        "operationId": "changed", "security": [], "summary": "Free: did the market regime or breadth change since your last call?",
+        "operationId": "changed", "security": [], "summary": "Free: did the regime, breadth, crowding or funding picture change since your last call?",
         "parameters": [{"name": "feed", "in": "query", "required": False, "schema": {"type": "string", "enum": list(CHANGE_FEEDS)}},
                        {"name": "since", "in": "query", "required": False, "schema": {"type": "integer"},
                         "description": "Unix seconds of your last paid answer"}],
@@ -17714,7 +17658,7 @@ def openapi_doc() -> Dict[str, Any]:
     return {
         "openapi": "3.1.0",
         "info": {"title": SERVICE_NAME, "version": VERSION,
-                 "description": "Pay-per-request crypto market and DeFi data for agents via x402."
+                 "description": "Pay-per-request crypto market, derivatives and DeFi data for agents via x402."
                                 + ((" " + uptime_line()) if uptime_line() else "")},
         "servers": [{"url": PUBLIC_BASE_URL or "/"}],
         "paths": paths,
@@ -17725,7 +17669,7 @@ def llms_txt() -> str:
     lines = [
         "# {}".format(SERVICE_NAME),
         "",
-        "> Pay-per-request data for AI agents: EU and Dutch electricity prices, crypto market and DeFi, "
+        "> Pay-per-request data for AI agents: EU and Dutch electricity prices, crypto market, derivatives and DeFi, "
         "security (CVE and package risk), FX, signed point-in-time records. "
         "Payment: x402 v2, USDC on Base ({}), payTo {}. No API key or account.".format(NETWORK, PAY_TO),
         "",
@@ -17768,7 +17712,7 @@ def llms_txt() -> str:
         "## Start here by job",
         "",
         "- Opening call of a crypto trading-agent loop: /v1/regime (decision label, confidence, evidence; ?coin=ETH).",
-        "- Before a leveraged trade: /v1/regime?coin=BTC and /v1/lighter-funding?coin=BTC.",
+        "- Before a leveraged trade: /v1/crowding?coin=BTC and /v1/funding-arb?coin=BTC.",
         "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now BNB Chain and Sui, elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
         "dimension: /v1/token-verdict ($0.02). Before providing liquidity: /v1/pool-verdict?pool=ETH-USDC ($0.05)." +
         (" Free short grade: MCP tool check_token_or_pool, or the page {}/check.".format(PUBLIC_BASE_URL) if CHECKER_ENABLED else ""),
@@ -17820,13 +17764,13 @@ def skill_md() -> str:
     b = PUBLIC_BASE_URL
     return "\n".join([
         "---", "name: agent-data-desk",
-        "description: Pay-per-call data for agents: crypto market regime, DeFi TVL, EU day-ahead power "
+        "description: Pay-per-call data for agents: crypto regime/funding/crowding, DeFi TVL, EU day-ahead power "
         "prices, CVE and package risk, point-in-time records. Use when a task needs one of these facts now.",
         "---", "", "# Agent Data Desk", "",
         "Base URL: {}. No account or API key. Each answer has `refresh_after_sec` (when to call again) and `related` feeds.".format(b),
         "", "## Pick a feed", "",
         "- Catalog (free): GET {}/v1/feeds".format(b),
-        "- Crypto trading loop: /v1/regime?coin=ETH, /v1/lighter-funding?coin=BTC",
+        "- Crypto trading loop: /v1/regime?coin=ETH, /v1/crowding?coin=BTC, /v1/funding?coin=BTC",
         "- EU power: /v1/eu-energy?zone=NL (cheapest hours ahead)",
         "- Security: /v1/cve-risk?cve=CVE-2021-44228, /v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20",
         "- Any one fact: /v1/ask?q=fx USD JPY 100", "",
@@ -17919,10 +17863,10 @@ FEED_SOURCES: Dict[str, List[str]] = {
     "stablecoin_peg": [_SRC_ONCHAIN + "; Chainlink price feeds"], "stablecoin_supply": [_SRC_ONCHAIN],
     "yields": [_SRC_DEFILLAMA + " (plain answer)", _SRC_ONCHAIN + " (lending, pool, park parameters)"],
     "lending_rates": [_SRC_ONCHAIN], "aave_market": [_SRC_ONCHAIN], "liquidation_distance": [_SRC_ONCHAIN],
-    "impermanent_loss": [_SRC_ONCHAIN + "; Chainlink daily prices for volatility"],
+    "impermanent_loss": [_SRC_ONCHAIN + "; Binance daily closes for volatility"],
     "park_usd": [_SRC_ONCHAIN, "Lighter and Hyperliquid public APIs"],
-    "token_risk": [_SRC_ONCHAIN], "verdict": [_SRC_ONCHAIN + "; Chainlink daily prices for pool volatility"], "token_verdict": [_SRC_ONCHAIN], "token_check": [_SRC_ONCHAIN], "pool_verdict": [_SRC_ONCHAIN + "; Chainlink daily prices for pool volatility"], "eth_staking": [_SRC_ONCHAIN], "wallet_health": [_SRC_ONCHAIN],
-    "aerodrome_pool": [_SRC_ONCHAIN + "; Chainlink daily prices for volatility"],
+    "token_risk": [_SRC_ONCHAIN], "verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "token_verdict": [_SRC_ONCHAIN], "token_check": [_SRC_ONCHAIN], "pool_verdict": [_SRC_ONCHAIN + "; Binance daily closes for pool volatility"], "eth_staking": [_SRC_ONCHAIN], "wallet_health": [_SRC_ONCHAIN],
+    "aerodrome_pool": [_SRC_ONCHAIN + "; Binance daily closes for volatility"],
     "liquidation_levels": ["Binance, Bybit and OKX public open interest, derived and aggregated (model estimate)"],
     "liquidations": ["Binance, Bybit and OKX public liquidation streams, totals only"],
     "macro_calendar": ["federalreserve.gov calendar pages and bls.gov release schedule (US government work)",
@@ -17935,10 +17879,11 @@ FEED_SOURCES: Dict[str, List[str]] = {
     "nl_energy": ["Energy-Charts (CC BY 4.0)"], "eu_energy": ["Energy-Charts (CC BY 4.0)"],
     "nl_energy_cost": ["Energy-Charts (CC BY 4.0)"],
 }
-CANARY_FOR_FEED = {"market_signal": ["btc_price", "eth_price"], "lending_rates": ["aave_usdc_base_two_rpcs"],
+CANARY_FOR_FEED = {"market_signal": ["btc_price", "eth_price"], "funding_arb": ["btc_funding_cross_venue"],
+                   "funding_rates": ["btc_funding_cross_venue"], "lending_rates": ["aave_usdc_base_two_rpcs"],
                    "aave_market": ["aave_usdc_base_two_rpcs"], "yields": ["aave_usdc_base_two_rpcs"],
-                   "stablecoin_peg": ["usdc_peg"], "stablecoins": ["usdc_peg"],
-                   "fear_greed": ["fear_greed"], "regime": ["btc_price"],
+                   "stablecoin_peg": ["usdc_peg_chainlink_vs_binance"], "stablecoins": ["usdc_peg_chainlink_vs_binance"],
+                   "fear_greed": ["fear_greed"], "regime": ["btc_price", "btc_funding_cross_venue"],
                    "brief": ["btc_price", "eth_price"]}
 
 
@@ -17950,6 +17895,10 @@ def feed_card(key: str, canary: Optional[Dict[str, Any]] = None, tape_start: Opt
     if cs:
         card["canary"] = cs
     hist = []
+    if tape_start and key in FEEDTAPE_KEYS:
+        hist.append({"where": "daily feed tape (/v1/as-of?source=feedtape)", "from": tape_start})
+    if key == "funding_history":
+        hist.append({"where": "history/funding.json", "from": "about 400 days back (back-filled)"})
     if hist:
         card["history"] = hist
     return card
@@ -18474,6 +18423,9 @@ def trial_take(ip: str) -> Tuple[bool, int, str]:
 
 
 def build_feed_answer(feed: Dict, params: Optional[Dict[str, str]]) -> Tuple[Dict, Dict]:
+    stop = stop_reason(feed["path"], params)
+    if stop:
+        raise StoppedFeed(*stop)
     if params:
         ckey = feed["key"] + ":" + hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()[:16]
         data, meta = _qcached(ckey, feed["ttl"], lambda: feed["qbuilder"](params))
@@ -18759,10 +18711,13 @@ def _breadth_state(d: Dict[str, Any]) -> str:
 
 
 CHANGE_FEEDS: Dict[str, Dict[str, Any]] = {
-    # "rules": raise it when the label is made in another way, so that old changes are not counted for the new label
-    "/v1/regime": {"state": _regime_state, "what": "the market regime label", "rules": 2},
+    "/v1/regime": {"state": _regime_state, "what": "the market regime label"},
     "/v1/signal": {"state": _breadth_state,
                    "what": "market breadth: 70%+ of the 12 coins up over 24h, 70%+ down, or mixed"},
+    "/v1/crowding": {"state": lambda d: _band(d["assets"]["BTC"]["score"], 60),
+                     "what": "BTC crowding: crowded long (score 60+), crowded short (-60 or less), or neither"},
+    "/v1/funding": {"state": lambda d: _band(d["rates"]["BTCUSDT"]["annualized_pct"], 20),
+                    "what": "BTC funding on Binance: +20% a year or more, -20% or less, or in between"},
 }
 
 
@@ -18796,12 +18751,7 @@ def change_watch_once(now: Optional[int] = None) -> None:
                 state = cf["state"](data)
             except Exception:  # noqa: BLE001 - no read: the check turns to unknown by itself
                 continue
-            rec = db.setdefault(path, {})
-            if rec.get("rules") != cf.get("rules"):
-                rec.clear()
-            change_step(rec, state, int(now or time.time()))
-            if cf.get("rules"):
-                rec["rules"] = cf["rules"]
+            change_step(db.setdefault(path, {}), state, int(now or time.time()))
         _save_json(CHANGE_PATH, db)
 
 
@@ -18809,17 +18759,12 @@ def change_check(query: Dict[str, List[str]], now: Optional[int] = None) -> Tupl
     now = int(now or time.time())
     path = (query.get("feed") or ["/v1/regime"])[0].strip()
     path = path if path.startswith("/") else "/v1/" + path
-    if path in OFF_SALE:        # older packages still ask for these; unknown (null) would read as "try again later"
-        return 410, {"feed": path, "stopped": True, "error": "This feed has stopped for good. " + OFF_SALE_NOTE,
-                     "still_watched": list(CHANGE_FEEDS)}
     if path not in CHANGE_FEEDS:
         return 400, {"error": "feed must be one of " + ", ".join(CHANGE_FEEDS)}
     raw = (query.get("since") or [""])[0].strip()
     if raw and not re.fullmatch(r"\d{9,11}", raw):
         return 400, {"error": "since must be unix seconds, e.g. the timestamp of your last paid answer"}
     rec = _load_json(CHANGE_PATH).get(path) or {}
-    if rec.get("rules") != CHANGE_FEEDS[path].get("rules"):
-        rec = {}
     known = bool(rec) and now - int(rec.get("checked") or 0) <= CHANGE_FRESH_SEC
     out: Dict[str, Any] = {"feed": path, "free": True, "watches": CHANGE_FEEDS[path]["what"],
                            "status": "ok" if known else "unknown"}
@@ -19040,9 +18985,10 @@ def _carry_url(target: Dict, params: Optional[Dict[str, str]]) -> str:
 def related_feeds(path: str, n: int = 3, params: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     f = FEEDS_BY_PATH.get(path) or {}
     tags = set(f.get("tags") or [])
-    pinned = [p for p in RELATED_PINNED.get(path, []) if p in FEEDS_BY_PATH and p != path]
+    pinned = [p for p in RELATED_PINNED.get(path, []) if p in FEEDS_BY_PATH and p != path and not stop_reason(p)]
     scored = sorted(((len(tags & set(g.get("tags") or [])), g["path"]) for g in FEEDS
-                     if g["path"] != path and g["path"] not in pinned and g["key"] not in NO_TOKEN_KEYS), reverse=True)
+                     if g["path"] != path and g["path"] not in pinned and g["key"] not in NO_TOKEN_KEYS
+                     and not stop_reason(g["path"])), reverse=True)
     out = []
     for p in (pinned + [p for sc, p in scored if sc > 0])[:n]:
         g = FEEDS_BY_PATH[p]
@@ -19426,17 +19372,24 @@ class Handler(BaseHTTPRequestHandler):
         body.update(answer_extras(feed, params))
         self._send_json(200, body)
 
-    def _off_sale(self, path: str) -> bool:
-        """410 before any price: nobody can pay for an answer that we may not sell."""
-        if path not in OFF_SALE and not (path.endswith("/preview") and path[:-len("/preview")] in OFF_SALE):
+    def _stopped(self) -> bool:
+        """True when the answer was refused. Runs before any price, so that nobody can sign a payment for it."""
+        u = urllib.parse.urlparse(self.path)
+        path = u.path.rstrip("/")
+        preview = path.endswith("/preview")
+        q = {} if preview else {k: "".join(v) for k, v in urllib.parse.parse_qs(u.query).items()}
+        stop = stop_reason(path[:-len("/preview")] if preview else path, q)
+        if path == "/stablecoin-watch":
+            stop = (503, PAUSE_NOTE)
+        if not stop:
             return False
-        self._send_json(410, {"error": OFF_SALE_NOTE, "charged": False, "feeds": PUBLIC_BASE_URL + "/v1/feeds"})
+        self._send_json(stop[0], {"error": stop[1], "charged": False, "feeds": PUBLIC_BASE_URL + "/v1/feeds"})
         return True
 
     def do_POST(self):
-        path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
-        if self._off_sale(path):
+        if self._stopped():
             return
+        path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
         if path == "/stripe/webhook":
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if 0 < n <= 262144 else b""
@@ -19617,6 +19570,8 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self._stopped():
+            return
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
         count_src(self.path, self.headers.get("User-Agent"))
         if self.command == "GET":
@@ -19628,8 +19583,6 @@ class Handler(BaseHTTPRequestHandler):
                 record_step(step, self.headers.get("User-Agent"), self._client_ip())
             if path in DUTCH_PAGES and (ENERGY_LIVE or not path.startswith("/energie/")) and client_family(self.headers.get("User-Agent")) != "adt-selftest":
                 check_visit(path, self.headers.get("User-Agent"), self.headers.get("Referer"))
-        if self._off_sale(path):
-            return
         if path in DISCOVERY_DOCS:
             fam = client_family(self.headers.get("User-Agent"))
             with _STATS_LOCK:
@@ -19657,7 +19610,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._send_json(200, {
                 "name": SERVICE_NAME,
-                "description": "Pay-per-request crypto market and DeFi data for AI agents (x402, USDC on Base).",
+                "description": "Pay-per-request crypto market, derivatives and DeFi data for AI agents (x402, USDC on Base).",
                 "payTo": PAY_TO,
                 "network": NETWORK,
                 "feeds": [f["path"] for f in FEEDS],
@@ -20072,7 +20025,7 @@ def archive_once() -> None:
         return
     now = int(time.time())
     for key in archive_keys_for(now):
-        feed = OWN_USE_FEEDS.get(key) or FEEDS_BY_KEY.get(key)
+        feed = FEEDS_BY_KEY.get(key)
         if not feed:
             continue
         try:
@@ -20090,7 +20043,7 @@ def archive_once() -> None:
 # FEED TAPE (3.56.0, request from thread "Steer fund allocation with our own feeds"): once a day at/after 00:05 UTC,
 # the full answer of every decision feed is stored point-in-time in DATA_DIR/feedtape/YYYY-MM-DD.json.gz with its
 # server version, cache age and any error. Internal calls (no payment). The bot's allocation loop reads these files on
-# the NAS. For our own use only since 3.123.0 (it holds exchange data). Never overwritten once written.
+# the NAS; /v1/as-of?source=feedtape&at= sells the same history. Never overwritten once written.
 FEEDTAPE_DIR = os.path.join(DATA_DIR, "feedtape")
 FEEDTAPE_KEYS = [k.strip() for k in os.getenv(
     "FEEDTAPE_KEYS", "regime,market_signal,funding_rates,crowding,funding_arb,lighter_depth,fear_greed,global_market,"
@@ -20109,9 +20062,7 @@ _FEEDTAPE_STATE: Dict[str, Any] = {"last_day": None, "last_error": None}
 CANARY_PATH = os.path.join(DATA_DIR, "canary.jsonl")
 CANARY_VERIFIED_RATE = 0.95
 CANARY_MIN_DAYS = 20
-CANARY_SINGLE_SOURCE = {"fear_greed": "alternative.me only; no second licensed source",
-                        "usdc_peg": "Chainlink only; no second licensed source"}
-CANARY_RETIRED = ("btc_funding_cross_venue", "usdc_peg_chainlink_vs_binance")      # 3.123.0: read an exchange, no longer shown
+CANARY_SINGLE_SOURCE = {"fear_greed": "alternative.me only; no second licensed source"}
 
 
 def _rel_bps(a: float, b: float) -> float:
@@ -20122,13 +20073,17 @@ def _canary_prices() -> Dict[str, Dict[str, float]]:
     def lighter() -> Dict[str, Dict]:
         rows = _lighter_get("/orderBookDetails?filter=perp", timeout=10).get("order_book_details") or []
         return {r["symbol"]: {"mark_price": _f(r.get("mark_price"))} for r in rows if r.get("symbol") in ("BTC", "ETH")}
-    got, _ = _parallel({"hyperliquid": _venue_hyperliquid, "lighter": lighter}, workers=2)
-    hl = got.get("hyperliquid") or {}
+    got, _ = _parallel({"binance": _venue_binance, "hyperliquid": _venue_hyperliquid, "lighter": lighter}, workers=3)
+    bn, hl = got.get("binance") or {}, got.get("hyperliquid") or {}
     lt = {k: v.get("mark_price") for k, v in (got.get("lighter") or {}).items()}
     out: Dict[str, Dict[str, float]] = {}
     for coin in ("BTC", "ETH"):
-        out[coin] = {k: v for k, v in {"hyperliquid": (hl.get(coin) or {}).get("mark_price"),
+        out[coin] = {k: v for k, v in {"binance": (bn.get(coin) or {}).get("mark_price"),
+                                       "hyperliquid": (hl.get(coin) or {}).get("mark_price"),
                                        "lighter": lt.get(coin)}.items() if v}
+        out[coin + "_funding"] = {k: v for k, v in {"binance": (bn.get(coin) or {}).get("annualized_pct"),
+                                                    "hyperliquid": (hl.get(coin) or {}).get("annualized_pct")}.items()
+                                  if v is not None}
     return out
 
 
@@ -20153,6 +20108,12 @@ def _canary_aave_rpc() -> Dict[str, Any]:
     return _canary_spread(vals, 0.05, "pct points APR", rel=False)
 
 
+def _canary_usdc_peg() -> Dict[str, Any]:
+    px, _ = chainlink_read("ethereum", PEG_FEEDS["ethereum"]["USDC"])
+    t = _http_get_json("https://api.binance.com/api/v3/ticker/price?symbol=USDCUSDT", timeout=8)
+    return _canary_spread({"chainlink_usdc_usd": px, "binance_usdc_usdt": _f(t.get("price"))}, 30, "bps")
+
+
 def canary_build(now: Optional[int] = None) -> Dict[str, Any]:
     now = int(now or time.time())
     checks: Dict[str, Any] = {}
@@ -20160,10 +20121,11 @@ def canary_build(now: Optional[int] = None) -> Dict[str, Any]:
         p = _canary_prices()
         checks["btc_price"] = _canary_spread(p["BTC"], 30, "bps")
         checks["eth_price"] = _canary_spread(p["ETH"], 30, "bps")
+        checks["btc_funding_cross_venue"] = _canary_spread(p["BTC_funding"], 20, "pct points a year", rel=False)
     except Exception as exc:  # noqa: BLE001
-        for k in ("btc_price", "eth_price"):
+        for k in ("btc_price", "eth_price", "btc_funding_cross_venue"):
             checks[k] = {"match": None, "reason": str(exc)[:160]}
-    for name, fn in (("aave_usdc_base_two_rpcs", _canary_aave_rpc),):
+    for name, fn in (("aave_usdc_base_two_rpcs", _canary_aave_rpc), ("usdc_peg_chainlink_vs_binance", _canary_usdc_peg)):
         try:
             checks[name] = fn()
         except Exception as exc:  # noqa: BLE001
@@ -20192,8 +20154,6 @@ def canary_stats(path: Optional[str] = None, now: Optional[int] = None, days: in
         if now - int(r.get("ts", 0)) > days * 86400:
             continue
         for k, c in (r.get("checks") or {}).items():
-            if k in CANARY_RETIRED:
-                continue
             d = per.setdefault(k, {"days": 0, "matched": 0, "no_answer": 0})
             if c.get("match") is None:
                 d["no_answer"] += 1
@@ -20220,10 +20180,10 @@ def feedtape_build(now: Optional[int] = None) -> Dict[str, Any]:
                            time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "server_version": VERSION, "feeds": {}}
 
     def one(key: str) -> Dict[str, Any]:
-        f = OWN_USE_FEEDS.get(key) or FEEDS_BY_KEY[key]
+        f = FEEDS_BY_KEY[key]
         data, meta = _cached(f["key"], f["ttl"], f["builder"])
         return {"age_sec": meta.get("age_sec"), "stale": bool(meta.get("stale")), "data": data}
-    fns: Dict[str, Callable[[], Any]] = {k: (lambda k=k: one(k)) for k in FEEDTAPE_KEYS if k in FEEDS_BY_KEY or k in OWN_USE_FEEDS}
+    fns: Dict[str, Callable[[], Any]] = {k: (lambda k=k: one(k)) for k in FEEDTAPE_KEYS if k in FEEDS_BY_KEY}
     fns["yields_park_usd"] = lambda: {"age_sec": 0, "stale": False, "data": _cached("park:usd", 600, build_park_usd)[0]}
     res, errs = _parallel(fns, workers=4)
     out["feeds"] = res
@@ -20360,8 +20320,11 @@ _SOURCE_KEYS = ("venues", "sources", "source")
 
 # 3.83.0: next-best routes in paid answers (cross-sell hint; metric = distinct routes per wallet in tools/buyers.py)
 RELATED_ROUTES: Dict[str, List[Any]] = {
-    "/v1/regime": [("/v1/signal", "momentum and breadth behind the label"), ("/v1/lighter-funding", "funding on Lighter and Hyperliquid")],
-    "/v1/signal": [("/v1/regime", "decision label with evidence"), ("/v1/lighter-funding", "funding on Lighter and Hyperliquid")],
+    "/v1/regime": [("/v1/funding-arb", "cross-venue funding spread behind the label"), ("/v1/liquidations", "forced-liquidation totals")],
+    "/v1/signal": [("/v1/regime", "decision label with evidence"), ("/v1/funding", "perp funding by coin")],
+    "/v1/funding": [("/v1/crowding", "leverage crowding"), ("/v1/funding-arb", "cross-venue funding spread")],
+    "/v1/crowding": [("/v1/liquidations", "forced-liquidation totals"), ("/v1/regime", "decision label with evidence")],
+    "/v1/liquidations": [("/v1/crowding", "leverage crowding"), ("/v1/regime", "decision label with evidence")],
     "/v1/defi": [("/v1/yields", "where yield sits"), ("/v1/stablecoins", "stablecoin supply and depegs")],
     "/v1/yields": [("/v1/stablecoins", "stablecoin supply and depegs"), ("/v1/defi", "TVL trend by chain")],
     "/v1/stablecoins": [("/v1/defi", "TVL trend by chain"), ("/v1/regime", "decision label with evidence")],
@@ -20373,7 +20336,7 @@ RELATED_ROUTES: Dict[str, List[Any]] = {
 
 
 def related_routes(path: str) -> List[Dict[str, str]]:
-    return [{"path": p, "why": w} for p, w in RELATED_ROUTES.get(path, [])]
+    return [{"path": p, "why": w} for p, w in RELATED_ROUTES.get(path, []) if not stop_reason(p)]
 
 
 def answer_meta(feed: Dict, data: Any, meta: Dict, billable: bool, now: Optional[float] = None) -> Dict[str, Any]:
@@ -20489,7 +20452,7 @@ def _tape_sample(key: str, root: Optional[str] = None) -> Optional[Tuple[str, Di
 
 
 def preview_doc(feed: Dict, root: Optional[str] = None) -> Dict[str, Any]:
-    hit = None if feed["key"] in OWN_USE_FEEDS or (feed.get("qbuilder") and not feed.get("builder")) else _tape_sample(feed["key"], root)
+    hit = None if feed.get("qbuilder") and not feed.get("builder") else _tape_sample(feed["key"], root)
     if hit:
         taken, row = hit
         data, kind = row["data"], "real answer stored at {} (feed tape, delayed)".format(taken)

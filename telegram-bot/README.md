@@ -2,7 +2,7 @@
 
 Free token checks for chats, and paid data alerts. Runs on the NAS, started by `pay_tick.py` when `TELEGRAM_BOT_TOKEN` is set in the DSM "pay-server" task.
 
-- Alerts: stablecoin depegs (DefiLlama), Fear & Greed zone changes, daily digest 07:00 UTC.
+- Alerts: stablecoin depegs (DefiLlama), extreme Binance perp funding, Fear & Greed zone changes, daily digest 07:00 UTC.
 - Free token check: `/check <address>` in a group or in private, or `@bot <address>` in any chat (inline mode). It asks our own pay
   server on the same machine. At most 20 answers per chat per hour. Nobody in a group is stored; it only writes where it was added.
 - Loan warnings (`/watch <wallet>`, trial or subscription): reads the loans about once an hour and warns at 20%, 10% and 5% of price
