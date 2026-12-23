@@ -7979,6 +7979,19 @@ def checker_view(resp: Dict[str, Any]) -> str:
     return dec if dec in CHECKER_LABEL else "INSUFFICIENT_DATA"
 
 
+CHECKER_PRICES = "on-chain"             # 3.124.0: marks rows whose dollar amounts came from pools and Chainlink only
+
+
+def checker_sellable(r: Dict[str, Any]) -> bool:
+    """May a stored row still be shown? Older pool rows, and older token rows of these chains, used prices of sources that we may not
+    pass on. A token that failed our own test sale stays: that needs no price, and earlier_trap() looks it up."""
+    if r.get("prices") == CHECKER_PRICES:
+        return True
+    if r.get("subject") == "pool":
+        return False
+    return (r.get("query") or {}).get("chain") not in ("solana", "sui", "tron", "ton") or r.get("decision") == "AVOID"
+
+
 def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
     """Public, free part of a verdict answer: decision, confidence, reason and the level of each dimension. Nothing else."""
     ans = resp.get("answer") or {}
@@ -7988,6 +8001,7 @@ def checker_summary(resp: Dict[str, Any], key: str) -> Dict[str, Any]:
             "dims": {k: (dims[k] or {}).get("level") for k in ("contract", "trading", "liquidity", "economic") if k in dims},
             "trade": (resp.get("factors") or {}).get("trade_test"),
             "pool_money": (resp.get("factors") or {}).get("pool_money_newer_than"), "query": resp.get("query"), "ts": int(time.time()),
+            "prices": CHECKER_PRICES,
             "evidence": {k: resp["evidence"].get(k) for k in ("kind", "label", "meaning", "measured", "owner_could", "usual_for_established")} if resp.get("evidence") else None}
 
 
@@ -8165,6 +8179,7 @@ def _checker_load() -> None:
     # 3.115.5: clean answers from before the check on the age of the pool's money are not shown again, they are computed anew
     _CHECKER_STATE["results"] = {k: v for k, v in _CHECKER_STATE["results"].items()
                                  if v.get("subject") != "token" or v.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED" or "pool_money" in v}
+    _CHECKER_STATE["results"] = {k: v for k, v in _CHECKER_STATE["results"].items() if checker_sellable(v)}
     for v in _CHECKER_STATE["results"].values():
         checker_upgrade(v)
     for k, v in {**census_results(), **census_results(COVERAGE_FINDINGS)}.items():

@@ -69,7 +69,7 @@ SHADOW = os.path.join(D, "home_shadow.py")
 # Telegram alert bot (person: "you decide", 2026-12-17): long-running process, started here when TELEGRAM_BOT_TOKEN is set in the
 # DSM task. Subscriptions are paid in Telegram Stars. State in ./telegram-bot/. Script pinned by sha256.
 TG_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/telegram-bot/tg_alert_bot.py"
-TG_SHA256 = "2060a59470123f135d95132aa440a6bb11e6a2288923b0bb8276ad72d458b815"
+TG_SHA256 = "73c0f6c33256552580b88fecae7b348d63615b8f56f7538420f14adc742f9700"
 TG = os.path.join(D, "tg_alert_bot.py")
 # Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
 # hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,

@@ -4,15 +4,15 @@
 Started and kept alive by pay_tick.py when TELEGRAM_BOT_TOKEN is set. One long-running process, one lock file.
   * Subscribers pay in Telegram Stars (monthly subscription, Telegram's own rule for digital goods) and get
     loan-liquidation warnings for a wallet in a private chat, plus the free on-chain token check.
-  * Optional free channel (TG_FREE_CHANNEL=@name or -100id): same alerts after a delay, as a teaser. No market alerts since 25 Dec 2026: only sources we may sell.
+  * No market alerts since 25 Dec 2026: only sources we may sell.
   * Free for everyone: a token check. In a group, "/check <address>" or a message that is only an address; in any other
     chat "@bot <address>" (inline mode). The answer comes from our own pay server on this machine (/check, same limits).
   * For subscribers: /watch <wallet> re-reads the wallet's loans every hour and warns when a liquidation comes closer.
   * It never writes to a chat first: groups add it themselves, and it only answers there.
   * Data only, never advice. State is one JSON file. Stored about a user: ids, expiry and the wallets they asked us
     to watch (/unwatch deletes them).
-Env: TELEGRAM_BOT_TOKEN (required), TG_FREE_CHANNEL, TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
-TG_FREE_DELAY_MIN (60), TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
+Env: TELEGRAM_BOT_TOKEN (required), TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
+TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
 """
 import hashlib
 import json
@@ -39,12 +39,10 @@ STATE_F = os.path.join(DIR, "state.json")
 STATUS_F = os.path.join(DIR, "status.json")      # counts only, read by the pay server for /health and the link on /check
 LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
-CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
 ADMIN = os.environ.get("TG_ADMIN_ID", "").strip()
 SUPPORT_MAIL = "claude.patriot489@passinbox.com"     # the public support address of the pay server's legal pages
 ASK_CHARS, ASK_DAYS, ASK_PER_USER, ASK_MAX = 1000, 90, 5, 500
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
-FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
 REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sides when an invited person starts a trial
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
@@ -101,15 +99,15 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
+    for k, v in (("offset", 0), ("users", {}), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
         s.setdefault(k, v)
+    for k in ("queue", "cool", "fng", "digest_day"):     # market alerts of older versions: their data may not be passed on
+        s.pop(k, None)
     return s
 
 
 def save(s):
     os.makedirs(DIR, exist_ok=True)
-    s["queue"] = s["queue"][-200:]
-    s["cool"] = {k: v for k, v in s["cool"].items() if v > now() - 3 * 86400}
     with open(STATE_F + ".tmp", "w") as f:
         json.dump(s, f)
     os.replace(STATE_F + ".tmp", STATE_F)
@@ -124,32 +122,6 @@ def send(chat, text, **kw):
 
 def active(u, t=None):
     return (u.get("until") or 0) > (t or now()) and not u.get("muted")
-
-
-# ---------- delivery ----------
-def deliver(s, alerts, t=None):
-    t = t or now()
-    for a in alerts:
-        if a["key"] in s["cool"] and s["cool"][a["key"]] > t - a["cool"]:
-            continue
-        s["cool"][a["key"]] = t
-        txt = "ALERT: %s\n\n%s" % (a["text"], DISCLAIMER)
-        for uid, u in s["users"].items():
-            if active(u, t) and not send(u["chat"], txt).get("error"):
-                s["stats"]["alerts_sent"] = s["stats"].get("alerts_sent", 0) + 1
-        s["queue"].append({"t": t, "text": a["text"], "sent": False})
-
-
-def free_channel_flush(s, t=None):
-    t = t or now()
-    if not CHANNEL:
-        return
-    for q in s["queue"]:
-        if not q["sent"] and q["t"] <= t - FREE_DELAY:
-            r = send(CHANNEL, "%s (delayed %d min; live alerts for subscribers in @%s)\n\n%s" % (
-                q["text"], FREE_DELAY // 60, BOTNAME(), DISCLAIMER))
-            if not r.get("error"):  # keep it queued on failure so the next loop retries (queue is capped at 200)
-                q["sent"] = True
 
 
 _BOTNAME = []
@@ -229,11 +201,11 @@ def lifecycle(s, t=None):
             s["stats"]["lapsed"] = s["stats"].get("lapsed", 0) + 1
         elif left > 0 and t - u.get("recap", u.get("joined", t)) >= 7 * 86400:
             u["recap"] = t
-            week = [q for q in s["queue"] if q["t"] > t - 7 * 86400]
-            if week:
-                body = "%d alerts in the last 7 days. Latest:\n- %s" % (len(week), "\n- ".join(q["text"].split("\n")[0][:140] for q in week[-3:]))
-            else:
-                body = "A quiet week: none of your watched wallets came close to liquidation. Silence means nothing to report, the checks kept running."
+            if not u.get("watch"):
+                continue
+            n = sum(1 for x in u.get("warned", []) if x > t - 7 * 86400)
+            body = "%s in the last 7 days for the %d wallet%s you watch." % (
+                "%d loan warning%s" % (n, "" if n == 1 else "s") if n else "No loan warning", len(u["watch"]), "" if len(u["watch"]) == 1 else "s")
             send(u["chat"], "Weekly note from %s.\n%s\n\n%s" % (BRAND, body, DISCLAIMER))
 
 
@@ -431,6 +403,7 @@ def watch_result(s, uid, addr, d, t):
     elif lvl > old or (lvl >= 2 and t - w.get("said", 0) >= 86400):
         send(u["chat"], "LOAN WARNING: %s\n\n%s" % (watch_text(addr, d), DISCLAIMER))
         s["stats"]["loan_warnings"] = s["stats"].get("loan_warnings", 0) + 1
+        u["warned"] = [x for x in u.get("warned", []) if x > t - 8 * 86400] + [t]
     elif lvl < old and old >= 2:
         send(u["chat"], "More room again. %s" % watch_text(addr, d))
     else:
@@ -469,7 +442,7 @@ def invoice_link():
     if not PAID:
         return ""
     return api("createInvoiceLink", title="%s alerts, 30 days" % BRAND,
-               description="Wallet loan-liquidation warnings and token tracking alerts. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
+               description="Loan-liquidation warnings for the wallets you watch. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
                payload="sub30", currency="XTR", prices=[{"label": "30 days", "amount": PRICE}],
                subscription_period=MONTH)
 
@@ -724,8 +697,8 @@ def handle_message(s, m, t=None):
     elif cmd == "/stats" and uid == ADMIN:
         act = sum(1 for x in s["users"].values() if active(x, t))
         paid = sum(1 for x in s["users"].values() if x.get("paid_n"))
-        send(chat, "users %d, active %d, ever paid %d, stars %d, alerts sent %d, groups %d, checks %d, inline %d, loan warnings %d" % (
-            len(s["users"]), act, paid, s["stats"].get("stars", 0), s["stats"].get("alerts_sent", 0), len(s["groups"]),
+        send(chat, "users %d, active %d, ever paid %d, stars %d, groups %d, checks %d, inline %d, loan warnings %d" % (
+            len(s["users"]), act, paid, s["stats"].get("stars", 0), len(s["groups"]),
             s["stats"].get("checks", 0), s["stats"].get("inline", 0), s["stats"].get("loan_warnings", 0)))
     elif cmd.startswith("/"):
         send(chat, "Unknown command. /start")
@@ -842,7 +815,6 @@ def main():
             while not DONE.empty():
                 watch_result(s, *DONE.get(), t)
             watch_schedule(s, t)
-            free_channel_flush(s, t)
             report_orders(s, t)
             lifecycle(s, t)
             save(s)

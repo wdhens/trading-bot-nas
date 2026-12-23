@@ -170,6 +170,17 @@ class OffSale(unittest.TestCase):
     def test_collector_is_off(self):
         self.assertFalse(m.LIQ_COLLECT)
 
+    def test_stored_rows_with_prices_of_stopped_sources_are_not_shown_again(self):
+        ts = 1797900000
+        def row(subject, chain, decision, **kw):
+            return dict({"subject": subject, "decision": decision, "query": {"chain": chain}, "ts": ts, "dims": {}, "reason": "", "pool_money": None}, **kw)
+        rows = {"pool:base:OLD": row("pool", "base", "CAUTION"), "pool:base:NEW": row("pool", "base", "CAUTION", prices=m.CHECKER_PRICES),
+                "token:solana:a": row("token", "solana", "CAUTION"), "token:sui:b": row("token", "sui", "AVOID"), "token:base:c": row("token", "base", "CAUTION")}
+        with mock.patch.dict(m._CHECKER_STATE, {"loaded": False, "results": {}}), mock.patch.object(m, "_load_json", lambda p: {"results": rows}):
+            got = {k: m.checker_cached(k, any_age=True) is not None for k in rows}
+        self.assertEqual(got, {"pool:base:OLD": False, "pool:base:NEW": True, "token:solana:a": False, "token:sui:b": True, "token:base:c": True})
+        self.assertEqual(m.checker_summary({}, "k")["prices"], m.CHECKER_PRICES)
+
 
 class Licence(unittest.TestCase):
     def test_only_licences_that_allow_selling(self):

@@ -22,12 +22,14 @@ class T(unittest.TestCase):
         s = tg.load(); t = 1_000_000
         s["users"] = {"1": {"chat": 1, "until": t + 3600, "trial": True, "joined": t - 2 * 86400},
                       "2": {"chat": 2, "until": t - 7 * 3600, "paid_n": 1, "joined": t - 40 * 86400},
-                      "3": {"chat": 3, "until": t + 20 * 86400, "paid_n": 1, "joined": t - 8 * 86400}}
-        s["queue"] = [{"t": t - 100, "text": "depeg X\nmore", "sent": True}]
+                      "3": {"chat": 3, "until": t + 20 * 86400, "paid_n": 1, "joined": t - 8 * 86400, "watch": [{"a": "0x1", "t": t}], "warned": [t - 9 * 86400, t - 100]},
+                      "4": {"chat": 4, "until": t + 20 * 86400, "paid_n": 1, "joined": t - 8 * 86400, "watch": [{"a": "0x1", "t": t}, {"a": "0x2", "t": t}]},
+                      "5": {"chat": 5, "until": t + 20 * 86400, "paid_n": 1, "joined": t - 8 * 86400}}
         tg.lifecycle(s, t); tg.lifecycle(s, t + 60)
         got = {c: x for c, x in self.sent}
-        self.assertEqual(len(self.sent), 3)
-        self.assertIn("ends within a day", got[1]); self.assertIn("not renewed", got[2]); self.assertIn("1 alerts", got[3])
+        self.assertEqual(len(self.sent), 4)                                      # nothing for 5, who watches no wallet
+        self.assertIn("ends within a day", got[1]); self.assertIn("not renewed", got[2]); self.assertIn("1 loan warning in", got[3])
+        self.assertIn("No loan warning in the last 7 days for the 2 wallets", got[4])
 
     def test_private_question_is_saved_and_answered_by_the_owner_only(self):
         s = tg.load(); tg.ADMIN = "99"
@@ -312,14 +314,6 @@ class T(unittest.TestCase):
         self.assertEqual(s["stats"]["stars"], 150)
         self.assertTrue(os.path.exists(tg.LEDGER_F))
 
-    def test_alert_delivery_cooldown_and_paywall(self):
-        s = tg.load()
-        s["users"] = {"1": {"chat": 1, "until": 5000}, "2": {"chat": 2, "until": 10}, "3": {"chat": 3, "until": 5000, "muted": True}}
-        al = [{"key": "k", "cool": 3600, "text": "hello"}]
-        tg.deliver(s, al, t=1000); tg.deliver(s, al, t=1100)
-        self.assertEqual([c for c, _ in self.sent], [1])  # only active unmuted, once (cooldown)
-        self.assertIn("not financial advice", self.sent[0][1])
-
     def test_subscribe_link_and_nonprivate_ignored(self):
         s = tg.load()
         tg.handle_message(s, self.msg("/subscribe"))
@@ -334,15 +328,10 @@ class T(unittest.TestCase):
         tg.handle_message(s, pay, t=3000); tg.handle_message(s, pay, t=3001)
         self.assertEqual(s["stats"]["stars"], 150)
 
-    def test_free_channel_retries_after_failed_send(self):
-        tg.CHANNEL = "@c"
-        s = tg.load(); s["queue"] = [{"t": 0, "text": "x", "sent": False}]
-        tg.send = lambda chat, text, **kw: {"error": "boom"}
-        tg.free_channel_flush(s, t=10 ** 6)
-        self.assertFalse(s["queue"][0]["sent"])
-        tg.send = lambda chat, text, **kw: {}
-        tg.free_channel_flush(s, t=10 ** 6)
-        self.assertTrue(s["queue"][0]["sent"])
+    def test_old_market_alerts_are_dropped_from_the_state(self):
+        s = tg.load(); s.update(queue=[{"t": 0, "text": "funding", "sent": False}], cool={"k": 1}, fng="x", digest_day="y"); tg.save(s)
+        self.assertFalse({"queue", "cool", "fng", "digest_day"} & set(tg.load()))
+        self.assertFalse(hasattr(tg, "free_channel_flush"))
 
 
 if __name__ == "__main__":
