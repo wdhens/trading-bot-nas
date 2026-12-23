@@ -18790,6 +18790,9 @@ def change_check(query: Dict[str, List[str]], now: Optional[int] = None) -> Tupl
     now = int(now or time.time())
     path = (query.get("feed") or ["/v1/regime"])[0].strip()
     path = path if path.startswith("/") else "/v1/" + path
+    if path in OFF_SALE:        # older packages still ask for these; unknown (null) would read as "try again later"
+        return 410, {"feed": path, "stopped": True, "error": "This feed has stopped for good. " + OFF_SALE_NOTE,
+                     "still_watched": list(CHANGE_FEEDS)}
     if path not in CHANGE_FEEDS:
         return 400, {"error": "feed must be one of " + ", ".join(CHANGE_FEEDS)}
     raw = (query.get("since") or [""])[0].strip()

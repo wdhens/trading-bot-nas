@@ -123,6 +123,14 @@ class OffSale(unittest.TestCase):
             self.assertNotIn(p, m.CHANGE_FEEDS)
             self.assertNotIn(p, {a["feed"] for a in m.ALERT_PRESETS.values()})
 
+    def test_free_change_check_says_stopped(self):
+        for q in ("/v1/crowding", "/v1/funding", "funding"):
+            code, body = self.get("/v1/changed?since=1798000000&feed=" + q)
+            d = json.loads(body)
+            self.assertEqual((code, d["stopped"]), (410, True))
+            self.assertIn("stopped for good", d["error"])
+            self.assertNotIn("changed", d)
+
     def test_collector_is_off(self):
         self.assertFalse(m.LIQ_COLLECT)
 
