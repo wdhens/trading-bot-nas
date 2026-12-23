@@ -174,3 +174,25 @@ class RouteNotToken(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PoolsFromRecentTrades(unittest.TestCase):
+    def test_key_of_the_pool_in_use_is_found(self):
+        hook = "0x" + "cd" * 20
+
+        class Fake(m.V4Sim):
+            def rpc(self, method, params):
+                if method == "eth_blockNumber":
+                    return hex(50000)
+                if method == "eth_getBlockByNumber":
+                    return {"timestamp": hex(10 ** 9 + int(params[0], 16) // 5)}
+                if method == "eth_getLogs":
+                    return [{"transactionHash": "0x01"}]
+                return {"logs": [{"address": self.v4["manager"], "topics": [m.V4_SWAP_TOPIC, "0x" + "11" * 32]}]}
+
+            def run(self, blocks, at="latest"):
+                words = (0, int(A, 16), 3000, 60, int(hook, 16))
+                return [{"calls": [{"status": "0x1", "returnData": "0x" + "".join("{:064x}".format(w) for w in words)}]}]
+        s = Fake(A, "base")
+        self.assertEqual(s.traded_keys(), [("eth", m.V4_ZERO, 3000, 60, hook)])
+        self.assertEqual(s.odd, {hook})

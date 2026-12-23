@@ -4981,7 +4981,7 @@ class V4Sim(TradeSim):
                 other = pair[1 - pair.index(self.token)]
                 if other in names and w[3] < 2 ** 23 and (w[2] <= V4_FEE_MAX or w[2] == V4_DYNAMIC):
                     keys.append((names[other], other, w[2], w[3], "0x" + hex(w[4])[2:].rjust(40, "0")))
-        self.odd = {k[4] for k in keys} - {V4_ZERO} - {k[4] for k in self.v4["keys"]}
+        self.odd = {k[4] for k in keys} - {V4_ZERO} - {k[3] for k in self.v4["keys"]}
         return keys
 
     def recent_keys(self) -> List[Tuple[str, str, int, int, str]]:
