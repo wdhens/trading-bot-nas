@@ -1,6 +1,6 @@
 # agent-data-desk
 
-Data tools for the Vercel AI SDK: crypto market regime, token and pool risk, European power prices and package
+Data tools for the Vercel AI SDK: token checks, crypto event risk, European power prices and package
 vulnerabilities. You pay per call, and the first answers are free.
 
 ```
@@ -13,7 +13,7 @@ import { dataDeskTools } from "agent-data-desk";
 
 const { text } = await generateText({
   model: "openai/gpt-5",
-  prompt: "Is this a good moment to open an ETH position?",
+  prompt: "Any red flags in 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base?",
   tools: dataDeskTools(),
   stopWhen: isStepCount(5),
 });
@@ -26,17 +26,17 @@ browser, because the wallet key must stay private.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `crypto_market_regime` | Do market conditions favour taking risk now? | $0.02 |
-| `market_signal_changed` | Did a market signal change since my last paid answer? | free |
 | `crypto_event_risk` | Which Fed decisions, option expiries or exploits matter? | $0.005 |
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `liquidity_pool_check` | Do this pool's fees cover the impermanent loss? | $0.02 |
 | `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
 | `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
 | `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
 | `list_data_feeds` | Which other feeds exist, at what price? | free |
 | `call_data_feed` | Any feed from that list | as listed |
+
+The packages also contain a few crypto market and pool tools. We don't promote those while we check the reuse terms
+of their data sources.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 
@@ -54,4 +54,4 @@ one client object, so it starts again when your program restarts. With a prepaid
 Failed answers are not charged. The data is not investment advice.
 
 To change the limits: `dataDeskTools({ maxPriceUsd: 0.02, budgetUsd: 0.25 })`. To call a feed yourself, use
-`new DataDeskClient().get("/v1/regime", { coin: "ETH" })`.
+`new DataDeskClient().get("/v1/fx", { from: "USD", to: "EUR" })`.

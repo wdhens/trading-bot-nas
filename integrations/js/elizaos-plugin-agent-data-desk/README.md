@@ -1,6 +1,6 @@
 # elizaos-plugin-agent-data-desk
 
-An elizaOS plugin that gives your agent crypto market regime, event risk, token and pool checks, European power
+An elizaOS plugin that gives your agent token checks, crypto event risk, European power
 prices and package vulnerabilities. You pay per call, and the first answers are free. Needs elizaOS 2.
 
 ```
@@ -20,17 +20,17 @@ The action names are the tool names below in capitals, such as `TOKEN_RISK`.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `crypto_market_regime` | Do market conditions favour taking risk now? | $0.02 |
-| `market_signal_changed` | Did a market signal change since my last paid answer? | free |
 | `crypto_event_risk` | Which Fed decisions, option expiries or exploits matter? | $0.005 |
 | `token_check` | Are there red flags before I buy this token? | $0.005 |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
-| `liquidity_pool_check` | Do this pool's fees cover the impermanent loss? | $0.02 |
 | `electricity_prices_europe` | When is power cheapest in a European zone? | $0.005 |
 | `package_vulnerability_check` | Should I upgrade this exact package version? | $0.01 |
 | `ask_data_question` | One fact, such as `fx USD JPY 100` | $0.01 |
 | `list_data_feeds` | Which other feeds exist, at what price? | free |
 | `call_data_feed` | Any feed from that list | as listed |
+
+The packages also contain a few crypto market and pool tools. We don't promote those while we check the reuse terms
+of their data sources.
 
 Prices can change. The [catalogue](https://strawberryking.synology.me/v1/feeds) has the current ones.
 
