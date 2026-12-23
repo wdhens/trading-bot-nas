@@ -1,0 +1,187 @@
+[
+ {
+  "token": "0x6f5ecc92a6c3525b24b2d479311024b2d74555fb",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x6939e2a5b55e9fe21417377a3d9d04d5ea4141de",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa379314397ae22a49e327007341aa5c213177b49",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xf242509f9e6075d0287dbcc82d1819098504da33",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x00e2b6d170740c15bf9fb01d0b6e77c0d4510e32",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xa388600e62d6b9de2a1c26884a721fd955dc3d97",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4975cf4686c8f14403e2546c59895240691014c9",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x2fb652314c3d850e9049057bbe9813f1eee882d3",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xceabc5b00fa2e32eef6fee1025b1a25971d21030",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb05b2e0fe2d4f0e60ac9e91f5d7bdb4a902c5a11",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xafd540f2ffa4b40bc5221ab20a3a23a5e004eb82",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x142c9e9ee85591ccb3f3795bc968f9b5ab01abea",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x3e391e5cb8ea766c93134faf486e6393158032c2",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xd83c140d7ff9999b35bae5fadd15e6aa7187ec49",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x087f50d940566b802da463b9eb6e667787c88a48",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x6c3c0bf4fe695b33af36792993331943165a0a6c",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x32502d0297e2080329fec45c5d11ae393b8e6863",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xb2d2f589856c39c7c4f359e053312b679444d9dc",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x9065a634bb0546071896d1d32c7a176ff7bf757c",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x0ef7362214114fca848c26b15d191c6a6d9f68de",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4cface192390327c517c047c9651054206ed2ff4",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x90be5b4f7efc8f7793eddea253bb2e2164c37b9f",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x876dbe2a97c9868b4168c9426f1cc4f3f99598d5",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xcb99990c588a54466a05c5dffebdd6b98ec023d7",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x519a18cbae439600e66d1635e84b9429b2a26532",
+  "source": "honeypot.is: honeypot; GoPlus: honeypot",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xc8c9a0a44d3bd4b520197828a0936b01f1434313",
+  "source": "honeypot.is: honeypot; GoPlus: no answer",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xe95a203b1a91a908f9b9ce46459d101078c2c3cb",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x379b526f2ff7b3f50c0b4f48ef6ddd224adfbb90",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 1 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x52cffe6dcc78f4853c0a7dc6b63d2ca0a8539d09",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xc691bc298a304d591ad9b352c7a8d216de9f2ced",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 1 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0xee191520e1987b9012e54a33de62ad076f098233",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x0de05f6447ab4d22c8827449ee4ba2d5c288379b",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x3c4b6e6e1ea3d4863700d7f76b36b7f3d3f13e3d",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x1559fa1b8f28238fd5d76d9f434ad86fd20d1559",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 1 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x4d5f47fa6a74757f35c14fd3a6ef8e3c9bc514e8",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 1 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x31e4efe290973ebe91b3a875a7994f650942d28f",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 0 sellers seen)",
+  "found": "2026-12-22"
+ },
+ {
+  "token": "0x6368e1e18c4c419ddfc608a0bed1ccb87b9250fc",
+  "source": "honeypot.is: honeypot; GoPlus: no answer (list of the accuracy thread, 1 sellers seen)",
+  "found": "2026-12-22"
+ }
+]

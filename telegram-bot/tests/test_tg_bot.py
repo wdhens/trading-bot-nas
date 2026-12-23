@@ -58,6 +58,7 @@ class T(unittest.TestCase):
         self.refunds = []
         tg.urllib.request.urlopen = lambda req, timeout=0: R(json.dumps(verdict).encode())
         tg.api = lambda m, **p: (self.refunds.append(p) or {}) if m == "refundStarPayment" else {}
+        self.addCleanup(setattr, tg, "token_check", tg.token_check)
         tg.token_check = lambda token, who: (200, {"trade": "A test sale worked."})
         tg.send = lambda chat, text, **kw: (self.sent.append((chat, text)) or ({"error": "blocked"} if send_error else {}))
         while not tg.REP_DONE.empty(): tg.REP_DONE.get()
@@ -88,24 +89,39 @@ class T(unittest.TestCase):
         s = tg.load(); calls = []
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
         sol = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
-        for chain, tok in (("solana", sol), ("robinhood", "0x" + "a" * 40), ("bnb", "0x" + "a" * 40)):
+        old = dict(tg.REPORT_CHAINS); self.addCleanup(lambda: (tg.REPORT_CHAINS.clear(), tg.REPORT_CHAINS.update(old)))
+        tg.desk = lambda path, who, form=None: (200, {"chain": "robinhood" if "0x" in path else "solana", "decision": "CAUTION", "accuracy_tested": False})
+        for chain, tok in (("solana", sol), ("robinhood", "0x" + "a" * 40)):
             d = {"decision": "CAUTION", "chain": chain, "token": tok, "url": "u", "label": "Caution"}
             self.assertNotIn("Full report", str(tg.check_buttons(d)))
             self.assertIn("untested", tg.check_text(d))
             tg.handle_message(s, self.msg("/start rep-%s-%s" % (chain, tok), uid=9), 1000)
         self.assertEqual([m for m, p in calls if m == "sendInvoice"], [])
-        for chain in ("base", "ethereum", "arbitrum"):
+        for chain in ("bnb",):
             d = {"decision": "CAUTION", "chain": chain, "token": "0x" + "a" * 40, "url": "u", "label": "Caution"}
             self.assertIn("Full report", str(tg.check_buttons(d)))
             self.assertNotIn("untested", tg.check_text(d))
 
+    def test_server_opens_and_closes_a_chain(self):
+        s = tg.load(); calls = []
+        old = dict(tg.REPORT_CHAINS); self.addCleanup(lambda: (tg.REPORT_CHAINS.clear(), tg.REPORT_CHAINS.update(old)))
+        tg.api = lambda m, **p: (calls.append((m, p)) or {})
+        ton = "EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT"
+        tg.desk = lambda path, who, form=None: (200, {"chain": "ton", "decision": "CAUTION", "accuracy_tested": True})
+        tg.handle_message(s, self.msg("/start rep-ton-" + ton, uid=9), 1000)
+        self.assertEqual([p["payload"] for m, p in calls if m == "sendInvoice"], ["rep:ton:" + ton])
+        self.assertEqual(tg.TOKEN_RE.search("look at %s now" % ton).group(1), ton)
+        tg.desk = lambda path, who, form=None: (200, {"chain": "bnb", "decision": "CAUTION", "accuracy_tested": False})
+        tg.token_check("0x" + "a" * 40, "x")
+        self.assertFalse(tg.report_open("bnb"))
+
     def test_open_order_retried_after_restart_and_flow(self):
         s = tg.load(); calls = []
         tg.api = lambda m, **p: (calls.append((m, p)) or {})
-        tg.handle_message(s, self.msg("/start rep-base-0x" + "a" * 40, uid=9), 1000)
+        tg.handle_message(s, self.msg("/start rep-bnb-0x" + "a" * 40, uid=9), 1000)
         inv = [p for m, p in calls if m == "sendInvoice"][0]
         self.assertEqual((inv["currency"], inv["prices"][0]["amount"], inv["provider_token"]), ("XTR", tg.REPORT_PRICE, ""))
-        tg.handle_message(s, self.msg("/start rep-base-bad;rm", uid=9), 1001)
+        tg.handle_message(s, self.msg("/start rep-bnb-bad;rm", uid=9), 1001)
         self.assertEqual(len([1 for m, p in calls if m == "sendInvoice"]), 1)
         got = []
         class P:
