@@ -1,15 +1,18 @@
 """Guarded x402 test buys from the agent wallet (CDP server wallet signs, USDC on Base).
 
-  python3 x402_buy.py <url> <purpose>        # GET a paid x402 URL
+  python3 x402_buy.py <url> <purpose> <max_usd>   # GET a paid x402 URL; max_usd = the price you expect
 Every payment is filtered by wallet_guard (allowlisted payTo, caps, never overdraw, pause on anomaly)
 BEFORE signing, and recorded in spend_log.jsonl AFTER. Env: CDP_API_KEY_ID/SECRET, CDP_WALLET_SECRET.
 Requires: pip install cdp-sdk "x402[evm,requests]"
-Importable: buy(url, purpose) -> dict(status, body, paid_usd, reason)
+A price above max_usd is refused before signing, without pausing the wallet.
+Importable: buy(url, purpose, max_usd) -> dict(status, body, paid_usd, reason)
 """
 import asyncio, sys, threading
+from decimal import Decimal, InvalidOperation
 import wallet_guard as g
 
 USDC_DECIMALS = 6
+USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 
 
 class _Loop:
@@ -54,7 +57,40 @@ def _jsonable(v):
     return v
 
 
-def buy(url, purpose):
+def parse_cap(max_usd):
+    """The most this one payment may cost, in USDC base units. Exact: no float rounding, no zero, NaN or infinity."""
+    try:
+        cap = Decimal(str(max_usd)) * 10 ** USDC_DECIMALS
+        ok = cap.is_finite() and cap > 0 and cap == cap.to_integral_value()
+    except InvalidOperation:
+        ok = False
+    if not ok:
+        raise ValueError("max_usd must be a price above 0 with at most 6 decimals, e.g. 0.005")
+    return int(cap)
+
+
+def make_policy(cap, bal, state):
+    """Keep only payment options that cost at most cap and that wallet_guard allows."""
+    def guard_policy(version, reqs):
+        ok_reqs = []
+        for r in reqs:
+            usd = int(r.get_amount()) / 10 ** USDC_DECIMALS
+            if str(getattr(r, "asset", "")).lower() != USDC_BASE:      # the amounts below are read as USDC
+                ok, why = False, "not USDC on Base"
+            elif int(r.get_amount()) > cap:      # before the guard: a wrong price is refused, it does not pause the wallet
+                ok, why = False, "price above max_usd %.6f" % (cap / 10 ** USDC_DECIMALS)
+            else:
+                ok, why = g.check_spend(r.pay_to, usd, bal)
+            if ok:
+                ok_reqs.append(r)
+            else:
+                state["why"] = "%s (to %s, $%.6f)" % (why, r.pay_to, usd)
+        return ok_reqs
+    return guard_policy
+
+
+def buy(url, purpose, max_usd):
+    cap = parse_cap(max_usd)
     from cdp import CdpClient
     from x402 import x402ClientSync
     from x402.mechanisms.evm.exact import register_exact_evm_client
@@ -70,17 +106,6 @@ def buy(url, purpose):
             bal = b.amount.amount / 10 ** b.amount.decimals
     state = {"paid": 0.0, "why": ""}
 
-    def guard_policy(version, reqs):
-        ok_reqs = []
-        for r in reqs:
-            usd = int(r.get_amount()) / 10 ** USDC_DECIMALS
-            ok, why = g.check_spend(r.pay_to, usd, bal)
-            if ok:
-                ok_reqs.append(r)
-            else:
-                state["why"] = "%s (to %s, $%.4f)" % (why, r.pay_to, usd)
-        return ok_reqs
-
     def after(ctx):
         r = ctx.selected_requirements
         usd = int(r.get_amount()) / 10 ** USDC_DECIMALS
@@ -88,7 +113,7 @@ def buy(url, purpose):
         state["paid"] += usd
 
     client = x402ClientSync()
-    register_exact_evm_client(client, CdpSigner(lp, acct), networks="eip155:8453", policies=[guard_policy])
+    register_exact_evm_client(client, CdpSigner(lp, acct), networks="eip155:8453", policies=[make_policy(cap, bal, state)])
     client.on_after_payment_creation(after)
     try:
         resp = x402_requests(client).get(url, timeout=60)
@@ -98,6 +123,8 @@ def buy(url, purpose):
 
 
 if __name__ == "__main__":
-    out = buy(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "test buy")
+    if len(sys.argv) != 4:
+        sys.exit("usage: x402_buy.py <url> <purpose> <max_usd>")
+    out = buy(*sys.argv[1:4])
     print(out)
     sys.exit(0 if out["status"] == 200 else 2)
