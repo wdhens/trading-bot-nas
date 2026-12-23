@@ -1,6 +1,6 @@
 ---
 license: cc0-1.0
-pretty_name: x402 Data Feed Catalog (57 pay-per-call feeds for AI agents)
+pretty_name: x402 Data Feed Catalog (pay-per-call feeds for AI agents)
 language:
 - en
 tags:
@@ -12,7 +12,6 @@ tags:
 - base
 - electricity-prices
 - defi
-- crypto-derivatives
 - cve
 - fx
 size_categories:
@@ -27,7 +26,7 @@ A machine-readable catalog of the pay-per-call data feeds served at `https://str
 
 Columns (`feeds.jsonl`, `feeds.csv`): `path`, `url`, `title`, `description`, `price_usd`, `network`, `cache_ttl_sec`, `optional_params`, `sources`.
 
-Topics: EU and Dutch electricity prices, crypto market, DeFi (TVL, stablecoins, lending and yields), security (CVE and package risk), FX, signed point-in-time records.
+Topics: EU and Dutch electricity prices, DeFi read from the blockchain (token checks, lending rates, stablecoin supply and peg), security (CVE and package risk), FX, signed point-in-time records.
 
 ## How an agent uses it
 
