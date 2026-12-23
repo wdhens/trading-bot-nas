@@ -113,6 +113,32 @@ class Journey(unittest.TestCase):
             b = json.loads(self.get("/v1/stats")[2])["buyer_journey"]["buyers_last_30_days"]
         self.assertEqual((b["paid_once_or_more"], b["came_back_another_day"], b["heavy"]), (1, 0, 0))
 
+    def test_refused_payments_are_counted_by_reason(self):
+        pay = lambda acc: dict(UA, **{"PAYMENT-SIGNATURE": m._b64json({"x402Version": 2, "accepted": acc, "payload": {}})})
+        self.assertEqual(self.get("/v1/signal", pay({"scheme": "exact", "network": "eip155:1"}))[0], 402)
+        good = m.payment_required_v2(m.FEEDS_BY_PATH["/v1/signal"], "x")["accepts"][0]
+        for why in ("insufficient_funds", "invalid_exact_evm_payload_signature"):
+            with mock.patch.object(m, "verify_payment", lambda *a, w=why: (False, w)):
+                self.assertEqual(self.get("/v1/signal", pay(good))[0], 402)
+        self.assertEqual(m.refused_reason("Facilitator error: network is unreachable"), "pay_refused_other")
+        t = self.today()
+        self.assertEqual([t[k] for k in ("pay_refused", "pay_refused_terms", "pay_refused_funds", "pay_refused_other")], [1, 1, 1, 1])
+        self.assertEqual((t["asked_price"], t["same_price_again"]), (1, 1))
+
+    def test_price_check_without_payment_is_not_a_refusal(self):
+        self.get("/v1/signal")
+        t = self.today()
+        self.assertEqual((t["asked_price"], t["same_price_again"], t["pay_refused"]), (1, 0, 0))
+
+    def test_new_catalogue_checkers_left_out(self):
+        for ua in ("verified-catalog-spotcheck/1", "genesis-live-demand-radar/1"):
+            m.record_looker("/v1/signal", ua, "4.4.4.4")
+        self.assertEqual(self.today()["asked_price"], 0)
+
+    def test_connector_page_has_poke_link(self):
+        self.assertIn("https://poke.com/integrations/new?name=European+Power+Prices&amp;url=https%3A%2F%2Fx.test%2Fmcp%2Fenergy",
+                      m.connector_page("energy"))
+
 
 if __name__ == "__main__":
     unittest.main()
