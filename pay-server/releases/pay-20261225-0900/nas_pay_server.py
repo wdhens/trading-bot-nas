@@ -4667,6 +4667,7 @@ SIM_STILL_MOVES = 3                             # this many transactions in the 
 SIM_ENOUGH_USD = 10000.0                        # with this much in a v2 or v3 pool the slow search for rare v4 pools is left out
 SIM_DUST_USD = 25.0                             # under this a pool counts as emptied
 SIM_HELD_USD, SIM_HELD_MOVES = 1000.0, 8        # "emptied" = a pool held this much 8 movements of the token ago. A token that only changed pools moves on after that
+SIM_ELSEWHERE_PCT = 0.02                        # a contract that took part in the last trades and still holds this share of the supply can be a new pool
 EARLIER_TRAP_DAYS = 30                          # that long a failed test sale still counts when no pool is left to test again
 SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
@@ -5497,6 +5498,27 @@ def last_moves(s: TradeSim) -> Dict[str, int]:
     return moved
 
 
+def held_elsewhere(s: TradeSim, txs: List[str], known: set) -> bool:
+    """Did the newest movements bring tokens to a contract that acted in them and still holds a good part of the supply? That can be a new pool
+    on an exchange we do not read. A pool writes events of its own and gets tokens from people; a bot that buys up what is left gets them
+    from the emptied pool. known = pools that we read and found empty. Raises when a receipt is not there."""
+    to, acted, empty = set(), set(), known | {(V4_CHAINS.get(s.chain) or {}).get("manager")}
+    for tx in txs:
+        for x in s.rpc("eth_getTransactionReceipt", [tx])["logs"]:
+            a = str(x["address"]).lower()
+            if a != s.token:
+                acted.add(a)
+            elif len(x["topics"]) == 3 and x["topics"][0] == SIM_TRANSFER_TOPIC:
+                src, dst = ("0x" + str(t)[-40:].lower() for t in x["topics"][1:])
+                to |= {src} if dst not in empty else set()       # it sold tokens to somebody
+                to |= {dst} if src not in empty else set()
+    who = sorted((to & acted) - known)
+    got = [_sim_uint(c) for c in s.run([{"calls": [s.call(s.token, "18160ddd")] + [s.call(s.token, "70a08231" + _addr_arg(a)) for a in who]}])[0]["calls"]]
+    if not got[0]:
+        raise RuntimeError("no supply")
+    return any(100.0 * v / got[0] >= SIM_ELSEWHERE_PCT for v in got[1:])
+
+
 def pool_was_emptied(token: str, chain: str) -> Optional[Dict[str, Any]]:
     """Every pool we find is empty now. Did one hold money a few movements of the token ago? None = no, or the node keeps no old state."""
     s = TradeSim(token, chain)
@@ -5527,6 +5549,8 @@ def pool_was_emptied(token: str, chain: str) -> Optional[Dict[str, Any]]:
                 live = _sim_uint(old.run([{"calls": [old.call(old.v4["view"], "fa6793d5" + keccak256(bytes.fromhex(k)).hex())]}])[0]["calls"][0])
                 left = again[0]["quote_usd"] if again else None if live else 0.0       # liquidity that we cannot size: nothing is claimed
             if left is not None and left < SIM_DUST_USD:
+                if held_elsewhere(s, txs, {p["pool"] for p in s.pools()}):
+                    return None
                 return {"held_usd": round(top["quote_usd"], -1 if top["quote_usd"] < 10000 else -2), "hours_ago": round((head - at) * step / 3600, 1)}
         except Exception as exc:  # noqa: BLE001 - no old state on this node: then nothing is claimed
             print("emptied {}: {}".format(chain, _redact_rpc(exc)[:120]), file=sys.stderr)
@@ -6101,7 +6125,7 @@ EVIDENCE_KINDS = {
     "measured_problem": ("Measured problem", "Our test trade failed, was refused or cost far more than normal."),
     "owner_can_hurt": ("Owner can hurt you", "Trading works today, but one owner action we could show or calculate would block, tax or empty your sale."),
     "owner_powers": ("Owner keeps control", "Trading works today. The owner has powers in the code that could be used against holders; we did not see them used."),
-    "pool_emptied": ("The pool was emptied", "The money that buyers could sell into was taken out. In the pools we read nobody can sell this token now."),
+    "pool_emptied": ("The pool was emptied", "The money that a sale would be paid from is gone. In the pools we read nobody can sell this token now."),
     "no_market": ("No working market found", "The pools we found hold next to nothing and the token hardly moved in the last hour. A holder may not be able to sell, unless it trades where we do not read."),
     "new_market": ("Money in the pool is new", "The money behind this market came in recently. New pools are often emptied again soon, and then nobody can sell."),
     "small_market": ("Small market", "Nothing found against the token itself, but larger trades move the price a lot."),
