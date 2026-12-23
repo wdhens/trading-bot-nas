@@ -2,7 +2,7 @@ import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.2";
 const BASE_URL = "https://strawberryking.synology.me";
 const NETWORK = "eip155:8453";
 const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";

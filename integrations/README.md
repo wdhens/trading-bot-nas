@@ -16,6 +16,21 @@ Both cores hold the same tools and the same payment rules, so change them togeth
 Each package names its framework in the User-Agent header (`add-langchain`, `add-crewai`, `add-python`, `add-ai-sdk`,
 `add-elizaos`). The pay server's daily client counts show which one brings traffic.
 
+## See an example first
+
+Six answers, each $0.005 per call. The examples are free and open in a browser.
+
+| Question | Example |
+|---|---|
+| How is DeFi's total value moving, and where to? | [defi](https://strawberryking.synology.me/v1/defi/preview?src=a) |
+| Which events can move crypto soon? | [event-risk](https://strawberryking.synology.me/v1/event-risk/preview?src=a) |
+| Is gas cheap or expensive now? | [gas-pulse](https://strawberryking.synology.me/v1/gas-pulse/preview?src=a) |
+| What does power cost in the Netherlands today? | [nl-today](https://strawberryking.synology.me/v1/nl-today/preview?src=a) |
+| Is the crypto market rising broadly? | [signal](https://strawberryking.synology.me/v1/signal/preview?src=a) |
+| Does this token have red flags? | [token-check](https://strawberryking.synology.me/v1/token-check/preview?src=a) |
+
+Guide: [make an OpenAI agent check a token before it buys](guides/openai-agents-token-check.md).
+
 ## Install
 
 `agent-data-desk` is on [PyPI](https://pypi.org/project/agent-data-desk/): `pip install "agent-data-desk[pay]"`.

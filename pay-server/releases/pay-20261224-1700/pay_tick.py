@@ -69,7 +69,7 @@ SHADOW = os.path.join(D, "home_shadow.py")
 # Telegram alert bot (person: "you decide", 2026-12-17): long-running process, started here when TELEGRAM_BOT_TOKEN is set in the
 # DSM task. Subscriptions are paid in Telegram Stars. State in ./telegram-bot/. Script pinned by sha256.
 TG_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/telegram-bot/tg_alert_bot.py"
-TG_SHA256 = "a26bb76b5686d453285a47efd909d8707f375d32528bbc6ebf9ee964f3a220ec"
+TG_SHA256 = "481f95d8895addae7bb9c6a00c39c6324ef3c7417b766357bbe2469fe5615717"
 TG = os.path.join(D, "tg_alert_bot.py")
 # Energy decision package (person "go" 2026-12-09): weekly, read-only. Golden tests of the calculators, a watcher that
 # hashes the government pages behind rules.json, and a 7-day shadow summary -> energy-weekly-card.md. Never publishes,
@@ -380,6 +380,11 @@ def tg_run(st):
             f.write(data)
         os.replace(TG + ".tmp", TG)
         restart = True
+    # a changed token or TG_ setting restarts the bot by itself; only a fingerprint is kept, in this folder
+    env = hashlib.sha256("|".join(k + "=" + v for k, v in sorted(os.environ.items()) if k.startswith(("TG_", "TELEGRAM_"))).encode()).hexdigest()
+    if st.get("tg_env") != env:
+        st["tg_env"] = env
+        restart = True
     d = os.path.join(D, "telegram-bot")
     os.makedirs(d, exist_ok=True)
     lock = os.path.join(d, "bot.lock")
@@ -388,6 +393,9 @@ def tg_run(st):
         with open(lock) as f:
             pid = int(f.read().strip() or 0)
         os.kill(pid, 0)
+        with open("/proc/{}/cmdline".format(pid), "rb") as f:
+            if b"tg_alert_bot" not in f.read():
+                pid = 0                              # after a reboot the number can belong to any program
     except Exception:
         pid = 0
     if pid and restart:
@@ -536,12 +544,14 @@ def uptime_note(st, ok, now):
     days = st.setdefault("uptime", {})
     today = now.date().isoformat()
     days[today] = days.get(today, 0) + (1 if ok else 0)
-    for k in sorted(days)[:-30]:
+    for k in sorted(days)[:-32]:  # a 30-day window touches 31 calendar days; keep one spare
         del days[k]
     first = st.setdefault("uptime_since", now.isoformat())
     start = max(dt.datetime.fromisoformat(first), now - dt.timedelta(days=30))
+    first_day = max(start.date().isoformat(), min(days))  # whole first day is counted, so expect it from midnight
+    start = max(dt.datetime.fromisoformat(first), dt.datetime.fromisoformat(first_day + "T00:00:00+00:00"))
     expected = max(1, int((now - start).total_seconds() // (TICK_MIN * 60)) + 1)
-    return min(100.0, round(100.0 * sum(days.values()) / expected, 1))
+    return min(100.0, round(100.0 * sum(v for k, v in days.items() if k >= first_day) / expected, 1))
 
 
 def stats_note(st, today):

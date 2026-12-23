@@ -3,11 +3,13 @@ import base64
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 os.environ.setdefault("PAY_DATA_DIR", tempfile.mkdtemp())
+os.environ["CHAIN_STATUS_URL"] = ""          # no network in tests
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 with open(os.path.join(ROOT, "latest.json")) as fh:
     REL = json.load(fh)["version"]
@@ -26,9 +28,10 @@ def mint(ext=(), **info):
 
 
 def verdict(acc, liq):
-    with mock.patch.object(m, "_sol_rpc", return_value=acc), mock.patch.object(m, "solana_liquidity", return_value=liq), \
+    with mock.patch.object(m, "_sol_rpc", return_value=acc), mock.patch.object(m, "solana_trade_sim", return_value={"tested": False, "why": "x"}), mock.patch.object(m, "solana_liquidity", return_value=liq), \
             mock.patch.object(m, "solana_symbol", return_value="T"):
-        return m.build_alt_verdict("solana", BONK)
+        with mock.patch.object(m, "alt_pool_age", return_value={"hour_ago": 1.0}):
+            return m.build_alt_verdict("solana", BONK)
 
 
 DEEP_POOL = {"venue": "Orca", "pool": "p", "quote": "SOL", "depth_usd": 500000.0}
@@ -96,6 +99,35 @@ class Sui(unittest.TestCase):
     def test_unknown_is_said(self):
         t = self.token(regulatedState=None)
         self.assertEqual(len(t["unknown"]), 2)
+
+    def entry(self, n, pause=False, more=False):
+        def node(kind, on):
+            return {"name": {"type": {"repr": "0x2::deny_list::" + kind}}, "value": {"json": {"data": {"newer_value": on}}}}
+        rows = [node("AddressKey", True)] * n + [node("AddressKey", False)] + ([node("GlobalPauseKey", True)] if pause else [])
+        return {"dynamicObjectField": {"value": {"dynamicFields": {"pageInfo": {"hasNextPage": more}, "nodes": rows}}}}
+
+    def test_block_list(self):
+        self.assertEqual(m.sui_blocked(self.entry(3)), (3, False, False))
+        self.assertEqual(m.sui_blocked(self.entry(0, pause=True, more=True)), (0, True, True))
+        self.assertEqual(m.sui_blocked(None), (0, False, False))
+        # the list writes the zeros in front of an address, our own form drops them
+        self.assertEqual(m.base64.b64decode(m.sui_block_list_key("0xd7::puffy::PUFFY"))[9:], ("d7".rjust(64, "0") + "::puffy::PUFFY").encode())
+
+    def test_blocked_wallets_change_the_verdict(self):
+        risk = {"flags": ["can_freeze_wallets"], "blocks": [], "transfer_fee_pct": 0.0, "blocked_wallets": 2}
+        rich = {"depth_usd": 90000.0, "venue": "Cetus"}
+        level = lambda r, liq: m.alt_token_dims("sui", "0x1::x::X", r, liq, False, {"tested": True, "buy_ok": True, "sell_ok": True, "venue": "Cetus"})["dimensions"]["trading"]
+        self.assertEqual(level(risk, rich)["level"], "elevated")
+        self.assertIn("2 wallets", level(risk, rich)["why"])
+        self.assertEqual(level(risk, None)["level"], "critical")               # blocked buyers and an empty pool
+        self.assertEqual(level(dict(risk, blocked_wallets=10), rich)["level"], "critical")
+        self.assertEqual(level(dict(risk, blocked_wallets=0), rich)["level"], "low")
+
+    def test_exchange_warning_on_ton(self):
+        risk = {"flags": [], "blocks": [], "transfer_fee_pct": 0.0, "exchange_says_unsellable": True}
+        d = lambda sim: m.alt_token_dims("ton", "EQ" + "B" * 46, risk, None, False, sim)["dimensions"]["trading"]
+        self.assertEqual(d({"tested": False, "why": "no pool"})["level"], "critical")
+        self.assertEqual(d({"tested": True, "buy_ok": True, "sell_ok": True, "sale_only": True, "venue": "STON.fi", "round_trip_loss_pct": 1.0})["level"], "elevated")
 
     def test_gas_uses_graphql(self):
         with mock.patch.object(m, "_sui_gql", return_value={"epoch": {"referenceGasPrice": "100"}}):
@@ -197,6 +229,55 @@ class Page(unittest.TestCase):
                 json.dump(dict(d, t=m.time.time(), username='x"><script>'), f)
             self.assertNotIn("In Telegram", m.checker_home_page([]))
 
+    def test_telegram_setup_says_why_without_leaking(self):
+        top = tempfile.mkdtemp(); here = os.path.join(top, "telegram-bot"); os.makedirs(here)
+        with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(here, "status.json")):
+            self.assertEqual(m.telegram_status()["setup"], {"token_set": None, "start": "unknown", "last_error": None})
+            with open(os.path.join(here, "bot.log"), "w") as f:
+                f.write("Traceback\nValueError: bad 123456:SECRET\nRuntimeError: https://api.telegram.org/bot123456:SECRET/x\nSECRETError123: no\n")
+            for said, token, start in ((None, False, "not_tried"), ("telegram bot started (pid 7)", True, "started"), ("telegram bot running (pid 7)", True, "started"),
+                                       ("telegram bot: download checksum wrong, not run", True, "wrong_file"), ("telegram bot failed: 123456:SECRET", True, "failed")):
+                with open(os.path.join(top, "pay_state.json"), "w") as f:
+                    json.dump({"last_tg": said}, f)
+                got = m.telegram_status()
+                self.assertEqual(got["setup"], {"token_set": token, "start": start, "last_error": "RuntimeError"})
+                self.assertNotIn("SECRET", json.dumps(got))
+
+    def test_updater_restarts_the_bot_when_its_settings_change(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tick_tg", os.path.join(os.path.dirname(m.__file__), "pay_tick.py"))
+        tick = importlib.util.module_from_spec(spec); spec.loader.exec_module(tick)
+        d = tempfile.mkdtemp(); killed, started, st = [], [], {}
+        def kill(pid, sig):
+            if sig:
+                killed.append(pid)
+        import subprocess
+        bot = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "tg_alert_bot.py"])
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(lambda: [(q.kill(), q.wait()) for q in (bot, other)])
+        def popen(*a, **k):
+            started.append(k["env"]["TELEGRAM_BOT_TOKEN"])
+            with open(os.path.join(d, "telegram-bot", "bot.lock"), "w") as f:
+                f.write(str(bot.pid))
+            return mock.Mock(pid=bot.pid)
+        with mock.patch.object(tick, "D", d), mock.patch.object(tick, "TG", os.path.join(d, "bot.py")), mock.patch.object(tick, "TG_SHA256", m.hashlib.sha256(b"x").hexdigest()), \
+                mock.patch.object(tick, "fetch", lambda u: b"x"), mock.patch.object(tick.os, "kill", kill), mock.patch.object(tick.subprocess, "Popen", popen), \
+                mock.patch.object(tick.time, "sleep", lambda s: None), mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "old:SECRET"}):
+            tick.tg_run(st); tick.tg_run(st)
+            self.assertEqual((started, killed), (["old:SECRET"], []))              # no needless restart
+            os.environ["TELEGRAM_BOT_TOKEN"] = "new:SECRET"
+            tick.tg_run(st); tick.tg_run(st)
+            self.assertEqual((started, killed), (["old:SECRET", "new:SECRET"], [bot.pid]))
+            os.environ["TG_ADMIN_ID"] = "5"
+            tick.tg_run(st)
+            self.assertEqual((len(started), "SECRET" in json.dumps(st)), (3, False))
+            with open(os.path.join(d, "telegram-bot", "bot.lock"), "w") as f:
+                f.write(str(other.pid))                                             # the number of another program after a reboot
+            del killed[:]
+            self.assertIn("started", tick.tg_run(st)); self.assertEqual((len(started), killed), (4, []))
+            del os.environ["TELEGRAM_BOT_TOKEN"]
+            self.assertIsNone(tick.tg_run(st))
+
     def test_loan_view(self):
         res = {"answer": {"label": "caution", "health_factor": 1.2}, "as_of": 1, "markets_failed": [],
                "positions": {"base": {"collateral_fall_to_liquidation_pct": 9.0}, "gnosis": {"collateral_fall_to_liquidation_pct": 30.0}},
@@ -210,6 +291,82 @@ class Page(unittest.TestCase):
 
 
 
+class SaleSimulation(unittest.TestCase):
+    """3.119.0: Solana, Sui, TON and Tron."""
+
+    def test_addresses(self):
+        usdt, notc = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT"
+        self.assertEqual(m.tron_addr(m.tron_hex(usdt)), usdt)
+        self.assertEqual(m.ton_friendly(m.ton_raw(notc)), notc)
+        self.assertEqual([m.alt_chain_of(x) for x in (usdt, notc, BONK, DEEP, "0x" + "ab" * 20)], ["tron", "ton", "solana", "sui", ""])
+        for bad in (usdt[:-1] + "u", notc[:-1] + "U"):                      # one letter wrong: the checksum catches it
+            self.assertIsNone(m.validate_token_risk({"token": [bad]})[0])
+        raw = m.ton_raw(notc)
+        self.assertEqual(m.validate_token_risk({"token": [raw], "chain": ["ton"]})[0], {"token": notc, "chain": "ton"})
+
+    def test_ton_cells(self):
+        c = m.TonCell().u(1, 1).ref(m.TonCell().coins(300))
+        self.assertEqual(c.boc(), "te6ccgECAgEAAAkAAQHAAQAFIBLI")
+
+    def test_sui_result(self):
+        num = lambda n: {"returnValues": [{"value": {"bcs": base64.b64encode(n.to_bytes(8, "little")).decode()}}]}
+        ok = m.sui_sim_result({"tested": False}, 0, {"effects": {"status": "SUCCESS"}, "outputs": [num(1000), num(5), num(990)]}, 1, 2, 2)
+        self.assertEqual((ok["sell_ok"], ok["round_trip_loss_pct"]), (True, 1.0))
+        bad = m.sui_sim_result({"tested": False}, 0, {"effects": {"status": "FAILURE", "executionError": {"message": "Address is on the deny list"}}}, 1, 2, 2)
+        self.assertEqual((bad["tested"], bad["buy_ok"]), (True, False))
+        ours = m.sui_sim_result({"tested": False}, 0, {"effects": {"status": "FAILURE", "executionError": {"message": "Error in 5th command"}}}, 1, 2, 2)
+        self.assertFalse(ours["tested"])
+
+    def test_tron_probe(self):
+        r = {"buy_ok": True, "got": 95, "left_pool": 100, "sell_ok": True, "back": 45, "arrived": 90, "step": 2, "paid": 50}
+        pool = [{"venue": "SunSwap v2", "pool": "0x" + "11" * 20, "quote": "TRX", "quote_usd": 9000.0}]
+        with mock.patch.object(m, "tron_pools", return_value=pool), mock.patch.object(m, "tron_probe", return_value=r):
+            x = m.tron_trade_sim("0x" + "22" * 20)
+        self.assertEqual((x["buy_tax_pct"], x["sell_tax_pct"], x["round_trip_loss_pct"]), (5.0, 5.26, 10.0))
+        with mock.patch.object(m, "tron_pools", return_value=pool), mock.patch.object(m, "tron_probe", return_value=dict(r, sell_ok=False)):
+            self.assertEqual(m.sim_trading_dim(m.tron_trade_sim("0x" + "22" * 20))["level"], "critical")
+
+    def test_ton_holders_refused(self):
+        q = {"router": {"major_version": 2}, "router_address": m.TON_NATIVE, "ask_jetton_wallet": m.TON_NATIVE, "ask_units": "1000", "pool_address": "p"}
+        w = [{"address": "0:" + c * 64, "tokens_at": "0:" + "9" * 64, "wallet_type": "wallet v4 r2", "wallet_id": 698983191, "seqno": 1} for c in "ab"]
+        fail = {"transactions": {"x": {"account": "0:" + "9" * 64, "description": {"aborted": True, "compute_ph": {"exit_code": 705}}, "in_msg": {}}}}
+        with mock.patch.object(m, "ton_quote", return_value=q), mock.patch.object(m, "ton_sellers", return_value=w):
+            with mock.patch.object(m, "ton_emulate", return_value=fail):
+                x = m.ton_trade_sim("t", None)
+            self.assertEqual((x["tested"], x["sell_ok"], m.sim_trading_dim(x)["level"]), (True, False, "critical"))
+            with mock.patch.object(m, "ton_emulate", return_value={"transactions": {}}):       # nothing refused, nothing paid: say nothing
+                self.assertFalse(m.ton_trade_sim("t", None)["tested"])
+
+    def test_purchase_cap_wording(self):
+        d = m.sim_trading_dim({"venue": "PancakeSwap v2", "size": "0.001 BNB", "buy_ok": True, "sell_ok": True, "purchase_refused_above": "0.001 BNB",
+                               "buy_tax_pct": 0.0, "sell_tax_pct": 0.0, "round_trip_loss_pct": 1.0})
+        self.assertEqual(d["level"], "elevated")
+        self.assertIn("caps purchases", d["why"])
+
+
+class NameInsteadOfAddress(unittest.TestCase):
+    def test_help(self):
+        with mock.patch.dict(m._CHECKER_STATE, {"loaded": True, "results": {"a": {"subject": "token", "symbol": "PEPE", "decision": "CAUTION", "ts": 5, "query": {"token": "0x" + "ab" * 20, "chain": "base"}}}}):
+            code, html, _, _ = m.checker_route("/check", {"token": ["$Pepe"], "chain": ["auto"]}, "9.9.9.9")
+            self.assertEqual(code, 400)
+            self.assertIn("0x" + "ab" * 20, html.decode())
+            self.assertIn("warning sign", html.decode())
+        self.assertIn("own network", m.checker_name_help("bitcoin"))
+        for other in ("0x1234567890abcdef", "one two three four five six", "<script>", "a" * 64):      # never treated as a name, never shown back
+            self.assertIsNone(m.checker_name_help(other))
+
+
+class ChainSwitch(unittest.TestCase):
+    def test_status_file_wins_over_the_list(self):
+        with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": False, "tron": True}, "busy": False}):
+            self.assertEqual([m.chain_tested(c) for c in ("sui", "bnb", "tron", "polygon")], [True, False, True, False])
+
+    def test_bad_file_changes_nothing(self):
+        with mock.patch.dict(m._CHAIN_STATUS, {"at": 1.0, "chains": {"bnb": False}, "busy": True}), mock.patch.object(m, "_http_get_json", return_value={"chains": {"BAD!": {"paid_report": True}, "sui": {"paid_report": "yes"}}}):
+            m._load_chain_status()
+            self.assertEqual(m._CHAIN_STATUS["chains"], {})
+
+
 class OnlySellWhereTested(unittest.TestCase):
     """3.115.3: no buy button, and a plain warning, on chains where the check was not compared with outside tools."""
 
@@ -220,16 +377,40 @@ class OnlySellWhereTested(unittest.TestCase):
 
     def test_page_and_json(self):
         box = m.pay_box("/x", "0.02")[:30]
-        for chain in ("base", "ethereum", "arbitrum"):
-            html, d = self.page(chain, "0x" + "ab" * 20)
+        for chain, tok in (("bnb", "0x" + "ab" * 20), ("sui", "0x2::sui::SUI")):
+            html, d = self.page(chain, tok)
             self.assertIn(box, html)
             self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertTrue(d["accuracy_tested"])
-        for chain, tok in (("solana", BONK), ("sui", "0x2::sui::SUI"), ("robinhood", "0x" + "ab" * 20), ("bnb", "0x" + "ab" * 20)):
+            self.assertEqual(d.get("accuracy_note") or "", m.CHECK_PROVEN.get(chain, ""))
+        for chain, tok in (("solana", BONK), ("ton", "EQ" + "A" * 46), ("base", "0x" + "ab" * 20), ("ethereum", "0x" + "ab" * 20), ("arbitrum", "0x" + "ab" * 20)):        # few false alarms, but traps not proven: free only
+            html, d = self.page(chain, tok)
+            self.assertNotIn(box, html)
+            self.assertIn(m.CHECK_NOT_PROVEN[chain], html)
+            for left in ("$0.02", "x402", "token-verdict", "Full version", "pay.js"):         # nothing of the paid answer is left
+                self.assertNotIn(left, html)
+            self.assertIn("/check/wallet", html)
+            self.assertFalse(d["accuracy_tested"])
+        for chain, tok in (("polygon", "0x" + "ab" * 20), ("robinhood", "0x" + "ab" * 20)):
             html, d = self.page(chain, tok)
             self.assertNotIn(box, html)
             self.assertIn(m.CHECK_UNTESTED_NOTE, html)
             self.assertFalse(d["accuracy_tested"])
+
+    def test_paid_api_refuses_before_any_price(self):
+        tok, sent = "0x" + "ab" * 20, []
+        h = mock.Mock(headers={}, _send_json=lambda code, body, *a: sent.append((code, body)))
+        for path in ("/v1/verdict", "/v1/token-check", "/v1/token-verdict", "/v1/token-track"):
+            if path not in m.FEEDS_BY_PATH:
+                continue
+            for chain in ("base", "ethereum", "arbitrum", "polygon"):
+                h.path = "%s?token=%s&chain=%s" % (path, tok, chain)
+                m.Handler._handle_paid_feed(h, m.FEEDS_BY_PATH[path])
+                code, body = sent.pop()
+                self.assertEqual((code, body["charged"]), (422, False))
+                self.assertTrue(body["free_check"].endswith("/check/token/%s/%s" % (chain, tok)))
+                self.assertNotIn("accepts", body)
+        h._payment_required.assert_not_called()
 
     def test_unconfirmed_findings_are_gone(self):
         res = m.census_results()

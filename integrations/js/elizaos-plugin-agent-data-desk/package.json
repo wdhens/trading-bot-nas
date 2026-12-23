@@ -1,6 +1,6 @@
 {
   "name": "elizaos-plugin-agent-data-desk",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "elizaOS plugin with paid market and risk data: crypto regime, event risk, token and LP checks, EU power prices. Pays per call with x402, first answers free.",
   "license": "MIT",
   "type": "module",
@@ -11,6 +11,6 @@
   "homepage": "https://github.com/wdhens/trading-bot-nas/tree/main/integrations",
   "repository": { "type": "git", "url": "git+https://github.com/wdhens/trading-bot-nas.git", "directory": "integrations/js/elizaos-plugin-agent-data-desk" },
   "scripts": { "build": "tsc", "prepack": "npm run build" },
-  "dependencies": { "agent-data-desk": "^0.1.0", "zod": "^4.0.0" },
+  "dependencies": { "agent-data-desk": "^0.1.1", "zod": "^4.0.0" },
   "peerDependencies": { "@elizaos/core": "^2.0.5" }
 }

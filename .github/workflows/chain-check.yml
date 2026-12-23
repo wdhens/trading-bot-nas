@@ -1,0 +1,28 @@
+# Weekly accuracy run of the token check on every chain. The result lives on the orphan branch "chain-data"
+# (chain-status.json, CHAINS.md), so main stays clean. The pay server reads chain-status.json and opens or closes paid reports.
+name: Token check accuracy per chain
+on:
+  schedule: [{cron: "17 4 * * 1"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: {group: chain-check, cancel-in-progress: false}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: code, sparse-checkout: "tools\npay-server"}
+      - name: Get data branch
+        run: |
+          git clone --depth 1 --branch chain-data "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data 2>/dev/null \
+            || { mkdir data && git -C data init -q -b chain-data && git -C data remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"; }
+      - name: Test every chain
+        run: python3 code/tools/chain_weekly.py data
+      - name: Save
+        if: always()
+        run: |
+          cd data
+          git config user.name "chain-bot"; git config user.email "chain-bot@users.noreply.github.com"
+          git add -A && git commit -qm "chain check $(date -u +%F)" && git push -q origin chain-data

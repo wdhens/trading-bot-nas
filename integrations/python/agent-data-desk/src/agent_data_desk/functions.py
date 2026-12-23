@@ -78,8 +78,22 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         return answer("/v1/event-risk")
 
     @_tool
+    def token_check(token: str, chain: str = "base"):
+        """Check an EVM token for red flags right before buying, swapping or accepting it.
+
+        Returns a decision (AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason,
+        and what was not checked. A result without red flags does not mean the token is safe, and on a new token it
+        can change within minutes. Not investment advice. Costs about $0.005.
+
+        Args:
+            token: Contract address: 0x and 40 hex characters.
+            chain: Chain name, such as base, ethereum, arbitrum, polygon or bnb.
+        """
+        return answer("/v1/token-check", {"token": token, "chain": chain})
+
+    @_tool
     def token_risk(token: str, chain: str = "base"):
-        """Read risk flags of an EVM token contract from the chain before buying or accepting the token.
+        """List the powers an EVM token contract gives its owner, in more detail than token_check.
 
         Shows whether it is upgradeable, who owns it, and whether it can mint, pause, blacklist or change fees.
         Also lists what was not checked. Costs about $0.01.
@@ -185,6 +199,7 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         crypto_market_regime,
         market_signal_changed,
         crypto_event_risk,
+        token_check,
         token_risk,
         liquidity_pool_check,
         electricity_prices_europe,

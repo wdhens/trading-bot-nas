@@ -66,7 +66,8 @@ class Checker(unittest.TestCase):
         self.assertNotIn("<b>owner</b>", page)       # reason is escaped
         self.assertIn("&lt;b&gt;owner", page)
         self.assertIn('content="index,follow"', page)
-        self.assertIn("/v1/token-verdict?token=" + A, page)
+        self.assertNotIn("/v1/token-verdict", page)  # Base is closed: no paid answer offered
+        self.assertIn("/v1/token-verdict?token=" + A, self.get("/check/token/bnb/" + A)[1].decode())
         self.assertIn('rel="canonical" href="https://example.test/check/token/base/' + A, page)
 
     def test_never_says_safe_without_negation(self):
@@ -180,7 +181,7 @@ class Checker(unittest.TestCase):
 
     def test_title_shows_address_because_symbols_can_be_faked(self):
         m.build_verdict_query, _ = fake()
-        self.assertIn("<title>TKN (0x8335...2913) on base: Caution", self.get("/check/token/base/" + A)[1].decode())
+        self.assertIn("<title>TKN (0x8335...2913) token risk check on Base,", self.get("/check/token/base/" + A)[1].decode())
 
     def test_engine_failure_is_502_not_cached(self):
         def boom(params):
@@ -207,12 +208,14 @@ class Checker(unittest.TestCase):
         r, out = call({"token": A})
         self.assertEqual((out["available"], out["decision"], out["levels"]["contract"]), (True, "CAUTION", "elevated"))
         self.assertTrue(out["share_url"].endswith("/check/token/base/" + A))
-        self.assertIn("/v1/token-verdict?token=" + A, out["full_answer"]["url"])
+        self.assertNotIn("url", out["full_answer"])                           # Base is closed: nothing paid is offered
         self.assertNotIn("SECRET", str(r))
         call({"token": A})
         self.assertEqual((len(calls), m._CHECKER_STATE["used"]), (1, 1))      # second call came from the cache
         _, out = call({"pool": "eth-usdc"})
         self.assertEqual((out["subject"], out["full_answer"]["price_usd"]), ("pool", 0.05))
+        _, out = call({"token": A, "chain": "bnb"})
+        self.assertIn("/v1/token-verdict?token=" + A, out["full_answer"]["url"])
         for bad in ({}, {"token": A, "pool": "ETH-USDC"}, {"token": "nope"}):
             self.assertTrue(call(bad)[0]["isError"], bad)
         m.CHECKER_IP_HOURLY = 0
