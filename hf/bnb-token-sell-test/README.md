@@ -108,7 +108,7 @@ The missing 0.5% is the pool's fee, 0.25% each way. Look at the money as well as
 | Sale of everything refused, but half could be sold | 176 |
 | Purchase went through, but no tokens arrived | 176 |
 
-We ran every failed test two more times. For 120 of the 1,213 tokens we also tried a second made-up wallet, and the sale was refused each time. Being refused doesn't prove bad intent: a token can be broken, paused or not open for trading yet.
+We ran every failed test two more times. About two hours later we repeated all 1,213 refused sales with a second made-up wallet: 1,211 were refused again, one could be sold, and for one the purchase was refused. Being refused doesn't prove bad intent: a token can be broken, paused or not open for trading yet.
 
 A large pool is no proof either. Of the 7,145 tokens with $5,000 or more in the pool, 220 refused the sale.
 
@@ -144,6 +144,8 @@ We had planned to split the result by year. Adding 2025 and 2026 together was ou
 
 Our free check runs a similar test on BNB Chain. It also reads what the owner can still do, how long the money has been in the pool, and whether earlier buyers can sell. You don't need an account or a key.
 
+**Known fault, 24 December 2026:** for tokens traded against dollars on BNB Chain, this check can wrongly report a problem, because the test purchase itself sometimes fails. We are fixing it. Until then, don't rely on a warning from it for such a token. The script in part 1 and the numbers in part 2 don't use that step: they pay with BNB.
+
 ```python
 """Ask the free token check of Agent Data Desk. No account, no key, no wallet."""
 import json
@@ -175,7 +177,7 @@ def passes(token, chain="bnb"):
 
 `passes()` says no whenever it isn't sure: when the check can't run, when the sale wasn't tested, or when anything was flagged. That also means a no for some large tokens, such as CAKE, which the check doesn't test with a sale. Keep your own list for those.
 
-There is a limit of about six new checks an hour per IP address. For one token by hand, use the [web page](https://strawberryking.synology.me/check?src=bnb). A program that needs more can [pay $0.005 per check](https://strawberryking.synology.me/v1/token-check/preview) in USDC over x402, also without an account.
+There is a limit of about six new checks an hour per IP address. For one token by hand, use the [web page](https://strawberryking.synology.me/check?src=bnb).
 
 ## 4. What these tests don't tell you
 
