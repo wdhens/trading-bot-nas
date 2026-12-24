@@ -18,7 +18,7 @@ h1{font-size:1.6rem}label{display:block;margin:.6rem 0 .1rem;font-weight:600}
 small{display:block;color:#555;font-weight:400}input{width:100%;padding:.4rem;font-size:1rem;box-sizing:border-box}
 button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 #out{background:#f3f6f4;border-radius:8px;padding:1rem;margin-top:1rem;display:none}
-.note{font-size:.9rem;color:#444}table{border-collapse:collapse}td,th{padding:.2rem .7rem;border-bottom:1px solid #ccc;text-align:left}
+.note{font-size:.9rem;color:#444}table{border-collapse:collapse}td,th{padding:.2rem .4rem;border-bottom:1px solid #ccc;text-align:left}
 </style>
 </head>
 <body>
@@ -94,10 +94,10 @@ document.getElementById('go').onclick=function(){
   var lo=calc(Object.assign({},p,{buy:p.buy-.03,days:Math.max(0,p.days-60)}));
   var hi=calc(Object.assign({},p,{buy:p.buy+.03,days:p.days+60}));
   var o=document.getElementById('out');o.style.display='block';
-  o.innerHTML='<h2>Uitkomst (schatting)</h2><table>'+
+  o.innerHTML='<h2>Uitkomst (schatting)</h2><div style="overflow-x:auto"><table>'+
    '<tr><th></th><th>Laag</th><th>Basis</th><th>Hoog</th></tr>'+
    '<tr><td>Waarde batterij per jaar</td><td>'+eur(lo.val)+'</td><td><b>'+eur(b.val)+'</b></td><td>'+eur(hi.val)+'</td></tr>'+
-   '<tr><td>Terugverdientijd</td><td>'+pay(p.price,lo.val)+'</td><td><b>'+pay(p.price,b.val)+'</b></td><td>'+pay(p.price,hi.val)+'</td></tr></table>'+
+   '<tr><td>Terugverdientijd</td><td>'+pay(p.price,lo.val)+'</td><td><b>'+pay(p.price,b.val)+'</b></td><td>'+pay(p.price,hi.val)+'</td></tr></table></div>'+
    '<p>Elke kWh die je zelf gebruikt in plaats van teruglevert is ongeveer <b>€'+b.self.toFixed(2).replace('.',',')+'</b> waard.'+
    (p.on?' Je teruglever&shy;kosten zijn nu ongeveer '+eur(b.fee)+' per jaar; een batterij kan je naar een lagere staffel brengen.':'')+'</p>'+
    '<h3>Wat zou dit antwoord veranderen?</h3><ul><li>Je werkelijke teruglevering en aantal zonnige dagen (meet het, gok het niet).</li>'+
