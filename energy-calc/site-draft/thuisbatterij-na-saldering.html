@@ -19,7 +19,7 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 </head>
 <body>
 <h1>Thuisbatterij na saldering: loont het?</h1>
-<p>Vanaf 1 januari 2027 wordt teruggeleverde stroom niet meer weggestreept tegen je verbruik. Dit rekent uit wat een thuisbatterij nog oplevert. Vul wat je weet in; de standaardwaarden zijn gokjes.</p>
+<p>Vanaf 1 januari 2027 wordt teruggeleverde stroom niet meer weggestreept tegen je verbruik. Dit rekent uit wat een thuisbatterij nog oplevert. Vul wat je weet in; de standaardwaarden zijn voorbeeldwaarden, geen meting.</p>
 <form id="f" onsubmit="return false">
 <label>Stroom die je per jaar afneemt (kWh)<small>Jaarverbruik van je energienota of meter</small><input id="imp" type="number" value="4000"></label>
 <label>Stroom die je per jaar teruglevert (kWh)<small>Teruglevering van je energienota of meter</small><input id="exp" type="number" value="3500"></label>
@@ -39,8 +39,15 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <ul class="note">
 <li>Saldering stopt per 1 januari 2027; tot 2030 geldt een wettelijke ondergrens van 50% van de kale leveringsprijs voor teruglevering (<a href="https://www.rijksoverheid.nl/onderwerpen/energie-thuis/salderingsregeling">Rijksoverheid</a>, gecontroleerd 9 dec 2026).</li>
 <li>Leveranciers mogen alleen daadwerkelijk gemaakte kosten als terugleverkosten rekenen; de ACM houdt toezicht. Het bedrag per leverancier moet je zelf invullen.</li>
-<li>Het kabinet wil dubbele belasting op thuisbatterijen vanaf 2027 voorkomen, maar leveranciers hoeven dit niet toe te passen; vraag het na (<a href="https://www.rijksoverheid.nl/actueel/nieuws/2026/12/07/dubbele-belasting-thuisbatterijen-te-voorkomen-vanaf-2027">bron</a>).</li>
+<li>Dubbele energiebelasting: het kabinet maakte op 7 december 2026 bekend dat leveranciers dit vanaf 1 januari 2027 kunnen voorkomen. Ze hoeven niet; wie de meetgegevens op orde heeft kan direct starten, anderen later (<a href="https://www.rijksoverheid.nl/actueel/nieuws/2026/12/07/dubbele-belasting-thuisbatterijen-te-voorkomen-vanaf-2027">Rijksoverheid</a>).</li>
 <li>Dit is een schatting en geen financieel advies. Er wordt gerekend met jaargemiddelden; er is geen seizoensopslag en geen slijtagekosten meegenomen. Er verlaat geen data je browser.</li>
+</ul>
+<h2>Dubbele energiebelasting: wat scheelt het en wat vraag je je leverancier?</h2>
+<ul class="note">
+<li>Wie alleen eigen zonnestroom opslaat, betaalt volgens een berekening van 29 september 2026 circa 5 euro per jaar of minder extra. Wie dagelijks 3 tot 5 kWh netstroom opslaat om terug te verkopen, circa 117 tot 200 euro per jaar (<a href="https://www.welingelichtekringen.nl/samenleving/bang-voor-dubbele-belasting-op-je-thuisbatterij-voor-de-meeste-huishoudens-gaat-het-om-eur5-per-jaar-of-minder">Welingelichte Kringen</a>; uitgangspunt energiebelasting 2026, deels bedragen van batterijleveranciers).</li>
+<li>Welke leveranciers meedoen is op 24 december 2026 nog niet bekend: <a href="https://www.keuze.nl/nieuws/dubbele-energiebelasting-thuisbatterij-verdwijnt-leverancier-bepaalt">Keuze</a> (gelezen 23 dec) en <a href="https://selectra.nl/energie/nieuws/thuisbatterij-dubbele-belasting-2027-vraag-je-leverancier">Selectra</a> (17 dec) noemen geen lijst. Zonneplan juicht de methode toe (<a href="https://solarmagazine.nl/nieuws-zonne-energie/i45528/dubbele-energiebelasting-op-thuisbatterij-verdwijnt-tegelijk-met-salderingsregeling-maar-alleen-als-energieleverancier-meewerkt">Solar Magazine</a>, 7 dec), maar dat is geen toezegging voor alle klanten.</li>
+<li>Vraag je leverancier schriftelijk: (1) Past u de correctie toe, en per welke datum? (2) Welke meetgegevens of apparaten heeft u nodig? (3) Blijft de correctie behouden als ik later overstap?</li>
+<li>Ter vergelijking rekent <a href="https://www.keuze.nl/energie/terugverdientijd-thuisbatterij">Keuze</a> met aannames voor 2027 (5 kWh, 4.500 euro, 3.000 kWh verbruik) op 16,9 jaar terugverdientijd. Jouw uitkomst hangt af van je eigen cijfers; vul ze hierboven in.</li>
 </ul>
 <script>
 var TIERS=[[5,0],[1000,.13],[2000,.41],[3000,.69],[4000,.95],[5000,1.23],[1e12,1.51]];
