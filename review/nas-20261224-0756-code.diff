@@ -1,12 +1,12 @@
-Binary files p2115/deploy/__pycache__/book_recorder.cpython-313.pyc and reh2/deploy/__pycache__/book_recorder.cpython-313.pyc differ
-Binary files p2115/deploy/__pycache__/fund_watch.cpython-313.pyc and reh2/deploy/__pycache__/fund_watch.cpython-313.pyc differ
-Binary files p2115/deploy/__pycache__/nas_tick.cpython-313.pyc and reh2/deploy/__pycache__/nas_tick.cpython-313.pyc differ
-Binary files p2115/deploy/__pycache__/nas_watch.cpython-313.pyc and reh2/deploy/__pycache__/nas_watch.cpython-313.pyc differ
-Binary files p2115/deploy/__pycache__/render_worker.cpython-313.pyc and reh2/deploy/__pycache__/render_worker.cpython-313.pyc differ
-diff -ruN p2115/deploy/fund_watch.py reh2/deploy/fund_watch.py
+Binary files p2115/deploy/__pycache__/book_recorder.cpython-313.pyc and reh3/deploy/__pycache__/book_recorder.cpython-313.pyc differ
+Binary files p2115/deploy/__pycache__/fund_watch.cpython-313.pyc and reh3/deploy/__pycache__/fund_watch.cpython-313.pyc differ
+Binary files p2115/deploy/__pycache__/nas_tick.cpython-313.pyc and reh3/deploy/__pycache__/nas_tick.cpython-313.pyc differ
+Binary files p2115/deploy/__pycache__/nas_watch.cpython-313.pyc and reh3/deploy/__pycache__/nas_watch.cpython-313.pyc differ
+Binary files p2115/deploy/__pycache__/render_worker.cpython-313.pyc and reh3/deploy/__pycache__/render_worker.cpython-313.pyc differ
+diff -ruN p2115/deploy/fund_watch.py reh3/deploy/fund_watch.py
 --- p2115/deploy/fund_watch.py	1970-01-01 00:00:00.000000000 +0000
-+++ reh2/deploy/fund_watch.py	2026-12-24 07:52:30.000000000 +0000
-@@ -0,0 +1,94 @@
++++ reh3/deploy/fund_watch.py	2026-12-24 07:56:43.000000000 +0000
+@@ -0,0 +1,105 @@
 +"""Balance watch for unexpected withdrawals (added 2026-12-24).
 +
 +Lighter's account history (/accountTxs) has answered 403 since about 2026-11-21, so the engine's
@@ -48,13 +48,15 @@ diff -ruN p2115/deploy/fund_watch.py reh2/deploy/fund_watch.py
 +    for p in acct.get("positions") or []:
 +        if float(p.get("position") or 0):
 +            cash += float(p.get("allocated_margin") or 0) if int(p.get("margin_mode") or 0) == 1 else 0.0
++    usdc = sum(float(a.get("balance") or 0) for a in acct.get("assets") or [] if a.get("symbol") == "USDC")
++    cash += usdc                      # spot USDC is cash too: a withdrawal from it must show
 +    return {
 +        "t": now, "cash": round(cash, 6),
 +        "pos": {p["symbol"]: [p.get("sign"), p.get("position")] for p in acct.get("positions") or []
 +                if float(p.get("position") or 0)},
 +        "shares": {str(s["public_pool_index"]): int(s["shares_amount"]) for s in acct.get("shares") or []},
-+        "assets": {str(a.get("symbol")): a.get("balance") for a in acct.get("assets") or []
-+                   if float(a.get("balance") or 0)},
++        "assets": {str(a.get("symbol")): float(a.get("balance") or 0) for a in acct.get("assets") or []
++                   if a.get("symbol") != "USDC" and float(a.get("balance") or 0)},
 +        "unlocks": len(acct.get("pending_unlocks") or []),
 +    }
 +
@@ -63,8 +65,14 @@ diff -ruN p2115/deploy/fund_watch.py reh2/deploy/fund_watch.py
 +    """A message if cash fell with nothing of ours explaining it; None otherwise."""
 +    if not prev or cur["t"] - prev["t"] > MAX_AGE_S or cur["t"] < prev["t"]:
 +        return None
-+    if any(prev[k] != cur[k] for k in ("pos", "shares", "assets", "unlocks")):
++    if any(prev[k] != cur[k] for k in ("pos", "shares", "unlocks")):
 +        return None                   # something changed that we or the exchange explain: re-baseline
++    if prev["assets"] != cur["assets"]:
++        for sym, was in prev["assets"].items():          # a spot asset that shrank with nothing else changed
++            if cur["assets"].get(sym, 0.0) < 0.8 * was:
++                return (f"WITHDRAWAL SUSPECTED: spot balance of {sym} fell from {was:g} to "
++                        f"{cur['assets'].get(sym, 0.0):g} since the last run, with the same positions and pool shares")
++        return None
 +    drop = prev["cash"] - cur["cash"]
 +    if drop > max(MIN_DROP, REL_DROP * prev["cash"]):
 +        return (f"WITHDRAWAL SUSPECTED: account cash fell ${drop:.2f} (${prev['cash']:.2f} -> ${cur['cash']:.2f}) "
@@ -100,10 +108,13 @@ diff -ruN p2115/deploy/fund_watch.py reh2/deploy/fund_watch.py
 +            tmp.write_text(json.dumps(snap))
 +            tmp.replace(self.path)
 +        except Exception:
-+            pass
-diff -ruN p2115/deploy/nas_tick.py reh2/deploy/nas_tick.py
++            try:                        # no stale snapshot: a trade in between must not look like a withdrawal
++                self.path.unlink()
++            except OSError:
++                pass
+diff -ruN p2115/deploy/nas_tick.py reh3/deploy/nas_tick.py
 --- p2115/deploy/nas_tick.py	2026-11-23 21:08:06.000000000 +0000
-+++ reh2/deploy/nas_tick.py	2026-12-24 07:52:46.000000000 +0000
++++ reh3/deploy/nas_tick.py	2026-12-24 07:52:46.000000000 +0000
 @@ -273,9 +273,31 @@
  KEEP = ("POOL", "INDEX", "PASS", "FAIL", "LIVE", "KEY", "ALL CHECKS", "order check", "cycle OK", "!!", "Error", "error")
  
@@ -145,54 +156,38 @@ diff -ruN p2115/deploy/nas_tick.py reh2/deploy/nas_tick.py
      # research recorder, last and best effort: never before or instead of a trading step
      used = (dt.datetime.now(dt.timezone.utc) - now).total_seconds()
      if used < 120 and not os.environ.get("TB_NO_RECORDER"):
-Binary files p2115/risk/__pycache__/__init__.cpython-313.pyc and reh2/risk/__pycache__/__init__.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/alerts.cpython-313.pyc and reh2/risk/__pycache__/alerts.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/cli.cpython-313.pyc and reh2/risk/__pycache__/cli.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/config.cpython-313.pyc and reh2/risk/__pycache__/config.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/keys.cpython-313.pyc and reh2/risk/__pycache__/keys.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/manager.cpython-313.pyc and reh2/risk/__pycache__/manager.cpython-313.pyc differ
-Binary files p2115/risk/__pycache__/models.cpython-313.pyc and reh2/risk/__pycache__/models.cpython-313.pyc differ
-diff -ruN p2115/risk/cli.py reh2/risk/cli.py
---- p2115/risk/cli.py	2026-11-12 21:05:39.000000000 +0000
-+++ reh2/risk/cli.py	2026-12-24 07:52:46.000000000 +0000
-@@ -19,7 +19,10 @@
-     a = ap.parse_args(argv)
-     rm = RiskManager(state_dir=a.state_dir)
-     if a.cmd == "halt":
--        (rm.dir / "KILL").touch()
-+        # plain halt = stop NEW trades only (risk_state.json halted flag, read by the live runs).
-+        # The KILL file also makes the continuous engine loop flatten, so only --flatten writes it.
-+        if a.flatten:
-+            (rm.dir / "KILL").touch()
-         rm.halt(a.reason, kind="manual", flatten=a.flatten)
-     elif a.cmd == "resume":
-         if input("Type RESUME to re-enable trading: ").strip() != "RESUME":
-Binary files p2115/tests/__pycache__/test_alloc.cpython-313.pyc and reh2/tests/__pycache__/test_alloc.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh2/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh2/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh2/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_core.cpython-313.pyc and reh2/tests/__pycache__/test_core.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh2/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_failsafe.cpython-313.pyc and reh2/tests/__pycache__/test_failsafe.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh2/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_indexdip.cpython-313.pyc and reh2/tests/__pycache__/test_indexdip.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh2/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh2/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_memory.cpython-313.pyc and reh2/tests/__pycache__/test_memory.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh2/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh2/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_perf.cpython-313.pyc and reh2/tests/__pycache__/test_perf.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_pool_live.cpython-313.pyc and reh2/tests/__pycache__/test_pool_live.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_preflight.cpython-313.pyc and reh2/tests/__pycache__/test_preflight.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_render_worker.cpython-313.pyc and reh2/tests/__pycache__/test_render_worker.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_reserved.cpython-313.pyc and reh2/tests/__pycache__/test_reserved.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_risk.cpython-313.pyc and reh2/tests/__pycache__/test_risk.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_safety.cpython-313.pyc and reh2/tests/__pycache__/test_safety.cpython-313.pyc differ
-Binary files p2115/tests/__pycache__/test_server_gates.cpython-313.pyc and reh2/tests/__pycache__/test_server_gates.cpython-313.pyc differ
-diff -ruN p2115/tests/test_fund_watch.py reh2/tests/test_fund_watch.py
+Binary files p2115/risk/__pycache__/__init__.cpython-313.pyc and reh3/risk/__pycache__/__init__.cpython-313.pyc differ
+Binary files p2115/risk/__pycache__/alerts.cpython-313.pyc and reh3/risk/__pycache__/alerts.cpython-313.pyc differ
+Binary files p2115/risk/__pycache__/config.cpython-313.pyc and reh3/risk/__pycache__/config.cpython-313.pyc differ
+Binary files p2115/risk/__pycache__/keys.cpython-313.pyc and reh3/risk/__pycache__/keys.cpython-313.pyc differ
+Binary files p2115/risk/__pycache__/manager.cpython-313.pyc and reh3/risk/__pycache__/manager.cpython-313.pyc differ
+Binary files p2115/risk/__pycache__/models.cpython-313.pyc and reh3/risk/__pycache__/models.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_alloc.cpython-313.pyc and reh3/tests/__pycache__/test_alloc.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh3/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh3/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh3/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_core.cpython-313.pyc and reh3/tests/__pycache__/test_core.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh3/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_failsafe.cpython-313.pyc and reh3/tests/__pycache__/test_failsafe.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh3/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_indexdip.cpython-313.pyc and reh3/tests/__pycache__/test_indexdip.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh3/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh3/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_memory.cpython-313.pyc and reh3/tests/__pycache__/test_memory.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh3/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh3/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_perf.cpython-313.pyc and reh3/tests/__pycache__/test_perf.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_pool_live.cpython-313.pyc and reh3/tests/__pycache__/test_pool_live.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_preflight.cpython-313.pyc and reh3/tests/__pycache__/test_preflight.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_render_worker.cpython-313.pyc and reh3/tests/__pycache__/test_render_worker.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_reserved.cpython-313.pyc and reh3/tests/__pycache__/test_reserved.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_risk.cpython-313.pyc and reh3/tests/__pycache__/test_risk.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_safety.cpython-313.pyc and reh3/tests/__pycache__/test_safety.cpython-313.pyc differ
+Binary files p2115/tests/__pycache__/test_server_gates.cpython-313.pyc and reh3/tests/__pycache__/test_server_gates.cpython-313.pyc differ
+diff -ruN p2115/tests/test_fund_watch.py reh3/tests/test_fund_watch.py
 --- p2115/tests/test_fund_watch.py	1970-01-01 00:00:00.000000000 +0000
-+++ reh2/tests/test_fund_watch.py	2026-12-24 07:52:46.000000000 +0000
-@@ -0,0 +1,85 @@
++++ reh3/tests/test_fund_watch.py	2026-12-24 07:56:44.000000000 +0000
+@@ -0,0 +1,80 @@
 +import importlib.util
 +import json
 +import pathlib
@@ -234,6 +229,15 @@ diff -ruN p2115/tests/test_fund_watch.py reh2/tests/test_fund_watch.py
 +        c = acct(40.0); c["positions"][0]["position"] = "3.00"
 +        self.assertIsNone(fw.compare(a, fw.snapshot(c, 1600)))
 +
++    def test_spot_usdc_counts_as_cash_and_spot_asset_fall_is_reported(self):
++        usdc = lambda b: (("LIT", "0.0072"), ("USDC", b))
++        a = fw.snapshot(acct(40.0, assets=usdc("30")), 1000)
++        self.assertEqual(a["cash"], 40.0 + 17.2 + 30.0)
++        self.assertIn("WITHDRAWAL", fw.compare(a, fw.snapshot(acct(40.0, assets=usdc("0")), 1600)))
++        lit = fw.snapshot(acct(72.0, assets=(("LIT", "10"),)), 1000)
++        self.assertIn("LIT", fw.compare(lit, fw.snapshot(acct(72.0, assets=(("LIT", "2"),)), 1600)))
++        self.assertIsNone(fw.compare(lit, fw.snapshot(acct(72.0, assets=(("LIT", "12"),)), 1600)))
++
 +    def test_old_or_missing_snapshot_says_nothing(self):
 +        self.assertIsNone(fw.compare(None, fw.snapshot(acct(), 1)))
 +        self.assertIsNone(fw.compare(fw.snapshot(acct(72.0), 0), fw.snapshot(acct(10.0), 7 * 3600)))
@@ -254,33 +258,19 @@ diff -ruN p2115/tests/test_fund_watch.py reh2/tests/test_fund_watch.py
 +        broken = fw.Watch(d / "x.json", get=lambda u: 1 / 0)
 +        self.assertIsNone(broken.pre())
 +        broken.post()                            # must not raise
++        w.post()
++        self.assertTrue((d / "fw.json").exists())
++        w.get = lambda u: 1 / 0
++        w.post()                                 # a failed save removes the old snapshot
++        self.assertFalse((d / "fw.json").exists())
 +        self.assertFalse(list(d.glob("*.tmp")))
-+
-+
-+class HaltCli(unittest.TestCase):
-+    def test_plain_halt_does_not_write_kill_file(self):
-+        from risk import cli
-+        d = tempfile.mkdtemp()
-+        cli.main(["halt", "--state-dir", d, "--reason", "t"])
-+        s = json.loads((pathlib.Path(d) / "risk_state.json").read_text())
-+        self.assertTrue(s["halted"])
-+        self.assertFalse(s["flatten_requested"])
-+        self.assertFalse((pathlib.Path(d) / "KILL").exists())
-+
-+    def test_flatten_halt_writes_kill_file(self):
-+        from risk import cli
-+        d = tempfile.mkdtemp()
-+        cli.main(["halt", "--state-dir", d, "--flatten"])
-+        s = json.loads((pathlib.Path(d) / "risk_state.json").read_text())
-+        self.assertTrue(s["flatten_requested"])
-+        self.assertTrue((pathlib.Path(d) / "KILL").exists())
 +
 +
 +if __name__ == "__main__":
 +    unittest.main()
-diff -ruN p2115/docs/ALLOCATION.md reh2/docs/ALLOCATION.md
+diff -ruN p2115/docs/ALLOCATION.md reh3/docs/ALLOCATION.md
 --- p2115/docs/ALLOCATION.md	2026-11-23 18:28:50.000000000 +0000
-+++ reh2/docs/ALLOCATION.md	2026-12-21 21:16:02.000000000 +0000
++++ reh3/docs/ALLOCATION.md	2026-12-21 21:16:02.000000000 +0000
 @@ -6,7 +6,7 @@
  |---|---|---|---|
  | rsi_dip (10 large coins, daily 00:10 UTC) | live since 2026-11-19 | 20% of equity per coin, at most 60% invested (40% when stressed); smaller when the 40% emergency stop is far, so one stop costs at most 6% | unchanged; the allocation test (strategy-research/alloc/REPORT.md) found no better split at this balance |
