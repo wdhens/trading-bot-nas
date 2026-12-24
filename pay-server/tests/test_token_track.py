@@ -107,6 +107,48 @@ class TokenTrack(unittest.TestCase):
             finally:
                 m.chain_tested = orig
 
+    def test_each_buyer_is_watched_on_the_pool_that_was_named(self):
+        """Buyer 1 is on pool P. P is drained and Q is now the largest: buyer 2 is told Q and must be watched on Q."""
+        m.track_watch_target = lambda rec, data=None: {"contracts": [["token", rec.get("token")]], "liq": {"pool": self.main["pool"], "sides": []}}
+        liq = {"0xP": 1e5, "0xQ": 2e4}
+        m.track_probe = lambda c, target, have=None: {"liq": liq[target["liq"]["pool"]]}
+        pool = lambda tid: m.track_status(tid)[1]["monitoring"]["watched_pool"]
+        kinds = lambda tid: [a["kind"] for a in m.track_status(tid)[1]["alerts"]]
+
+        def buy(name):
+            self.main = dict(self.main, pool=name)
+            paid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))
+            self.assertEqual(paid["watched_pool"]["address"], name)
+            return paid["tracking"]["id"]
+        one = buy("0xP")
+        before = m._load_json(m.TRACK_PATH)["tokens"]["bnb:" + T]["watch"]
+        two, three = buy("0xQ"), buy("0xQ")
+        self.assertEqual([pool(x) for x in (one, two, three)], ["0xP", "0xQ", "0xQ"])
+        db = m._load_json(m.TRACK_PATH)
+        self.assertEqual((db["tokens"]["bnb:" + T]["watch"], len(db["tokens"])), (before, 2))
+        self.assertEqual(m.track_status(two)[1]["tracked_by"], 2)
+        liq["0xQ"] = 10.0
+        m.track_alert_once(int(time.time()) + 1000)
+        self.assertEqual([kinds(x) for x in (one, two, three)], [[], ["liquidity_drop"], ["liquidity_drop"]])
+        # also when nobody read the first record for hours, buyer 1 keeps P
+        liq["0xQ"] = 2e4
+        db = m._load_json(m.TRACK_PATH)
+        db["tokens"]["bnb:" + T]["probed"] = 0
+        m._save_json(m.TRACK_PATH, db)
+        four = buy("0xQ")
+        self.assertEqual((pool(one), pool(four)), ("0xP", "0xQ"))
+
+    def test_record_of_an_expired_buyer_is_used_again_with_the_new_pool(self):
+        m.track_watch_target = lambda rec, data=None: {"contracts": [], "liq": {"pool": self.main["pool"], "sides": []}}
+        tid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
+        db = m._load_json(m.TRACK_PATH)
+        db["subs"][m._track_hash(tid)]["exp"] = int(time.time()) - 5
+        m._save_json(m.TRACK_PATH, db)
+        self.main = dict(self.main, pool="0xQ")
+        two = m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))["tracking"]["id"]
+        self.assertEqual(m.track_status(two)[1]["monitoring"]["watched_pool"], "0xQ")
+        self.assertEqual(len(m._load_json(m.TRACK_PATH)["tokens"]), 1)
+
     def test_main_pool_is_the_deepest_one_and_no_trade_is_simulated(self):
         pools = [{"venue": "PancakeSwap v3", "quote": "weth", "pool": "0x" + "3" * 40, "quote_usd": 9000.0},
                  {"venue": "PancakeSwap v2", "quote": "usdc", "pool": "0x" + "2" * 40, "quote_usd": 100.0}]

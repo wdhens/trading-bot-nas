@@ -14784,6 +14784,20 @@ def track_main_pool(chain: str, token: str) -> Optional[Dict[str, Any]]:
             "depth_usd": round(2 * pools[0]["quote_usd"], 2)} if pools else None
 
 
+def track_watched(watch: Optional[Dict[str, Any]]) -> str:
+    return str((((watch or {}).get("target") or {}).get("liq") or {}).get("pool") or "").lower()
+
+
+def track_record_key(db: Dict[str, Any], item: Dict[str, Any], watch: Dict[str, Any], now: int) -> str:
+    """The shared record this sale belongs to. Buyers share one only when it watches the pool this buyer was told about:
+    another pool gets its own record, so an earlier buyer's watch never changes and a later one is never told the wrong pool."""
+    key = _track_key(item)
+    rec = (db.get("tokens") or {}).get(key)
+    if not rec or key not in _track_active_keys(db, now) or track_watched(rec.get("watch")) == track_watched(watch):
+        return key
+    return key + "@" + track_watched(watch)
+
+
 def build_track_preview(params: Dict[str, str]) -> Dict[str, Any]:
     """Built BEFORE payment: proves we can read the token or pool and that there is room. Nothing is stored here."""
     name = params.get("pool") or params.get("token")
@@ -14817,7 +14831,7 @@ def build_track_preview(params: Dict[str, str]) -> Dict[str, Any]:
         db = _load_json_strict(TRACK_PATH)
         _save_json(TRACK_PATH, db)  # proves the store is writable before anyone pays
         active = _track_active_keys(db, now)
-    if _track_key(item) not in active and len(active) >= TRACK_MAX_TOKENS:
+    if track_record_key(db, item, watch, now) not in active and len(active) >= TRACK_MAX_TOKENS:
         raise TrackRefused("Tracking capacity is full right now ({} tokens and pools). Not charged; try again in a few days."
                            .format(TRACK_MAX_TOKENS), 503)
     covers = track_watch_covers(watch)
@@ -14833,15 +14847,16 @@ def build_track_preview(params: Dict[str, str]) -> Dict[str, Any]:
 def track_after_paid(params: Dict[str, str], settlement: Optional[Dict[str, Any]], data: Dict[str, Any]) -> Dict[str, Any]:
     now = int(time.time())
     item = data["query"]
-    key = _track_key(item)
     tid = "trk_" + secrets.token_urlsafe(18)
     exp = now + TRACK_DAYS * 86400
     wallet = str((settlement or {}).get("payer") or "")[:80]
     with _TRACK_LOCK:
         db = _load_json_strict(TRACK_PATH)
+        key = track_record_key(db, item, data["first_watch"], now)
         db.setdefault("tokens", {}).setdefault(key, dict(item, snaps=[], changes=[], last_run=0, created=now))
         rec = db["tokens"][key]
-        if not rec.get("watch") or now - rec.get("probed", 0) > 2 * 3600:  # new, or nobody was watching for a while
+        if (not rec.get("watch") or now - rec.get("probed", 0) > 2 * 3600       # new, or nobody was watching for a while
+                or track_watched(rec["watch"]) != track_watched(data["first_watch"])):     # left by a buyer whose 30 days are over
             rec["watch"], rec["probed"] = data["first_watch"], now
         db.setdefault("subs", {})[_track_hash(tid)] = {"key": key, "wallet": wallet, "start": now, "exp": exp, "plain": True}
         _save_json(TRACK_PATH, db)
