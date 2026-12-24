@@ -1,6 +1,6 @@
 {
   "name": "elizaos-plugin-agent-data-desk",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "elizaOS plugin that checks a token for red flags before a trade. Pays per call with x402, first answers free.",
   "license": "MIT",
   "type": "module",

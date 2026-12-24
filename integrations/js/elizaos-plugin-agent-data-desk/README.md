@@ -3,6 +3,17 @@
 An elizaOS plugin that checks a token for red flags before a trade, and shows what its owner can still do to it.
 You pay per call, and the first answers are free. Needs elizaOS 2.
 
+## Try it free first
+
+- **In a browser:** paste a token address into the [free token check](https://strawberryking.synology.me/check?src=a). It
+  covers Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
+- **In an MCP client:** add `https://strawberryking.synology.me/mcp` and use the free tool `check_token_or_pool`.
+
+The answer names the red flags it found, such as an owner who can pause or upgrade the contract, or thin liquidity. It is
+read from the blockchain. No red flags doesn't mean that a token is safe.
+
+## Install
+
 ```
 npm install elizaos-plugin-agent-data-desk
 ```
