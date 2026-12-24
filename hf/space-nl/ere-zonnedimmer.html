@@ -7,9 +7,9 @@
 <b>Voorwaarden volgens Rijksoverheid:</b> je laadt je eigen elektrische auto op je eigen laadpaal; de laadpaal heeft een ingebouwde kWh-meter (MID-meter); je meldt je aan bij een inboekdienstverlener (lijst bij de Nederlandse Emissieautoriteit).<br>
 <b>Hoeveel?</b> Gemiddeld ongeveer € 0,10 per kWh, schommelt met vraag en aanbod, vóór kosten van de tussenpersoon.</div>
 <h3>Rekenhulp</h3>
-<label>kWh per jaar thuis geladen <input id="kwh" type="number" value="3000" min="0"></label>
-<label>€ per kWh (Rijksoverheid: gemiddeld 0,10) <input id="eur" type="number" value="0.10" step="0.01" min="0"></label>
-<label>Kosten tussenpersoon (%) <input id="fee" type="number" value="20" min="0" max="100"></label>
+<label>kWh per jaar thuis geladen <input id="kwh" type="text" inputmode="decimal" value="3000"></label>
+<label>€ per kWh (Rijksoverheid: gemiddeld 0,10) <input id="eur" type="text" inputmode="decimal" value="0,10"></label>
+<label>Kosten tussenpersoon (%) <input id="fee" type="text" inputmode="decimal" value="20"></label>
 <p id="res" class="ok"></p>
 <p class="small">De tussenpersoon rekent een eigen vergoeding; die staat niet op de Rijksoverheid-pagina, dus het percentage is jouw invoer. Voorbeeld van Rijksoverheid: 3.000 kWh per jaar geeft ongeveer € 300 vóór kosten.</p>
 <p><b>Check:</b> <label style="display:inline">Heb je een eigen elektrische auto?</label> <select id="car"><option value="y">ja</option><option value="n">nee</option></select> <label style="display:inline">Meter in de laadpaal (MID)?</label> <select id="mid"><option value="y">ja</option><option value="n">nee / weet niet</option></select></p>
@@ -17,7 +17,7 @@
 <h2>2. Zonnedimmer (Enexis)</h2>
 <div class="card">Enexis betaalt ongeveer 55.000 huishoudens met zonnepanelen <b>25 cent per kWh die niet wordt opgewekt</b> terwijl hun installatie op zonnige pieken tijdelijk wordt gedimd. Je kunt je niet zelf aanmelden: huishoudens worden uitgenodigd, op basis van waar hun woning op het net is aangesloten (delen van Groningen, Drenthe, Overijssel, Noord-Brabant en Limburg). Dimmen gebeurt alleen met toestemming van de eigenaar. Voorbeeld uit het nieuws: tien panelen twee uur beperken levert ongeveer € 1 tot € 2 op. Enexis zegt zelf dat dit &ldquo;waarschijnlijk geen grote jaarlijkse inkomsten&rdquo; oplevert. In de eerdere, kleinere proef meldde ongeveer 5% van de uitgenodigden zich aan.</div>
 <h3>Rekenhulp</h3>
-<label>Gedimde kWh per jaar (schatting) <input id="dk" type="number" value="40" min="0"></label>
+<label>Gedimde kWh per jaar (schatting) <input id="dk" type="text" inputmode="decimal" value="40"></label>
 <p id="dres" class="ok"></p>
 <h2>Bronnen (geraadpleegd 24 december 2026)</h2>
 <ul class="small"><li><a href="https://www.rijksoverheid.nl/onderwerpen/energie-thuis/vraag-en-antwoord/kan-ik-geld-verdienen-met-mijn-eigen-laadpaal">Rijksoverheid: kan ik geld verdienen met mijn eigen laadpaal?</a> (pagina laatst gewijzigd 22 december 2026)</li><li><a href="https://nltimes.nl/2026/06/05/power-company-pay-thousands-households-dim-solar-panels-summer-heat">NL Times, 5 juni 2026: Enexis betaalt huishoudens om zonnepanelen te dimmen</a> (nieuwsbericht, geen officiële Enexis-pagina)</li></ul>
@@ -29,9 +29,11 @@ var r="";try{r=new URL(document.referrer).hostname}catch(e){}
 var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
 var p=document.documentElement.getAttribute("data-try");if(p)ping(p+c);})();
 </script><script>
-function f(){var k=+document.getElementById("kwh").value||0,e=+document.getElementById("eur").value||0,p=+document.getElementById("fee").value||0,g=k*e,n=g*(1-p/100);
-document.getElementById("res").textContent="Ongeveer € "+g.toFixed(0)+" per jaar vóór kosten, € "+n.toFixed(0)+" na "+p+"% kosten.";
-var d=(+document.getElementById("dk").value||0)*0.25;document.getElementById("dres").textContent="Bij "+(+document.getElementById("dk").value||0)+" gedimde kWh: € "+d.toFixed(2)+" per jaar (alleen als je wordt uitgenodigd).";
+function N(id){var v=String(document.getElementById(id).value).trim();v=(v.indexOf(",")>-1||/^\d{1,3}(\.\d{3})+$/.test(v))?v.replace(/\./g,"").replace(",","."):v;return parseFloat(v)||0}
+function D(x,d){return x.toLocaleString("nl-NL",{minimumFractionDigits:d,maximumFractionDigits:d})}
+function f(){var k=N("kwh"),e=N("eur"),p=N("fee"),g=k*e,n=g*(1-p/100);
+document.getElementById("res").textContent="Ongeveer € "+D(g,0)+" per jaar vóór kosten, € "+D(n,0)+" na "+p+"% kosten.";
+var d=(N("dk"))*0.25;document.getElementById("dres").textContent="Bij "+(N("dk"))+" gedimde kWh: € "+D(d,2)+" per jaar (alleen als je wordt uitgenodigd).";
 var c=document.getElementById("car").value,m=document.getElementById("mid").value;
 document.getElementById("chk").textContent=c!="y"?"Rijksoverheid: de regeling is voor wie de eigen elektrische auto op de eigen laadpaal oplaadt.":m!="y"?"Zonder MID-meter in de laadpaal komt de laadpaal niet in aanmerking; vraag je leverancier of de paal er een heeft.":"Je voldoet aan de twee voorwaarden uit de Rijksoverheid-uitleg; kies nu een inboekdienstverlener.";}
 document.querySelectorAll("input,select").forEach(function(x){x.oninput=x.onchange=f});f();</script></body></html>

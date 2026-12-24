@@ -2,11 +2,11 @@
 <nav><a href="index.html">Ideeënbord</a><a href="ere-zonnedimmer.html">ERE &amp; Zonnedimmer</a><a href="zzp-uurtarief.html">ZZP uurtarief &amp; btw</a><a href="huurverhoging.html">Huurverhoging 2027</a><a href="https://agentdatadesk-thuisbatterij-na-saldering.static.hf.space/">Thuisbatterij na saldering</a></nav>
 <h1>ZZP uurtarief en btw: wat moet ik rekenen?</h1>
 <p class="small">Gecontroleerd tegen officiële bronnen op 24 december 2026. Voorbeeldberekening, geen advies. Inkomstenbelasting, heffingskortingen en Zvw zitten er niet in.</p>
-<label>Gewenste winst per jaar vóór inkomstenbelasting (€) <input id="w" type="number" value="45000" min="0"></label>
-<label>Zakelijke kosten per jaar (€, excl. btw) <input id="k" type="number" value="6000" min="0"></label>
-<label>Weken werk per jaar (na vakantie en feestdagen) <input id="wk" type="number" value="44" min="1" max="52"></label>
-<label>Uren per week <input id="u" type="number" value="40" min="1" max="80"></label>
-<label>Percentage declarabel (rest is acquisitie, administratie) <input id="d" type="number" value="65" min="1" max="100"></label>
+<label>Gewenste winst per jaar vóór inkomstenbelasting (€) <input id="w" type="text" inputmode="decimal" value="45000"></label>
+<label>Zakelijke kosten per jaar (€, excl. btw) <input id="k" type="text" inputmode="decimal" value="6000"></label>
+<label>Weken werk per jaar (na vakantie en feestdagen) <input id="wk" type="text" inputmode="decimal" value="44"></label>
+<label>Uren per week <input id="u" type="text" inputmode="decimal" value="40"></label>
+<label>Percentage declarabel (rest is acquisitie, administratie) <input id="d" type="text" inputmode="decimal" value="65"></label>
 <label>Btw-tarief op je diensten <select id="t"><option value="21">21%</option><option value="9">9%</option><option value="0">0%</option></select></label>
 <div class="card" id="out"></div>
 <h2>Regels die hierin zitten</h2>
@@ -24,11 +24,13 @@ var r="";try{r=new URL(document.referrer).hostname}catch(e){}
 var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
 var p=document.documentElement.getAttribute("data-try");if(p)ping(p+c);})();
 </script><script>
-function g(i){return +document.getElementById(i).value||0}
+function N(id){var v=String(document.getElementById(id).value).trim();v=(v.indexOf(",")>-1||/^\d{1,3}(\.\d{3})+$/.test(v))?v.replace(/\./g,"").replace(",","."):v;return parseFloat(v)||0}
+function D(x,d){return x.toLocaleString("nl-NL",{minimumFractionDigits:d,maximumFractionDigits:d})}
+function g(i){return N(i)}
 function f(){var w=g("w"),k=g("k"),wk=g("wk"),u=g("u"),d=g("d")/100,t=g("t")/100,h=wk*u*d,om=w+k,r=h?om/h:0,hours=wk*u;
 var zz=hours>=1225?1200:0,after=Math.max(0,w-zz),mkb=after*0.127,tx=Math.max(0,after-mkb);
-var s="<b>Declarabele uren per jaar:</b> "+h.toFixed(0)+"<br><b>Omzet nodig (excl. btw):</b> € "+om.toFixed(0)+"<br><b>Uurtarief excl. btw:</b> € "+r.toFixed(2)+"<br><b>Uurtarief op de factuur incl. btw ("+(t*100)+"%):</b> € "+(r*(1+t)).toFixed(2)+"<br>";
-s+="<br><b>Belastbare winst na ondernemersaftrek en 12,7% MKB-vrijstelling (indicatie):</b> € "+tx.toFixed(0)+(zz?"":" (urencriterium niet gehaald: geen zelfstandigenaftrek)");
+var s="<b>Declarabele uren per jaar:</b> "+D(h,0)+"<br><b>Omzet nodig (excl. btw):</b> € "+D(om,0)+"<br><b>Uurtarief excl. btw:</b> € "+D(r,2)+"<br><b>Uurtarief op de factuur incl. btw ("+(t*100)+"%):</b> € "+D(r*(1+t),2)+"<br>";
+s+="<br><b>Belastbare winst na ondernemersaftrek en 12,7% MKB-vrijstelling (indicatie):</b> € "+D(tx,0)+(zz?"":" (urencriterium niet gehaald: geen zelfstandigenaftrek)");
 if(om<=20000)s+="<br><b class='ok'>Je omzet blijft onder € 20.000: de KOR kan voor je gelden (geen btw rekenen).</b>";
 document.getElementById("out").innerHTML=s;}
 document.querySelectorAll("input,select").forEach(function(x){x.oninput=x.onchange=f});f();</script></body></html>
