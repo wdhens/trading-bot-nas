@@ -98,7 +98,7 @@ ENERGY_FILES = {
     "rules.py": "ee74efebe308e09ec12d1cf7e76d684745e90e849bf5acbcfeebf30ad5d9fa3b",
     "site-draft/demo.html": "9b992e2add7b46b49b0e63aa04d29a5bded7c1c70d573b2a45258a9a32f59e8c",
     "site-draft/llms.txt": "954b619ddb36429999e138e714b207641b9a54dc2b84884a98d07dc3ec34c36a",
-    "site-draft/thuisbatterij-na-saldering.html": "64cfaf76886139c2a359fed68543a2625f210037213f7c47c5895fdaaf91dc99",
+    "site-draft/thuisbatterij-na-saldering.html": "3ba2741c2a56abd282baa5d240290e2109bbecff8445fcf75e06691b5b8412ee",
 }
 ENERGY_DIR = os.path.join(D, "energy-calc")
 # 3.71.0: cross-market opportunity engine, imported by the pay server from ./cross_market_engine (sha256-pinned).
