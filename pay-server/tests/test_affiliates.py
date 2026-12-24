@@ -1,4 +1,4 @@
-import importlib.util, json, os, sys, tempfile, unittest
+import hashlib, importlib.util, json, os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 def load(rows):
@@ -24,9 +24,24 @@ class T(unittest.TestCase):
         self.assertIn("#ad", b); self.assertIn('rel="sponsored nofollow noopener"', b)
         self.assertIn("&amp;d=2", b); self.assertNotIn("javascript", b); self.assertNotIn("onx", b); self.assertIn("T &lt;b&gt;", b)
         self.assertEqual(m.affiliate_block("stroomprijs", "en"), "")
-        self.assertIn("risky", m.affiliate_block("stablecoins", "en"))
+        self.assertEqual(m.affiliate_block("stablecoins", "en"), "")                    # no paid link to a financial product
         out = m.with_affiliates("<main>p</main></body>", "stroomprijs", "nl")
         self.assertLess(out.index("affiliates"), out.index("</main>"))
+
+    def test_no_exchange_link_in_the_file_or_from_an_old_copy(self):
+        root = os.path.join(HERE, "..", "..")
+        path = os.path.join(root, "energy-calc", "affiliates.json")
+        raw = open(path, "rb").read()
+        self.assertNotRegex(raw.decode().lower(), "bitvavo|lighter|\"risk\"")
+        rel = json.load(open(os.path.join(HERE, "..", "latest.json")))["version"]
+        self.assertIn(hashlib.sha256(raw).hexdigest(), open(os.path.join(HERE, "..", "releases", rel, "pay_tick.py")).read())   # else the NAS keeps the old copy
+        old = json.loads(raw) + [{"id": i, "lang": l, "url": "https://e.example/?referral=1", "pages": ["stablecoins", "stroomprijs"], "risk": True, "text": "XCH"}
+                                 for i, l in (("a", "en"), ("b", "nl"))]
+        m = load(old)
+        self.assertEqual(m.affiliate_block("stablecoins", "en"), "")
+        nl = m.affiliate_block("stroomprijs", "nl")
+        self.assertNotIn("XCH", nl)
+        self.assertIn("vandebron.nl", nl)
 
 if __name__ == "__main__":
     unittest.main()

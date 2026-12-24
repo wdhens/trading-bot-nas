@@ -27,6 +27,10 @@ def load():
 
 
 m = load()
+# Tests never read the live list of chains (24 Dec 2026: closing BNB Chain there broke tests on unchanged code). Here BNB Chain and Sui are open;
+# what happens while BNB Chain is closed, or the list cannot be read, is tested in test_spare_dollars.py.
+m.CHAIN_STATUS_URL = ""
+m._CHAIN_STATUS["chains"] = {"bnb": True, "sui": True}
 m.MICA_EMT_URL = "file://" + os.path.join(HERE, "fixtures", "esma_emtwp_2026-12-14.csv")
 
 

@@ -89,7 +89,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.129.0"
+VERSION = "3.129.1"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -4714,7 +4714,8 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
             if sim_sale_fine(sim):
                 contract = _dim("elevated", "the code has owner switches ({}), but our test sale worked and the owner powers we could try did not block it".format(listed))
             elif (sim or {}).get("tested"):
-                contract = _dim("critical", "owner-controlled trading switches ({}) and a test trade that went wrong or cost too much".format(listed))
+                contract = _dim("critical", "{} ({}) and {}".format("owner-controlled trading switches" if "active_owner" in flags else "trading switches in the code",
+                                                                    listed, sim_what_went_wrong(sim)))
             else:                                # the switches alone gave a wrong AVOID on tokens that many people sell every day
                 contract = _dim("elevated", "the code has owner switches ({}) and we could not run a test sale".format(listed))
         elif hp:
@@ -4941,6 +4942,8 @@ SIM_ELSEWHERE_PCT = 0.02                        # a contract that took part in t
 EARLIER_TRAP_DAYS = 30                          # that long a failed test sale still counts when no pool is left to test again
 SIM_SIZE_USD = 1000.0                          # second, larger purchase: shows what the size of the market does to the price
 SIM_MIN_POOL_USD = 250.0                       # quote-token side of the pool
+SIM_SWITCH_COST = 15.0                          # percent: with owner switches in the code, a test trade that costs this much is critical
+SIM_SPARE_PCT = 1                               # percent of the dollars kept back: their price moves between two steps of a test
 SIM_TAX_ELEVATED, SIM_TAX_CRITICAL = 10.0, 50.0   # percent; assumptions, like the other verdict thresholds
 SIM_SMALLER_SALES = (0.99, 0.5, 0.1, 0.01)      # tried in this order when selling the whole purchase is refused
 SIM_BUYERS, SIM_BUYERS_MIN = 40, 5               # earlier buyers who try to sell; below 5 of them we draw no conclusion
@@ -5147,7 +5150,7 @@ class TradeSim:
         if p["quote"] == "usdc":
             fund = self.buy_block(p, 1, eth_in)
             fund["calls"] = fund["calls"][:3] + [self.call(self.at["usdc"], "70a08231" + _addr_arg(self.wallet))]
-            usdc = _sim_uint(self.run([fund])[0]["calls"][3])
+            usdc = _sim_uint(self.run([fund])[0]["calls"][3]) * (100 - SIM_SPARE_PCT) // 100
             if not usdc:
                 return None
         calls = self.run([self.buy_block(p, usdc, eth_in)])[0]["calls"]
@@ -5161,7 +5164,7 @@ class TradeSim:
         return {"calls": [read, self.call(self.token, "095ea7b3" + _addr_arg(router) + _sim_u(SIM_UINT_MAX)), sell, read]}
 
     def round_trip(self, p: Dict[str, Any], amount: int, usdc_in: int, owner_calls: Optional[List[Dict[str, str]]] = None,
-                   delayed: bool = False) -> Dict[str, Any]:
+                   delayed: bool = False, again: int = 0) -> Dict[str, Any]:
         """Buy, optionally let the owner act, sell the whole balance."""
         blocks, at = [self.buy_block(p, usdc_in)], "latest"
         if owner_calls:
@@ -5174,8 +5177,12 @@ class TradeSim:
             blocks[-1]["blockOverrides"] = {"number": hex(n + 21), "time": hex(ts + 3602)}
         out = self.run(blocks, at)
         sell = out[-1]["calls"]
-        got = _sim_uint(sell[3]) - _sim_uint(sell[0])
-        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount > 0,
+        got, have = _sim_uint(sell[3]) - _sim_uint(sell[0]), _sim_uint(out[0]["calls"][-1])
+        if amount > have >= 0.9 * amount > 900 and again < 2:      # the price moved: sell what this purchase brought in, not what an earlier one did
+            n = have * 999 // 1000               # a hair less, for the next run buys at yet another price
+            r = self.round_trip(p, n, usdc_in, owner_calls, delayed, again + 1)
+            return dict(r, got=int(r["got"] * amount / n))
+        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sold": amount, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount > 0,
                 "owner_ok": all(_sim_ok(c) for c in out[1]["calls"]) if owner_calls else None}
 
     def owner_test(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str, code_at: str) -> Dict[str, Any]:
@@ -5187,6 +5194,9 @@ class TradeSim:
             try:
                 r = self.round_trip(p, amount, usdc_in, [self.call(self.token, sel + args(self.wallet), frm=owner)])
             except Exception:  # noqa: BLE001
+                tried.append({"action": label, "result": "could not run"})
+                continue
+            if not r["bought"]:                  # nothing was bought, so a sale that fails says nothing about the owner
                 tried.append({"action": label, "result": "could not run"})
                 continue
             res = ("refused" if not r["owner_ok"] else "sale blocked" if not r["ok"]
@@ -5210,7 +5220,7 @@ class TradeSim:
 
         def left(calls: List[Dict[str, str]]) -> Optional[float]:
             r = self.round_trip(p, amount, usdc_in, calls)
-            return None if not r["owner_ok"] else round(100 * r["got"] / normal, 1) if r["ok"] else 0.0
+            return None if not r["owner_ok"] or not r["bought"] else round(100 * r["got"] / normal, 1) if r["ok"] else 0.0
         if v[0] and v[1] / v[0] >= 0.005:
             router = b[SIM_ROUTER_KEY[p["venue"]]]
             out["your_sale_after_owner_sells_pct"] = left([
@@ -5733,7 +5743,7 @@ class V4Sim(TradeSim):
         out: Dict[str, Any] = {"owner_token_share_pct": round(100 * v[1] / v[0], 2) if v[0] else None}
         if v[0] and v[1] / v[0] >= 0.005:
             r = self.round_trip(p, amount, usdc_in, self.approvals(self.token, owner) + [self.swap(p, self.token, p["qaddr"], v[1], who=owner)])
-            out["your_sale_after_owner_sells_pct"] = None if not r["owner_ok"] else round(100 * r["got"] / normal, 1) if r["ok"] else 0.0
+            out["your_sale_after_owner_sells_pct"] = None if not r["owner_ok"] or not r["bought"] else round(100 * r["got"] / normal, 1) if r["ok"] else 0.0
         return out
 
     def size_test(self, p: Dict[str, Any], small_in: int, small_out: int) -> Optional[Dict[str, Any]]:
@@ -5890,7 +5900,9 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
         if in_v4:
             usdc_in = s.quote_in(p, s.size / 1e18 * (s.eth_usd or 0.0))
         elif p["quote"] == "usdc" and not usdc_in:
-            usdc_in = s.fund_usd()
+            # The wallet buys its dollars again in every step. If their price moved a hair, it was a fraction of a cent short, the
+            # purchase failed and the token got the blame (24 Dec 2026: TCAI and ORX on BNB Chain).
+            usdc_in = s.fund_usd() * (100 - SIM_SPARE_PCT) // 100
             if not usdc_in:
                 raise RuntimeError("the simulated wallet could not get {}".format(s.label("usdc")))
         calls = s.run([s.buy_block(p, usdc_in)])[0]["calls"]
@@ -5965,7 +5977,7 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
             return out
         return {k: out[k] for k in ("size", "method", "venue", "pool", "quote", "pool_quote_usd")} | {"tested": False, "why": why}
     arrived = _sim_moved(r["sell"], s.token, to=p["pool"])
-    out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / amount)), 2) if arrived else None
+    out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / r["sold"])), 2) if arrived else None
     out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / spent), 2)
     try:
         out["size_test"] = s.size_test(p, spent, bought)
@@ -6379,11 +6391,26 @@ def sim_trading_dim(sim: Dict[str, Any]) -> Dict[str, Any]:
     return _dim("low", "bought and sold in simulation {}: {}".format(where, cost))
 
 
+def sim_what_went_wrong(sim: Optional[Dict[str, Any]]) -> str:
+    """The finding behind a critical contract, in the words of what we measured."""
+    s = sim or {}
+    own = s.get("owner_test") or {}
+    if s.get("buy_ok") and s.get("sell_ok") is False:
+        return "our test sale was refused"
+    if own.get("can_trap_buyers"):
+        return "in our simulation the owner could stop or tax your sale ({})".format(", ".join(own.get("how") or []))
+    if s.get("sell_ok") and (s.get("round_trip_loss_pct") or 0.0) >= SIM_SWITCH_COST:
+        return "a test purchase and sale that cost {:.0f}% together".format(s["round_trip_loss_pct"])
+    if s.get("largest_sale_that_worked_pct"):
+        return "our whole test purchase could not be sold at once, a sale of {}% of it went through".format(s["largest_sale_that_worked_pct"])
+    return "a test trade that went wrong or cost too much"
+
+
 def sim_sale_fine(sim: Optional[Dict[str, Any]]) -> bool:
     """Our test sale worked at normal cost, and no owner action we tried stopped or taxed it."""
     s = sim or {}
     worst = max(s.get("buy_tax_pct") or 0.0, s.get("sell_tax_pct") or 0.0, s.get("round_trip_loss_pct") or 0.0)
-    return bool(s.get("tested") and s.get("buy_ok") and s.get("sell_ok") and not s.get("largest_sale_that_worked_pct") and worst < SIM_TAX_ELEVATED
+    return bool(s.get("tested") and s.get("buy_ok") and s.get("sell_ok") and not s.get("largest_sale_that_worked_pct") and worst < SIM_SWITCH_COST
                 and not (s.get("owner_test") or {}).get("can_trap_buyers"))
 
 
@@ -6866,13 +6893,14 @@ def verdict_price(params: Dict[str, str]) -> str:
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
-CHECK_TESTED_CHAINS = ("bnb", "sui")
+CHECK_TESTED_CHAINS = ("sui",)                  # used while the live list below cannot be read. BNB Chain: only the list opens it (24 Dec 2026)
 # 3.119.0: a random sample shows false alarms, not missed traps, because it hardly holds any. So a new chain also has to recognise at
 # least 90% of 20 or more tokens that are known traps (tools/chain_traps.py). Results of 2026-12-22: BNB Chain 20 of 22, Sui 40 of 40.
 # TON 9 of 30, so closed. On Solana and Tron we did not find 20 traps that still trade, so nothing is proven there and they stay closed.
 # The older chains took the same test: Ethereum 26 of 31 on a fresh set, so closed. Base caught 18 of 37 before earlier buyers were asked to
 # sell; for the repaired check we found no 20 fresh traps on Base or Arbitrum, so both are closed too.
 CHECK_NOT_PROVEN = {
+    "bnb": "On 24 December 2026 we found a fault in our test trade on BNB Chain. The paid check there stays closed until the repair has proven itself.",
     "base": "On Base our sale test missed many known traps in an earlier version. The repaired one is not proven yet, so a clean result says little here.",
     "ethereum": "On Ethereum our sale test missed more known traps than we allow ourselves, so a clean result says little here.",
     "arbitrum": "On Arbitrum we found too few known traps to prove that we catch them.",
@@ -15955,8 +15983,8 @@ def _partners_pending() -> List[Dict[str, Any]]:
 # 3.88.0: disclosed affiliate/referral links. Entries live in energy-calc/affiliates.json (sha256-pinned); an entry with an
 # empty url is dormant and renders nothing. Every rendered link is labelled as advertisement and rel=sponsored.
 AFFILIATE_LABEL = {"nl": "Advertentie (affiliate link, #ad)", "en": "Advertisement (affiliate link, #ad)"}
-AFFILIATE_RISK = {"nl": "Crypto is risicovol: je kunt je inleg verliezen. Geen beleggingsadvies.",
-                  "en": "Crypto is risky: you can lose your money. Not investment advice."}
+# 24 Dec 2026: never a paid link to an exchange or another financial product (EU rules on incentives). An entry marked "risk" is not shown,
+# also while the NAS still holds an older copy of the file.
 
 
 def _affiliates_load() -> List[Dict[str, Any]]:
@@ -15975,11 +16003,10 @@ def affiliate_block(page: str, lang: str) -> str:
         url = str(r.get("url", ""))
         if not url.startswith("https://") or any(c in url for c in " \"'<>") or page not in r.get("pages", []):
             continue
-        if r.get("lang", "en") != lang:
+        if r.get("lang", "en") != lang or r.get("risk"):
             continue
-        items.append('<li><a href="{}" rel="sponsored nofollow noopener" target="_blank">{}</a>{}</li>'.format(
-            _h.escape(url, quote=True), _h.escape(str(r.get("text", ""))[:300]),
-            " <small>" + AFFILIATE_RISK.get(lang, AFFILIATE_RISK["en"]) + "</small>" if r.get("risk") else ""))
+        items.append('<li><a href="{}" rel="sponsored nofollow noopener" target="_blank">{}</a></li>'.format(
+            _h.escape(url, quote=True), _h.escape(str(r.get("text", ""))[:300])))
     if not items:
         return ""
     return '<aside class="affiliates" style="margin:1.2rem 0;font-size:.9rem"><b>{}</b><ul>{}</ul></aside>'.format(
@@ -18512,7 +18539,7 @@ def llms_txt() -> str:
         "",
         "- Opening call of a crypto trading-agent loop: /v1/regime (decision label, confidence, evidence; ?coin=ETH).",
         "- Before a leveraged trade: /v1/regime?coin=BTC and /v1/lighter-funding?coin=BTC.",
-        "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now BNB Chain and Sui, elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
+        "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now " + sold_chain_names() + ", elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
         "dimension: /v1/token-verdict ($0.02). Before providing liquidity: /v1/pool-verdict?pool=ETH-USDC ($0.05)." +
         (" Free short grade: MCP tool check_token_or_pool, or the page {}/check.".format(PUBLIC_BASE_URL) if CHECKER_ENABLED else ""),
         "- Cheapest hours to run a load in Europe: /v1/eu-energy?zone=NL (hourly slots ahead), /v1/nl-energy-cost.",
