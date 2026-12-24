@@ -1,4 +1,6 @@
-# nl-income-tax-2026 (npm)
+# nl-income-tax-2026 (npm package, not published)
+
+Status: npm refused this name (spam filter), so this is NOT on npm. Use the PyPI package `nl-income-tax-2026`.
 
 Exact figures from the Dutch income tax act (Wet inkomstenbelasting 2001, law version 2026-02-21, tax year 2026), each with its article number. Made for people and AI agents that need the number from the law text, not a number remembered by a model. No dependencies, no network calls. ES module, Node 18+. Also on PyPI.
 
