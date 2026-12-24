@@ -42,27 +42,5 @@
     ],
     "text": "Tibber: dynamisch contract met uitnodigingskorting. Via deze link krijg je korting en wij een vergoeding.",
     "payout": "referral bonus, needs owner to be a customer"
-  },
-  {
-    "id": "bitvavo",
-    "lang": "nl",
-    "url": "https://bitvavo.com/invite?a=4E028EBF42",
-    "pages": [
-      "stablecoins"
-    ],
-    "risk": true,
-    "text": "Bitvavo: Nederlandse cryptobeurs onder MiCA-vergunning. Via deze link verdienen wij een deel van de handelskosten.",
-    "payout": "15% of fees, credited to Bitvavo account (EUR), needs owner's Bitvavo account"
-  },
-  {
-    "id": "lighter",
-    "lang": "en",
-    "url": "https://app.lighter.xyz/?referral=768928BJ",
-    "pages": [
-      "stablecoins"
-    ],
-    "risk": true,
-    "text": "Lighter: decentralised perpetuals exchange (not for US persons). New accounts get a 10% fee discount via this link, and we earn a share of fees.",
-    "payout": "20% of referred fees, settled in LIT every Monday to owner's Lighter account 768928 (code 768928BJ)"
   }
 ]
