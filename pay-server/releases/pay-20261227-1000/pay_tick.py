@@ -64,7 +64,7 @@ HOME = os.path.join(D, "home_sender.py")
 # Shadow run of a home energy optimiser (person-approved 2026-12-09): READ-ONLY GETs on P1, Zendure and Quatt,
 # one CSV row per hour in home-sender/shadow.csv with what it WOULD do. Never writes to a device.
 SHADOW_URL = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/home-sender/shadow.py"
-SHADOW_SHA256 = "73b59a6945d8f3fbe296615bc29908ff5253f278e428a71e4122b66267ae5e0c"
+SHADOW_SHA256 = "5ac77ce4e93f7a657b1106bbb2a58b55280bd5e728b5ca2a17a01b55af03e686"
 SHADOW = os.path.join(D, "home_shadow.py")
 # Telegram alert bot (person: "you decide", 2026-12-17): long-running process, started here when TELEGRAM_BOT_TOKEN is set in the
 # DSM task. Subscriptions are paid in Telegram Stars. State in ./telegram-bot/. Script pinned by sha256.

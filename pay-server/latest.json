@@ -7,7 +7,7 @@
     },
     "pay_tick.py": {
       "url": "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/pay-server/releases/pay-20261227-1000/pay_tick.py",
-      "sha256": "678fb4efba31fcaf4d74fd304ab674596fcc8a053d0d9feaf74649587c11d93d"
+      "sha256": "bf536467843ca6b41bc39a0b3cd334adecfbf4ebde33756317ebf3f5a9d3c715"
     }
   }
 }
