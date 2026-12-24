@@ -15,8 +15,8 @@ class T(unittest.TestCase):
     def test_base_first_and_extras(self):
         a = m.payment_required_v2.__globals__["extra_accepts_v2"](FEED)
         nets = [x["network"] for x in a]
-        self.assertEqual(nets, ["eip155:137", "eip155:42161", "eip155:43114", m.SOLANA_NET])
-        self.assertEqual(a[-1]["extra"]["feePayer"], "FEEPAYER")
+        self.assertEqual(nets, ["eip155:137", "eip155:42161", "eip155:43114", m.SOLANA_NET, m.BSC_NET, m.BSC_NET])
+        self.assertEqual(a[3]["extra"]["feePayer"], "FEEPAYER")
         self.assertEqual(m.accepts_v2(FEED)["network"], "eip155:8453")
 
     def test_solana_skipped_without_fee_payer(self):

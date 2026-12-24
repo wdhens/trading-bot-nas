@@ -19,7 +19,7 @@ BASE = "https://strawberryking.synology.me"
 # pay server. Test: the wallet's public x402scan page (/buyer/<address>) shows it paid 50+ different sellers.
 # A NEW wallet is never assumed to be a tester: with >= CHECK_MIN calls it is listed as "check".
 KNOWN_VERIFIERS = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3",
-                   "0xc9c7...1670", "0x7722...5e4a", "0x3ed9...430e", "0x5b7a...7a3f", "0x6585...f704", "0x54e1...f4e0"}
+                   "0xc9c7...1670", "0x7722...5e4a", "0x3ed9...430e", "0x5b7a...7a3f", "0x6585...f704", "0x54e1...f4e0", "0xf2c9...0f4b"}
 OWN_WALLETS = {"0xef15...266b"}
 CHECK_MIN = 3
 
