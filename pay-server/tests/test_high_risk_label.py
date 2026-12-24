@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -72,15 +73,13 @@ class HighRiskLabel(unittest.TestCase):
 
     def test_tracking_answers_never_carry_the_old_code_and_the_file_keeps_it(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "TRACK_PATH", os.path.join(d, "track.json")):
-            data = dict(verdict(), dimensions={"contract": {"level": "critical"}})
-            with mock.patch.object(m, "_track_build", lambda rec: data), mock.patch.object(m, "track_new_watch", lambda *a: {}), \
-                    mock.patch.object(m, "track_watch_covers", lambda w: []):
-                preview = m.build_track_preview({"token": A, "chain": "base"})
+            watch = {"target": {"liq": {"pool": "0xp"}}, "fields": {"liq": 9000.0}}
+            with mock.patch.object(m, "track_main_pool", lambda c, t: {"venue": "PancakeSwap v2"}), mock.patch.object(m, "track_new_watch", lambda *a: watch):
+                preview = m.build_track_preview({"token": A, "chain": "bnb"})
                 paid = m.track_after_paid({}, {"payer": "0x1"}, preview)
-            stored = m._load_json_strict(m.TRACK_PATH)
+            stored, now = m._load_json_strict(m.TRACK_PATH), int(time.time())
+            del next(iter(stored["subs"].values()))["plain"]                 # sold before 3.130.0, so with a daily finding
             rec = next(iter(stored["tokens"].values()))
-            self.assertEqual(rec["snaps"][-1]["decision"], "AVOID")
-            now = rec["snaps"][-1]["ts"]
             rec["snaps"].append({"ts": now, "decision": "AVOID", "dims": {}, "factors": [], "rules": 1})          # as 3.124.0 stored it
             rec["changes"].append({"ts": now, "decision": ["CAUTION", "AVOID"], "dimensions": {}})
             m._save_json(m.TRACK_PATH, stored)

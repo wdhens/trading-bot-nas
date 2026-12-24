@@ -10,7 +10,7 @@ os.environ.setdefault("PUBLIC_BASE_URL", "https://example.test")
 from test_pay_server import m  # noqa: E402
 
 T = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
-P = {"token": T, "chain": "base"}
+P = {"token": T, "chain": "bnb"}
 
 
 def verdict(decision="NO_MATERIAL_RED_FLAGS_DETECTED", contract="low", flags=()):
@@ -25,7 +25,9 @@ class TokenTrack(unittest.TestCase):
         self.cur = verdict()
         m.build_verdict_token = lambda chain, token: self.cur
         self.probe = {"token.impl": "0x" + "a" * 40, "token.owner": "0x" + "b" * 40, "token.paused": False, "token.supply": 1000, "liq": 1e5}
-        self.saved = {k: getattr(m, k) for k in ("track_probe", "track_watch_target", "_track_post", "TRACK_CONFIRM_SEC", "build_verdict_pool")}
+        self.saved = {k: getattr(m, k) for k in ("track_probe", "track_watch_target", "_track_post", "TRACK_CONFIRM_SEC", "build_verdict_pool", "track_main_pool")}
+        self.main = {"pool": "0xp", "quote": "WBNB", "venue": "PancakeSwap v2", "depth_usd": 1e5}
+        m.track_main_pool = lambda chain, token: self.main
         m.track_probe = lambda chain, target, have=None: {k: v for k, v in self.probe.items() if have is None or k in have}
         m.track_watch_target = lambda rec, data=None: {"contracts": [["token", rec.get("token")]], "liq": {"pool": "0xp", "sides": []}}
         m.TRACK_CONFIRM_SEC = 0
@@ -39,12 +41,83 @@ class TokenTrack(unittest.TestCase):
         for k, v in self.saved.items():
             setattr(m, k, v)
 
-    def test_unreadable_refused_before_payment(self):
-        for bad in (verdict("INSUFFICIENT_DATA"), verdict("AVOID", flags=["no_contract_code"])):
-            self.cur = bad
-            with self.assertRaises(m.TrackRefused) as c:
-                m.build_track_preview(P)
-            self.assertEqual(c.exception.http_status, 422)
+    def old_sale(self, p=P, payer="0x1"):
+        """A tracking as releases before 3.130.0 stored it: with a daily finding."""
+        tid = m.track_after_paid(p, {"payer": payer}, m.build_track_preview(p))["tracking"]["id"]
+        db = m._load_json_strict(m.TRACK_PATH)
+        sub, now = db["subs"][m._track_hash(tid)], int(time.time())
+        del sub["plain"]
+        rec = db["tokens"][sub["key"]]
+        if not rec["snaps"]:
+            rec.update(snaps=[m.track_snap(m._track_build(rec), now)], last_run=now)
+        m._save_json(m.TRACK_PATH, db)
+        return tid
+
+    def refused(self, p=P):
+        with self.assertRaises(m.TrackRefused) as c:
+            m.build_track_preview(p)
+        self.assertEqual(c.exception.http_status, 422)
+        self.assertIn("Not charged", str(c.exception))
+        return str(c.exception)
+
+    def test_unreadable_or_small_pool_refused_before_payment(self):
+        self.probe["liq"] = 4999.0
+        self.assertIn("$4,999", self.refused())
+        self.probe["liq"] = None
+        self.assertIn("could not be read", self.refused())
+        self.probe["liq"], self.main = 1e5, None
+        self.assertIn("no pool", self.refused())
+
+        def down(*a):
+            raise RuntimeError("node down")
+        m.track_main_pool = down
+        self.assertIn("could not be read", self.refused())
+        self.assertFalse(m._load_json(m.TRACK_PATH).get("tokens"))
+
+    def test_sale_never_uses_the_token_check(self):
+        """3.130.0: no finding and no simulated trade, in the offer, the paid answer or the status."""
+        def check(*a, **k):
+            raise AssertionError("the token check was used")
+        orig = m.build_trade_sim, m._verdict_inputs
+        m.build_verdict_token = m.build_verdict_pool = m.build_trade_sim = m._verdict_inputs = check
+        try:
+            for p in (P, {"pool": "ETH-USDC", "chain": "base"}):
+                pv = m.build_track_preview(p)
+                paid = m.track_after_paid(p, {"payer": "0x1"}, pv)
+                self.assertEqual(m.track_run_once(int(time.time()) + 90000), 0)
+                code, st = m.track_status(paid["tracking"]["id"])
+                self.assertEqual((code, st["active"], st["liquidity_usd_at_last_check"]), (200, True, 100000))
+                self.assertNotIn("first_watch", paid)
+                offer = {k: m.FEEDS_BY_PATH["/v1/%s-track" % ("pool" if "pool" in p else "token")][k] for k in ("title", "description", "example")}
+                for x in (pv, paid, st, offer):
+                    self.assertNotRegex(json.dumps(x).lower(), r"finding|verdict|red_flag|confidence|simulat|honeypot|safe to|daily")
+        finally:
+            m.build_trade_sim, m._verdict_inputs = orig
+
+    def test_tokens_on_bnb_only_also_while_the_check_is_closed(self):
+        validate = m.FEEDS_BY_PATH["/v1/token-track"]["validate"]
+        for listed in (True, False):
+            orig, m.chain_tested = m.chain_tested, lambda chain: listed
+            try:
+                self.assertEqual(validate({"token": [T], "chain": ["bnb"]}), ({"token": T, "chain": "bnb"}, ""))
+                for q in ({"token": [T]}, {"token": [T], "chain": ["ethereum"]}, {"token": [m.SUI_USDC], "chain": ["sui"]}):
+                    p, why = validate(q)
+                    self.assertIsNone(p)
+                    self.assertTrue(why.startswith(m.NOT_SOLD))
+            finally:
+                m.chain_tested = orig
+
+    def test_main_pool_is_the_deepest_one_and_no_trade_is_simulated(self):
+        pools = [{"venue": "PancakeSwap v3", "quote": "weth", "pool": "0x" + "3" * 40, "quote_usd": 9000.0},
+                 {"venue": "PancakeSwap v2", "quote": "usdc", "pool": "0x" + "2" * 40, "quote_usd": 100.0}]
+        orig, m.TradeSim.pools = m.TradeSim.pools, lambda s: pools
+        try:
+            self.assertEqual(self.saved["track_main_pool"]("bnb", T),
+                             {"pool": "0x" + "3" * 40, "quote": "WBNB", "venue": "PancakeSwap v3", "depth_usd": 18000.0})
+            pools.clear()
+            self.assertIsNone(self.saved["track_main_pool"]("bnb", T))
+        finally:
+            m.TradeSim.pools = orig
 
     def test_capacity_full_refused_503_but_tracked_token_ok(self):
         m.TRACK_MAX_TOKENS = 1
@@ -52,14 +125,13 @@ class TokenTrack(unittest.TestCase):
             m.track_after_paid(P, {"payer": "0xabc"}, m.build_track_preview(P))
             m.build_track_preview(P)  # same token: still allowed
             with self.assertRaises(m.TrackRefused) as c:
-                m.build_track_preview({"token": "0x" + "1" * 40, "chain": "base"})
+                m.build_track_preview({"token": "0x" + "1" * 40, "chain": "bnb"})
             self.assertEqual(c.exception.http_status, 503)
         finally:
             m.TRACK_MAX_TOKENS = 50
 
-    def test_paid_flow_status_and_changes(self):
-        out = m.track_after_paid(P, {"payer": "0xabc"}, m.build_track_preview(P))
-        tid = out["tracking"]["id"]
+    def test_older_sale_keeps_its_daily_finding(self):
+        tid = self.old_sale()
         self.assertTrue(tid.startswith("trk_"))
         code, st = m.track_status(tid)
         self.assertEqual((code, st["active"], st["snapshot_count"]), (200, True, 1))
@@ -74,21 +146,22 @@ class TokenTrack(unittest.TestCase):
 
     def test_not_run_before_interval_and_stops_after_expiry(self):
         import time
-        m.track_after_paid(P, {"payer": "0xabc"}, m.build_track_preview(P))
+        self.old_sale()
         self.assertEqual(m.track_run_once(now=int(time.time()) + 3600), 0)
         self.assertEqual(m.track_run_once(now=int(time.time()) + (m.TRACK_DAYS + 1) * 86400), 0)
 
     def test_shared_record_and_demand_count(self):
-        a = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
-        m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))
+        a = self.old_sale()
+        b = m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))["tracking"]["id"]
         self.assertEqual(m.track_status(a)[1]["tracked_by"], 2)
         self.assertEqual(m.track_status(a)[1]["snapshot_count"], 1)  # second buyer does not double the record
+        self.assertNotIn("current", m.track_status(b)[1])              # the new buyer bought warnings, not the finding
 
     def test_unreadable_day_is_no_change_and_retried_hourly(self):
         import time
         now = int(time.time())
         self.cur = verdict(flags=["can_pause"])
-        tid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
+        tid = self.old_sale()
         self.cur = verdict("INSUFFICIENT_DATA", contract="unknown")
         self.assertEqual(m.track_run_once(now=now + 90000), 0)
         st = m.track_status(tid)[1]
@@ -102,8 +175,8 @@ class TokenTrack(unittest.TestCase):
     def test_expired_buyer_does_not_see_later_shared_snapshots(self):
         import json, time
         now = int(time.time())
-        tid = m.track_after_paid(P, {"payer": "0x1"}, m.build_track_preview(P))["tracking"]["id"]
-        m.track_after_paid(P, {"payer": "0x2"}, m.build_track_preview(P))
+        tid = self.old_sale()
+        self.old_sale(payer="0x2")
         db = json.load(open(m.TRACK_PATH))
         db["subs"][m._track_hash(tid)]["exp"] = now + 1000
         json.dump(db, open(m.TRACK_PATH, "w"))
@@ -184,7 +257,7 @@ class TokenTrack(unittest.TestCase):
         m.track_probe = lambda chain, target, have=None: {"liq": 9e4 if target["liq"]["pool"] == "0xq" else 100.0}
         now = int(time.time())
         self.assertEqual(m.track_alert_once(now + 1000), 0)
-        self.assertEqual(m._load_json(m.TRACK_PATH)["tokens"]["base:" + T]["watch"]["target"]["liq"]["pool"], "0xq")
+        self.assertEqual(m._load_json(m.TRACK_PATH)["tokens"]["bnb:" + T]["watch"]["target"]["liq"]["pool"], "0xq")
 
     def test_detect_rules(self):
         d = lambda old, new, hist=None: [(e["kind"], e["severity"]) for e in m.track_detect({"fields": old, "hist": hist or {}}, new, 100)]
@@ -220,19 +293,14 @@ class TokenTrack(unittest.TestCase):
         finally:
             m._rpc = orig
 
-    def test_pool_tracking_resolves_chain_and_daily_run(self):
-        pv = dict(verdict(), liquidity=None, pool_depth_usd=5e6, query={"pool": "ETH-USDC", "chain": "base"})
-        pv["answer"] = {"subject": "pool", "decision": "INSUFFICIENT_DATA", "confidence": .3}
-        pv["dimensions"] = {"contract": {"level": "low"}, "liquidity": {"level": "low"}, "economic": {"level": "unknown"}}
-        m.build_verdict_pool = lambda pool, chain="", rng=None: pv
+    def test_pool_tracking_takes_the_first_chain_with_enough_money(self):
         q = m._pool_track_validator({"pool": ["eth-usdc"]})[0]
-        tid = self.buy(q)["tracking"]["id"]
-        st = m.track_status(tid)[1]
-        self.assertEqual((st["pool"], st["chain"], st["current"]["liquidity_usd"]), ("ETH-USDC", "base", 5e6))
-        self.assertEqual(m.track_run_once(int(time.time()) + 90000), 1)
-        pv["dimensions"]["liquidity"] = {"level": "unknown"}
-        with self.assertRaises(m.TrackRefused):
-            m.build_track_preview(q)
+        good, seen = m.track_probe, []
+        m.track_probe = lambda c, t, have=None: seen.append(c) or dict(good(c, t, have), **({"liq": 10.0} if c == "base" else {}))
+        st = m.track_status(self.buy(q)["tracking"]["id"])[1]
+        self.assertEqual((st["pool"], st["chain"], seen), ("ETH-USDC", "ethereum", ["base", "ethereum"]))
+        m.track_probe = lambda c, t, have=None: {}
+        self.refused(q)
 
     def test_notify_delivery_retry_and_other_buyer_window(self):
         tid = self.buy()["tracking"]["id"]
@@ -300,7 +368,7 @@ class TokenTrack(unittest.TestCase):
             m.track_probe = lambda c, t, have=None: dict(good(c, t, have), **({"token.owner": None} if n or n.append(1) else {}))
             res = m.track_selftest_run()
             self.assertEqual((res["ok"], res["items"][0]["drill_missing"]), (False, ["owner_changed token.owner"]))
-            self.cur = verdict("INSUFFICIENT_DATA")
+            self.main = None
             self.assertEqual(m.track_selftest_run()["items"][0]["error"], "TrackRefused")
             v = m.track_selftest_view()
             self.assertEqual((v["status"], v["runs_ok"], v["runs"]), ("FAILED", 1, 3))
