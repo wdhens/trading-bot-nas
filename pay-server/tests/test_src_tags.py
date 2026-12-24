@@ -31,12 +31,12 @@ class SrcTags(unittest.TestCase):
 
     def test_caps(self):
         for i in range(60):
-            m.count_src("/check?src=s%d" % i, BROWSER)
+            m.count_src("/check?src=x%d" % i, BROWSER)
         self.assertEqual(len(m._SRC_HITS), 40)
         m._SRC_HITS.clear()
         for i in range(60):
-            m.count_src("/p%d?src=one" % i, BROWSER)
-        self.assertEqual(len(m._SRC_HITS["one"]), 40)
+            m.count_src("/p%d?src=x" % i, BROWSER)
+        self.assertEqual(len(m._SRC_HITS["x"]), 40)
 
 
 if __name__ == "__main__":

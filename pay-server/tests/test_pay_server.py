@@ -2215,8 +2215,11 @@ class LiveShapeTests(unittest.TestCase):
         z2 = m.eu_zone_refresh_one(fetch=boom, now=1796000100)
         self.assertNotEqual(z2, z)
         self.assertIn(z2, m._EU_ERRORS)
-        d = m.build_eu_energy()
+        with mock.patch.object(m.time, "time", lambda: 1796000100):
+            d = m.build_eu_energy()
         self.assertEqual(d["zones_loaded"], 1)
+        with self.assertRaises(RuntimeError):                    # 3.129.0: the same prices weeks later are not for sale
+            m.build_eu_energy()
 
 
 class PaymentsTests(unittest.TestCase):

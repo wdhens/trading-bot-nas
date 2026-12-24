@@ -935,6 +935,12 @@ def nl_energy_summary(elec_raw: List[Dict], gas_price: Optional[float], now_ts: 
 NL_EC_MAX_AGE_SEC = 3600
 
 
+def prices_until(unix: List[int], prices: List[Any]) -> int:
+    """End of the last slot that has a price (slots are 15 minutes or an hour)."""
+    t = sorted(int(u) for u, p in zip(unix or [], prices or []) if p is not None)
+    return t[-1] + (min(b - a for a, b in zip(t, t[1:])) if len(t) > 1 else 900) if t else 0
+
+
 def ec_hourly_rows(unix: List[int], prices: List[Any]) -> List[Dict]:
     """Energy-Charts 15-min (or hourly) EUR/MWh -> hourly EUR/kWh rows in the shape nl_energy_summary reads."""
     buckets: Dict[int, List[float]] = {}
@@ -960,7 +966,7 @@ def _nl_prices_ec(now_ts: int) -> List[Dict]:
             # 3.86.0: Energy-Charts outage (HTTP 503 on 2026-12-17). Day-ahead rows stay valid until their last hour,
             # so keep serving the cached ones while they still cover the present instead of a 502 on a paid call.
             u = c.get("unix") or []
-            if u and u[-1] + 3600 > now_ts:
+            if u and prices_until(u, c.get("price")) > now_ts and eu_license_ok(c.get("license", "")):
                 return ec_hourly_rows(c["unix"], c["price"])
             raise
         c = {"ts": now_ts, "unix": raw["unix_seconds"], "price": raw["price"],
@@ -1350,17 +1356,18 @@ EU_ZONES_PATH = os.path.join(DATA_DIR, "eu-zones.json")
 def eu_zones_save() -> None:
     """3.129.0: the last good prices survive a restart. Otherwise a source outage right after an update empties the power pages."""
     try:
-        _save_json(EU_ZONES_PATH, {z: c for z, c in dict(_EU_ZONES).items() if c.get("unix")})
+        _save_json(EU_ZONES_PATH, {z: c for z, c in dict(_EU_ZONES).items() if c.get("unix") and eu_license_ok(c.get("license", ""))})
     except Exception as exc:  # noqa: BLE001 - memory still holds them
         print("power prices not stored: {}".format(str(exc)[:120]))
 
 
 def eu_zones_load(now: Optional[float] = None) -> None:
-    """Only prices that still cover the present. An old "ts" makes the normal refresh fetch them again."""
+    """Only prices that still cover the present, with an open licence. An old "ts" makes the normal refresh fetch them again."""
     now = now or time.time()
     try:
         for z, c in _load_json(EU_ZONES_PATH).items():
-            if z not in _EU_ZONES and len(c["unix"]) == len(c["price"]) and c["unix"][-1] + 3600 > now and c["ts"] <= now:
+            if z not in _EU_ZONES and len(c["unix"]) == len(c["price"]) and prices_until(c["unix"], c["price"]) > now and c["ts"] <= now \
+                    and eu_license_ok(c.get("license", "")):
                 _EU_ZONES[z] = {"ts": c["ts"], "unix": c["unix"], "price": c["price"], "license": str(c.get("license") or "")}
     except Exception as exc:  # noqa: BLE001
         print("stored power prices not used: {}".format(str(exc)[:120]))
@@ -1419,11 +1426,11 @@ def build_eu_energy() -> Dict:
             continue
         if c.get("unix"):
             sm = zone_summary(c["unix"], c["price"], now_ts)
-            if sm:
+            if sm and sm["now_eur_kwh"] is not None:         # prices that have run out are not for sale
                 sm["fetched_utc"] = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(c["ts"]))
                 zones[z] = sm
     if not zones:
-        raise RuntimeError("EU prices are still loading after a restart; retry in a few minutes")
+        raise RuntimeError("no current EU prices: still loading after a restart, or the source is down; retry in a few minutes")
     now_rank = sorted([(v["now_eur_kwh"], k) for k, v in zones.items() if v["now_eur_kwh"] is not None])
     return {"feed": "eu_energy", "unit": "EUR per kWh, wholesale day-ahead, excl. taxes",
             "zones": zones, "zones_loaded": len(zones), "zones_total": len(EU_ZONES),
@@ -16429,7 +16436,7 @@ def ref_tag(raw_path: str) -> str:
     for key in ("ref", "src"):
         tag = (qs.get(key) or [""])[0].strip().lower()
         if _SRC_RE.match(tag):
-            return tag
+            return own_tag(tag)
     return ""
 
 
@@ -17768,6 +17775,14 @@ _FREE_HITS: Dict[str, int] = {}
 # ops/LINKS.json in the project files (x, news, hf, ha, gh, dev, forum, dir, skill, plugin).
 _SRC_HITS: Dict[str, Dict[str, list]] = {}
 _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
+# 3.129.0: anyone can type any text as a tag and /v1/stats is public, so only our own tags (ops/REF_TAGS.md) are kept as typed: one of these
+# words, or a word with a short number such as card-a1 or x-12. Everything else is counted as "other-tag". OWN_TAGS adds words.
+_OWN_TAG_WORDS = ("a b c d e x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
+_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$")
+
+
+def own_tag(tag: str) -> str:
+    return tag if _OWN_TAG_RE.match(tag) else "other-tag"
 
 
 def without_tags(raw_path: str) -> str:
@@ -17789,6 +17804,7 @@ def count_src(raw_path: str, user_agent) -> None:
         src = ((qs.get("src") or [""])[0]).strip().lower()
         if not _SRC_RE.match(src):
             return
+        src = own_tag(src)
         segs = urllib.parse.urlparse(raw_path).path.rstrip("/").split("/")
         route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
         bot = client_family(user_agent).startswith("bot:")

@@ -176,6 +176,39 @@ class Attribution(unittest.TestCase):
                 m.eu_zones_load(now)
                 self.assertEqual(m._EU_ZONES, {})
 
+    def test_power_prices_without_open_licence_or_run_out_are_never_sold(self):
+        now = 1_800_000_000
+        z = {"ts": now - 7200, "unix": [now - 2700 + 900 * i for i in range(4)], "price": [90.0, 80.0, 70.0, 60.0], "license": "CC BY 4.0"}    # until now + 900
+        down = mock.Mock(side_effect=OSError("HTTP Error 503"))
+        with mock.patch.object(m, "EU_ZONES_PATH", os.path.join(self.dir, "z.json")), mock.patch.object(m, "_http_get_json", down), \
+                mock.patch.dict(m._EU_ZONES, {"NL": dict(z, license="all rights reserved")}, clear=True):
+            with self.assertRaises(OSError):
+                m._nl_prices_ec(now)
+            m.eu_zones_save()
+            self.assertEqual(m._load_json(m.EU_ZONES_PATH), {})
+            m._save_json(m.EU_ZONES_PATH, {"NL": dict(z, license="all rights reserved"), "BE": z})
+            m._EU_ZONES.clear()
+            m.eu_zones_load(now)
+            self.assertEqual(list(m._EU_ZONES), ["BE"])
+            m._EU_ZONES.clear()
+            m.eu_zones_load(now + 901)                           # the last quarter of an hour is over
+            self.assertEqual(m._EU_ZONES, {})
+            m._EU_ZONES.update({"NL": z, "BE": z})
+            self.assertTrue(m._nl_prices_ec(now + 899))
+            with self.assertRaises(OSError):
+                m._nl_prices_ec(now + 901)
+            with mock.patch.object(m.time, "time", lambda: now + 899):
+                self.assertEqual(sorted(m.build_eu_energy()["zones"]), ["BE", "NL"])
+            with mock.patch.object(m.time, "time", lambda: now + 901), self.assertRaises(RuntimeError):
+                m.build_eu_energy()
+
+    def test_text_of_strangers_is_never_shown_as_a_tag(self):
+        with mock.patch.dict(m._SRC_HITS, {}, clear=True):
+            for i, tag in enumerate(("john-smith-0612345678", "card-a1", "x", "x-12", "a-john", "apple")):
+                self.get("/?src=" + tag, ip="1.0.1.%d" % (i + 1))
+            self.assertEqual(sorted(m._SRC_HITS), ["card-a1", "other-tag", "x", "x-12"])
+        self.assertEqual({k: v["visit"] for k, v in self.rows().items()}, {"other-tag": 3, "card-a1": 1, "x": 1, "x-12": 1})
+
     def test_bot_state_is_readable_while_the_bot_never_ran(self):
         with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(self.dir, "telegram-bot", "status.json")):
             with open(os.path.join(self.dir, "pay_state.json"), "w") as fh:
