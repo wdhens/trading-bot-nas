@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nl-income-tax-2026"
+version = "0.1.0"
+description = "Exact figures from the Dutch income tax act (Wet IB 2001, tax year 2026), with article numbers: a free sample of 40 parameters and the box 1 and box 2 bracket tables."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [{name = "Agent Data Desk"}]
+keywords = ["netherlands", "dutch", "tax", "income-tax", "belasting", "inkomstenbelasting", "wet-ib-2001", "legislation", "llm-grounding"]
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Natural Language :: Dutch", "Programming Language :: Python :: 3", "Topic :: Office/Business :: Financial"]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.urls]
+Data = "https://huggingface.co/datasets/agentdatadesk/nl-tax-2026"
+Questions = "https://huggingface.co/datasets/agentdatadesk/nl-tax-qa-2026"
+Source-of-law = "https://wetten.overheid.nl/BWBR0011353"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nl_income_tax_2026"]
