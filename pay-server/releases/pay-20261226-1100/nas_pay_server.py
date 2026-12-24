@@ -15950,8 +15950,8 @@ def _partners_pending() -> List[Dict[str, Any]]:
 # 3.88.0: disclosed affiliate/referral links. Entries live in energy-calc/affiliates.json (sha256-pinned); an entry with an
 # empty url is dormant and renders nothing. Every rendered link is labelled as advertisement and rel=sponsored.
 AFFILIATE_LABEL = {"nl": "Advertentie (affiliate link, #ad)", "en": "Advertisement (affiliate link, #ad)"}
-AFFILIATE_RISK = {"nl": "Crypto is risicovol: je kunt je inleg verliezen. Geen beleggingsadvies.",
-                  "en": "Crypto is risky: you can lose your money. Not investment advice."}
+# 24 Dec 2026: never a paid link to an exchange or another financial product (EU rules on incentives). An entry marked "risk" is not shown,
+# also while the NAS still holds an older copy of the file.
 
 
 def _affiliates_load() -> List[Dict[str, Any]]:
@@ -15970,11 +15970,10 @@ def affiliate_block(page: str, lang: str) -> str:
         url = str(r.get("url", ""))
         if not url.startswith("https://") or any(c in url for c in " \"'<>") or page not in r.get("pages", []):
             continue
-        if r.get("lang", "en") != lang:
+        if r.get("lang", "en") != lang or r.get("risk"):
             continue
-        items.append('<li><a href="{}" rel="sponsored nofollow noopener" target="_blank">{}</a>{}</li>'.format(
-            _h.escape(url, quote=True), _h.escape(str(r.get("text", ""))[:300]),
-            " <small>" + AFFILIATE_RISK.get(lang, AFFILIATE_RISK["en"]) + "</small>" if r.get("risk") else ""))
+        items.append('<li><a href="{}" rel="sponsored nofollow noopener" target="_blank">{}</a></li>'.format(
+            _h.escape(url, quote=True), _h.escape(str(r.get("text", ""))[:300])))
     if not items:
         return ""
     return '<aside class="affiliates" style="margin:1.2rem 0;font-size:.9rem"><b>{}</b><ul>{}</ul></aside>'.format(

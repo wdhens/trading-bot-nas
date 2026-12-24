@@ -76,7 +76,7 @@ TG = os.path.join(D, "tg_alert_bot.py")
 # posts, moves money or edits rules.json. Every file is pinned by sha256; ENERGY_RUN=0 turns it off.
 ENERGY_BASE = "https://raw.githubusercontent.com/wdhens/trading-bot-nas/main/energy-calc/"
 ENERGY_FILES = {
-    "affiliates.json": "69996211160e20c237420b7ab3d36949211b9dd8713ac3fec47093ec6111db1a",
+    "affiliates.json": "577a7c2ebf64c2e26253ab5ae316bad824b2a7375e4a561dadfd2a4177daaa4f",
     "automation/fulfil.py": "b22ce9c0765512b96745ac03b7728cc27101496d9b920049379c88167627d5fb",
     "automation/golden_tests.py": "88a09a7a5f34463989d4a8d1d10d573ee6ff1064c1b019436811ce2f4040d02a",
     "automation/partner_check.py": "e0ad5ccc34f25863b9e13d46d2fae97525e3555a60cb2118211d866349f84cf2",
