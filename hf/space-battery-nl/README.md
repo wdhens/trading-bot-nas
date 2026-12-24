@@ -6,5 +6,5 @@ colorTo: blue
 sdk: static
 pinned: false
 license: mit
-short_description: Rekenhulp thuisbatterij na saldering en leveranciersoverzicht
+short_description: Rekenhulp thuisbatterij na saldering en leveranciers
 ---
