@@ -6,7 +6,7 @@
    and opens or closes the paid report per chain. Rules, fixed on 2026-12-22:
      - an open chain closes when two samples in a row fail; a closed chain opens when two samples in a row pass
      - a chain also has to recognise its known traps (tools/chain_traps.py): failing closes it, and without a result it cannot open
-     - only chains in START_OPEN can open again. The trap set on disk was already used, so it can show that a check got worse, never
+     - only chains in START_OPEN can open again (BNB Chain is out since 24 Dec 2026). The trap set on disk was already used, so it can show that a check got worse, never
        that a repaired one is good: that takes a fresh set and a new release
      - a run without an answer (node down, nothing tested) changes nothing
 2. Scores candidate chains and writes CHAINS.md. Every row holds: what trades there per day (DefiLlama), whether a free node simulates a sale,
@@ -21,7 +21,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHAINS = {"base": 150, "ethereum": 150, "arbitrum": 120, "bnb": 200, "polygon": 120, "optimism": 100, "solana": 160, "tron": 100, "ton": 100, "sui": 120}
-START_OPEN = ("bnb", "sui")          # as in CHECK_TESTED_CHAINS; only used while there is no file yet
+START_OPEN = ("sui",)                 # BNB Chain closed on 24 Dec 2026 (fault in our test trade): opens again only by hand, after the repaired check passed
 PAYABLE = {"Base", "Polygon", "Arbitrum", "Avalanche", "Solana"}      # chains we take USDC on
 WORTH_USD_DAY = 25e6
 # free public nodes to try: chain name at DefiLlama -> address of the node
