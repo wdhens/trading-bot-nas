@@ -62,7 +62,7 @@
    "error": null
   },
   "bnb": {
-   "paid_report": true,
+   "paid_report": false,
    "checked": "2026-12-23",
    "runs": [
     true,
