@@ -5150,7 +5150,7 @@ class TradeSim:
             n = have * 999 // 1000               # a hair less, for the next run buys at yet another price
             r = self.round_trip(p, n, usdc_in, owner_calls, delayed, again + 1)
             return dict(r, got=int(r["got"] * amount / n))
-        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount > 0,
+        return {"ok": _sim_ok(sell[2]) and got > 0, "got": got, "sold": amount, "sell": sell[2], "bought": _sim_uint(out[0]["calls"][-1]) >= amount > 0,
                 "owner_ok": all(_sim_ok(c) for c in out[1]["calls"]) if owner_calls else None}
 
     def owner_test(self, p: Dict[str, Any], amount: int, usdc_in: int, normal: int, owner: str, code_at: str) -> Dict[str, Any]:
@@ -5945,7 +5945,7 @@ def build_trade_sim(token: str, owner: Optional[str] = None, code_at: str = "", 
             return out
         return {k: out[k] for k in ("size", "method", "venue", "pool", "quote", "pool_quote_usd")} | {"tested": False, "why": why}
     arrived = _sim_moved(r["sell"], s.token, to=p["pool"])
-    out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / amount)), 2) if arrived else None
+    out["sell_tax_pct"] = round(max(0.0, 100 * (1 - arrived / r["sold"])), 2) if arrived else None
     out["round_trip_loss_pct"] = round(100 * (1 - r["got"] / spent), 2)
     try:
         out["size_test"] = s.size_test(p, spent, bought)
@@ -6861,13 +6861,14 @@ def verdict_price(params: Dict[str, str]) -> str:
 ALT_CHAINS = ("solana", "sui", "ton")
 # 3.115.3: chains where our token check was compared with outside tools (2026-12-22). Elsewhere the check stays free, says that
 # it is untested, and the full report has no buy button. The Telegram bot reads accuracy_tested from the answer.
-CHECK_TESTED_CHAINS = ("bnb", "sui")
+CHECK_TESTED_CHAINS = ("sui",)                  # used while the live list below cannot be read. BNB Chain: only the list opens it (24 Dec 2026)
 # 3.119.0: a random sample shows false alarms, not missed traps, because it hardly holds any. So a new chain also has to recognise at
 # least 90% of 20 or more tokens that are known traps (tools/chain_traps.py). Results of 2026-12-22: BNB Chain 20 of 22, Sui 40 of 40.
 # TON 9 of 30, so closed. On Solana and Tron we did not find 20 traps that still trade, so nothing is proven there and they stay closed.
 # The older chains took the same test: Ethereum 26 of 31 on a fresh set, so closed. Base caught 18 of 37 before earlier buyers were asked to
 # sell; for the repaired check we found no 20 fresh traps on Base or Arbitrum, so both are closed too.
 CHECK_NOT_PROVEN = {
+    "bnb": "On 24 December 2026 we found a fault in our test trade on BNB Chain. The paid check there stays closed until the repair has proven itself.",
     "base": "On Base our sale test missed many known traps in an earlier version. The repaired one is not proven yet, so a clean result says little here.",
     "ethereum": "On Ethereum our sale test missed more known traps than we allow ourselves, so a clean result says little here.",
     "arbitrum": "On Arbitrum we found too few known traps to prove that we catch them.",

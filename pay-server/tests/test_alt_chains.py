@@ -16,6 +16,7 @@ with open(os.path.join(ROOT, "latest.json")) as fh:
 spec = importlib.util.spec_from_file_location("nps_alt", os.path.join(ROOT, "releases", REL, "nas_pay_server.py"))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+m._CHAIN_STATUS["chains"] = {"bnb": True, "sui": True}      # as in the live list when both are open
 
 BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
 DEEP = "0xdeeb7a4662eec9f2f3def03fb937a663dddaa2e215b8078a284d026b7946c270::deep::DEEP"

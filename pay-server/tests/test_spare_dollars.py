@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_trade_sim import OWNER, POOL, T, U  # noqa: E402
@@ -15,8 +16,9 @@ class MovingPrice:
     """A token with one pool against dollars. Between two simulations the native coin buys a little less, as on the real chain.
     refuse_buy: the token itself refuses every purchase. blocked: it refuses every sale. trap: the owner's pause works."""
 
-    def __init__(self, refuse_buy=False, blocked=False, code="", trap=False, step=10):
+    def __init__(self, refuse_buy=False, blocked=False, code="", trap=False, step=10, tax=0, max_share=1.0):
         self.refuse_buy, self.blocked, self.code, self.trap, self.step = refuse_buy, blocked, code, trap, step
+        self.tax, self.max_share = tax, max_share
         self.runs, self.short = 0, 0
 
     def __call__(self, url, method, params, timeout=8):
@@ -54,12 +56,12 @@ class MovingPrice:
                             got = n * 1000 - self.runs * 100         # and the token's own price moves too
                             tokens[who[2:]] = got
                             r["logs"] = [{"address": T, "topics": [m.SIM_TRANSFER_TOPIC, "0x" + m._addr_arg(POOL), "0x" + m._addr_arg(who)], "data": "0x" + U(got)}]
-                    elif self.blocked or paused or n > tokens.get(who[2:], 0):
+                    elif self.blocked or paused or n > tokens.get(who[2:], 0) * self.max_share:
                         r = bad
                     else:
                         tokens[who[2:]] -= n
                         have[who[2:]] = have.get(who[2:], 0) + n * 995 // 1_000_000
-                        r["logs"] = [{"address": T, "topics": [m.SIM_TRANSFER_TOPIC, "0x" + m._addr_arg(who), "0x" + m._addr_arg(POOL)], "data": "0x" + U(n)}]
+                        r["logs"] = [{"address": T, "topics": [m.SIM_TRANSFER_TOPIC, "0x" + m._addr_arg(who), "0x" + m._addr_arg(POOL)], "data": "0x" + U(n * (100 - self.tax) // 100)}]
                 elif to in (B.get("router"), B.get("v3_router")) or sel in ("04e45aaf", "a026383e", "88cd821e"):
                     have[who[2:]] = have.get(who[2:], 0) + dollars
                 calls.append(r)
@@ -85,6 +87,11 @@ class SpareDollarsTest(unittest.TestCase):
         self.assertLess(abs(s["round_trip_loss_pct"]), 1.0)
         self.assertTrue(m.sim_sale_fine(s))
         self.assertEqual(self.chain.short, 0)
+
+    def test_moving_price_is_not_shown_as_a_sales_tax(self):
+        self.assertEqual(self.sim()["sell_tax_pct"], 0.0)
+        self.assertEqual(self.sim(max_share=0.6)["sell_tax_pct"], 0.0)       # also when only a part could be sold
+        self.assertEqual(self.sim(tax=7)["sell_tax_pct"], 7.0)
 
     def test_blocked_sale_is_still_found(self):
         s = self.sim(blocked=True)
@@ -114,6 +121,20 @@ class SpareDollarsTest(unittest.TestCase):
             m.TradeSim.round_trip = real
         self.assertIs(s["tested"], False)
         self.assertIn("did not give the same result twice", s["why"])
+
+
+class OffSaleTest(unittest.TestCase):
+    def test_bnb_is_refused_while_the_live_list_cannot_be_read(self):
+        with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {}, "busy": False}):
+            self.assertFalse(m.chain_tested("bnb"))
+            self.assertTrue(m.chain_tested("sui"))
+            self.assertIn("fault in our test trade", m.chain_note("bnb"))
+            for path in ("/v1/token-check", "/v1/token-verdict", "/v1/verdict", "/v1/token-track"):
+                query, why = m.FEEDS_BY_PATH[path]["validate"]({"token": [T], "chain": ["bnb"]})
+                self.assertIsNone(query, path)
+                self.assertTrue(why.startswith(m.NOT_SOLD), path)
+        with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": True}, "busy": False}):
+            self.assertTrue(m.chain_tested("bnb"))       # the list opens it again, without a new release
 
 
 class ReasonTest(unittest.TestCase):
