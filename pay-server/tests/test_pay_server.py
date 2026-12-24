@@ -1,5 +1,6 @@
 """Offline tests for the pay server. Run: python3 -m unittest discover -s pay-server/tests
 Uses the newest release folder (or PAY_RELEASE_DIR)."""
+from unittest import mock
 import importlib.util
 import json
 import calendar
