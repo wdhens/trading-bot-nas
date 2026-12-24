@@ -17804,8 +17804,9 @@ _SRC_HITS: Dict[str, Dict[str, list]] = {}
 _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 # 3.129.0: anyone can type any text as a tag and /v1/stats is public, so only our own tags (ops/REF_TAGS.md) are kept as typed: one of these
 # words, or a word with a short number such as card-a1 or x-12. Everything else is counted as "other-tag". OWN_TAGS adds words.
-_OWN_TAG_WORDS = ("a b c d e x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
-_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$")
+# The small Dutch pages (hf/space-nl) send t2o (page 2, visitor from a: an AI answer, s: a search engine, o: other) and v3 (a vote for idea 3).
+_OWN_TAG_WORDS = ("a b c d e v x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
+_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$|^t[0-9]{1,2}[aso]$")
 
 
 def own_tag(tag: str) -> str:

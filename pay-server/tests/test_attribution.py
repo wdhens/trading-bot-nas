@@ -202,6 +202,12 @@ class Attribution(unittest.TestCase):
             with mock.patch.object(m.time, "time", lambda: now + 901), self.assertRaises(RuntimeError):
                 m.build_eu_energy()
 
+    def test_tags_of_the_small_dutch_pages_are_kept(self):
+        for tag in ("t2o", "t3a", "t10s", "v1", "v10"):
+            self.assertEqual(m.own_tag(tag), tag)
+        for tag in ("t2", "t2x", "t222o", "t2o-hello", "v", "vote", "v100"):
+            self.assertEqual(m.own_tag(tag), "v" if tag == "v" else "other-tag")
+
     def test_text_of_strangers_is_never_shown_as_a_tag(self):
         with mock.patch.dict(m._SRC_HITS, {}, clear=True):
             for i, tag in enumerate(("john-smith-0612345678", "card-a1", "x", "x-12", "a-john", "apple")):
