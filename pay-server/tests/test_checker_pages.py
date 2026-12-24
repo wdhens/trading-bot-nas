@@ -44,6 +44,57 @@ class Pages(unittest.TestCase):
         _, page2, _ = self.get("/check/token/base/0x" + "1" * 40)
         self.assertNotIn("Can you sell", page2)
 
+    def test_two_questions_are_answered_from_the_measurement_only(self):
+        _, page, _ = self.get("/check/token/base/" + A)
+        self.assertIn("<h2>Can you sell USDC?</h2><p>Measured on ", page)
+        self.assertIn("<h2>Is USDC safe?</h2><p>No check can tell you that.", page)
+        self.assertEqual(page.count("Trade test:"), 1)
+        _, page2, _ = self.get("/check/token/base/0x" + "1" * 40)
+        self.assertNotIn("Can you sell", page2)          # no sale was simulated: the question is not raised
+        self.assertIn("A simulated buy and sale: not run", page2)
+        r = row(A, "USDC", "AVOID", dict(TT, sell_ok=False))
+        m._CHECKER_STATE["results"][r["key"]] = r
+        _, page3, _ = self.get("/check/token/base/" + A)
+        self.assertIn("could be bought but not sold", page3)
+        self.assertIn("High risk found", page3)
+        self.assertNotIn("avoid", page3.lower())
+
+    def test_indexnow_sends_each_address_once_per_host(self):
+        import json
+        import tempfile
+        from unittest import mock
+        sent = []
+
+        class Resp:
+            status = 202
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(req, timeout=0):
+            sent.append(json.loads(req.data.decode()))
+            return Resp()
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m, "PUBLIC_BASE_URL", "https://example.test"), mock.patch.object(m.urllib.request, "urlopen", fake):
+            self.assertEqual(m.indexnow_submit()["status"], 202)
+            self.assertIn("https://example.test/check/token/base/" + A, sent[0]["urlList"])
+            self.assertEqual(sent[0]["keyLocation"], "https://example.test/%s.txt" % m.INDEXNOW_KEY)
+            self.assertIsNone(m.indexnow_submit())
+            with mock.patch.object(m, "PUBLIC_BASE_URL", "https://new.test"):
+                m.indexnow_submit()
+            self.assertEqual(sent[1]["host"], "new.test")
+            self.assertEqual(m.indexnow_summary()["new.test"]["last"]["status"], 202)
+
+    def test_indexnow_failure_is_tried_again(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m, "PUBLIC_BASE_URL", "https://example.test"), \
+                mock.patch.object(m.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertIsNone(m.indexnow_submit()["status"])
+            self.assertIsNotNone(m.indexnow_submit())
+            self.assertEqual(m.indexnow_summary()["example.test"]["accepted_urls"], 0)
+
     def test_hostile_symbol_is_dropped_everywhere(self):
         _, page, _ = self.get("/check/token/base/0x" + "1" * 40)
         self.assertNotIn("<script>x", page)
