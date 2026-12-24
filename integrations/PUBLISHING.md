@@ -15,6 +15,11 @@
 
    No token is needed.
 
+### nl-income-tax-2026 (free data package)
+
+One more pending publisher: project `nl-income-tax-2026`, owner `wdhens`, repository `trading-bot-nas`, workflow `publish-nl-tax.yml`,
+environment `pypi-nltax`. Then run the workflow "Publish nl-income-tax-2026" by hand on main.
+
 ## npm
 
 1. Create an account on npmjs.com and turn on two-factor sign-in.
