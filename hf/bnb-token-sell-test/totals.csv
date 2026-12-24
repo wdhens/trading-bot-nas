@@ -11,3 +11,7 @@ measurement,result,count,out_of
 "New pools with $250+, 2026-10-25 to 2026-12-23","less than 10% of the money left 1 hour later",4774,5034
 "New pools with $250+, 2026-10-25 to 2026-12-23","less than 10% of the money left 1 day later",4905,5034
 "New pools with $250+ that were at least 7 days old","less than 10% of the money left 7 days later",4414,4502
+"Tokens that refused the sale, maker's wallet found","same wallet made an earlier token that refuses the sale",78,1212
+"Random tokens that could be sold, maker's wallet found","same wallet made an earlier token that refuses the sale",1,1212
+"Tokens made in 2025 and 2026 that refused the sale","same wallet made an earlier token that refuses the sale",50,279
+"Random tokens made in 2025 and 2026 that could be sold","same wallet made an earlier token that refuses the sale",0,626
