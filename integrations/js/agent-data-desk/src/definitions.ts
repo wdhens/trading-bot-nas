@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type DataDeskClient, DataDeskError } from "./client.js";
+import { type DataDeskClient, DataDeskError, NotSoldError } from "./client.js";
 
 /** One tool, independent of any agent framework. */
 export interface ToolDefinition {
@@ -75,12 +75,20 @@ export const toolDefinitions: ToolDefinition[] = [
     "Check an EVM token for red flags right before buying, swapping or accepting it. Returns a decision (AVOID, " +
       "CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason, and what was not checked. A " +
       "result without red flags does not mean the token is safe, and on a new token it can change within minutes. " +
-      "Not investment advice. Costs about $0.005.",
+      "Not investment advice. Free on BNB Chain, Base, Ethereum and more, with a limit on new checks per hour. The " +
+      "paid check is temporarily unavailable on BNB Chain.",
     {
       token: z.string().describe("Contract address: 0x and 40 hex characters."),
       chain: z.string().default("base").describe("Chain name, such as base, ethereum, arbitrum, polygon or bnb."),
     },
-    (client, { token, chain }) => answer(client, "/v1/token-check", { token, chain }),
+    async (client, { token, chain }) => {
+      try {
+        return await answer(client, "/v1/token-check", { token, chain });
+      } catch (error) {
+        if (error instanceof NotSoldError) return { data: await client.freeCheck(token, chain) };
+        throw error;
+      }
+    },
   ),
   define(
     "token_risk",

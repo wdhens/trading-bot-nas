@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.wdhens/paid-data-feeds",
   "title": "Free token risk check",
-  "description": "Free crypto token risk check: contract red flags and liquidity, read on chain. Full JSON via x402.",
-  "version": "3.106.5",
+  "description": "Free token risk check: red flags, test sale, liquidity. Works on BNB Chain, Base and more.",
+  "version": "3.121.2",
   "websiteUrl": "https://strawberryking.synology.me/check?src=a",
   "remotes": [
     {

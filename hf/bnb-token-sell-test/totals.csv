@@ -1,0 +1,17 @@
+measurement,result,count,out_of
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","bought and sold in simulation",44688,50139
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","sale refused at first, worked later in the simulation",266,50139
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","sale of everything refused, sale of half worked",176,50139
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","bought, but the sale was refused",1213,50139
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","purchase refused",3620,50139
+"Tokens with $250+ in a PancakeSwap v2 pool, 2026-12-24","purchase went through, but no tokens arrived",176,50139
+"Tokens that were bought and sold","less than 90% of the money came back",13215,44688
+"Tokens that were bought and sold","less than 80% of the money came back",3897,44688
+"Tokens that were bought and sold","less than 50% of the money came back",288,44688
+"New pools with $250+, 2026-10-25 to 2026-12-23","less than 10% of the money left 1 hour later",4774,5034
+"New pools with $250+, 2026-10-25 to 2026-12-23","less than 10% of the money left 1 day later",4905,5034
+"New pools with $250+ that were at least 7 days old","less than 10% of the money left 7 days later",4414,4502
+"Tokens that refused the sale, maker's wallet found","same wallet made an earlier token that refuses the sale",78,1212
+"Random tokens that could be sold, maker's wallet found","same wallet made an earlier token that refuses the sale",1,1212
+"Tokens made in 2025 and 2026 that refused the sale","same wallet made an earlier token that refuses the sale",50,279
+"Random tokens made in 2025 and 2026 that could be sold","same wallet made an earlier token that refuses the sale",0,626
