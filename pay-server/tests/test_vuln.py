@@ -310,7 +310,7 @@ class DependencyRisk(unittest.TestCase):
         self.assertIn("CC0", pb["licence"])
         self.assertIn("CC BY 4.0", pb["licence"])
         self.assertEqual(m._provenance_block("nl_energy")["licence"], "CC BY 4.0")
-        self.assertIn("check upstream", m._provenance_block("defi_tvl")["licence"])
+        self.assertIn("check upstream", m._provenance_block("lighter_markets")["licence"])
 
     def test_http_free_400_and_402(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)

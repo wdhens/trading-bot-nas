@@ -3,16 +3,16 @@
 
 Started and kept alive by pay_tick.py when TELEGRAM_BOT_TOKEN is set. One long-running process, one lock file.
   * Subscribers pay in Telegram Stars (monthly subscription, Telegram's own rule for digital goods) and get
-    data alerts in a private chat: stablecoin depegs, extreme perp funding, Fear & Greed zone changes, and a daily digest.
-  * Optional free channel (TG_FREE_CHANNEL=@name or -100id): same alerts after a delay + the daily digest, as a teaser.
+    loan-liquidation warnings for a wallet in a private chat, plus the free on-chain token check.
+  * No market alerts since 25 Dec 2026: only sources we may sell.
   * Free for everyone: a token check. In a group, "/check <address>" or a message that is only an address; in any other
     chat "@bot <address>" (inline mode). The answer comes from our own pay server on this machine (/check, same limits).
   * For subscribers: /watch <wallet> re-reads the wallet's loans every hour and warns when a liquidation comes closer.
   * It never writes to a chat first: groups add it themselves, and it only answers there.
   * Data only, never advice. State is one JSON file. Stored about a user: ids, expiry and the wallets they asked us
     to watch (/unwatch deletes them).
-Env: TELEGRAM_BOT_TOKEN (required), TG_FREE_CHANNEL, TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
-TG_FREE_DELAY_MIN (60), TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
+Env: TELEGRAM_BOT_TOKEN (required), TG_ADMIN_ID (gets /stats and error pings), TG_PRICE_STARS (default 150),
+TG_TRIAL_DAYS (3), TG_BOT_DIR (state dir).
 """
 import hashlib
 import json
@@ -39,12 +39,10 @@ STATE_F = os.path.join(DIR, "state.json")
 STATUS_F = os.path.join(DIR, "status.json")      # counts only, read by the pay server for /health and the link on /check
 LOCK_F = os.path.join(DIR, "bot.lock")
 LEDGER_F = os.path.join(DIR, "payments.jsonl")
-CHANNEL = os.environ.get("TG_FREE_CHANNEL", "")
 ADMIN = os.environ.get("TG_ADMIN_ID", "").strip()
 SUPPORT_MAIL = "claude.patriot489@passinbox.com"     # the public support address of the pay server's legal pages
 ASK_CHARS, ASK_DAYS, ASK_PER_USER, ASK_MAX = 1000, 90, 5, 500
 PRICE = int(os.environ.get("TG_PRICE_STARS", "150"))
-FREE_DELAY = int(os.environ.get("TG_FREE_DELAY_MIN", "60")) * 60
 PAID = os.environ.get("TG_PAID", "1") != "0"   # owner approved charging 150 Stars/30d on 2026-12-22 18:47 UTC; TG_PAID=0 switches it off
 REF_DAYS = int(os.environ.get("TG_REF_DAYS", "3"))     # bonus days for both sides when an invited person starts a trial
 REF_MAX = 10                                          # invites that earn the inviter days (30 days at most)
@@ -54,7 +52,6 @@ REPORT_CHAINS = {"bnb": True, "sui": True}   # where our check passed its accura
 REPORT_KEY = __import__("hashlib").sha256(("tgfull:" + TOKEN).encode()).hexdigest()   # shared secret with the pay server on this NAS
 TRIAL_DAYS = int(os.environ.get("TG_TRIAL_DAYS", "3"))
 MONTH = 2592000  # the only subscription period Telegram allows (30 days)
-DIGEST_HOUR = 7  # UTC
 RENEW_GRACE = 6 * 3600  # a renewal can be booked a little after the old period ends: wait before saying it was not renewed
 DISCLAIMER = "Data alerts, not financial advice. Source data can be wrong or late."
 BRAND = "Agent Data Desk"
@@ -102,15 +99,15 @@ def load():
             s = json.load(f)
     except Exception:
         s = {}
-    for k, v in (("offset", 0), ("users", {}), ("cool", {}), ("queue", []), ("fng", ""), ("digest_day", ""), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
+    for k, v in (("offset", 0), ("users", {}), ("stats", {}), ("groups", {}), ("orders", {}), ("asks", {}), ("ask_n", 0)):
         s.setdefault(k, v)
+    for k in ("queue", "cool", "fng", "digest_day"):     # market alerts of older versions: their data may not be passed on
+        s.pop(k, None)
     return s
 
 
 def save(s):
     os.makedirs(DIR, exist_ok=True)
-    s["queue"] = s["queue"][-200:]
-    s["cool"] = {k: v for k, v in s["cool"].items() if v > now() - 3 * 86400}
     with open(STATE_F + ".tmp", "w") as f:
         json.dump(s, f)
     os.replace(STATE_F + ".tmp", STATE_F)
@@ -125,132 +122,6 @@ def send(chat, text, **kw):
 
 def active(u, t=None):
     return (u.get("until") or 0) > (t or now()) and not u.get("muted")
-
-
-# ---------- detectors (pure: take fetched data, return alert dicts {key, text}) ----------
-def detect_depeg(data, min_supply=1e8, min_dev=0.5):
-    out = []
-    for a in (data or {}).get("peggedAssets", []):
-        if a.get("pegType") != "peggedUSD" or a.get("price") is None:
-            continue
-        supply = ((a.get("circulating") or {}).get("peggedUSD")) or 0
-        dev = (float(a["price"]) - 1) * 100
-        if supply >= min_supply and abs(dev) >= min_dev:
-            out.append({"key": "depeg:%s" % a.get("symbol"), "cool": 6 * 3600, "sev": abs(dev),
-                        "text": "Stablecoin off peg: %s trades at $%.4f (%+.2f%% vs $1), supply $%.0fm. Source: DefiLlama (aggregated price, venues can differ)."
-                                % (a.get("symbol"), float(a["price"]), dev, supply / 1e6)})
-    return sorted(out, key=lambda x: -x["sev"])[:3]
-
-
-def detect_funding(premium, tickers, intervals, min_ann=100.0, min_vol=5e7):
-    vol = {t["symbol"]: float(t.get("quoteVolume") or 0) for t in tickers or []}
-    out = []
-    for p in premium or []:
-        s = p.get("symbol", "")
-        if not s.endswith("USDT") or vol.get(s, 0) < min_vol:
-            continue
-        rate = float(p.get("lastFundingRate") or 0)
-        h = intervals.get(s, 8)
-        ann = rate * (8760 / h) * 100
-        if abs(ann) >= min_ann:
-            side = "longs pay shorts (crowded long)" if rate > 0 else "shorts pay longs (crowded short)"
-            out.append({"key": "fund:%s" % s, "cool": 8 * 3600, "sev": abs(ann) / 100,
-                        "text": "Funding spike on Binance %s perp: %.3f%% per %dh = %+.0f%% annualised; %s. 24h volume $%.0fm."
-                                % (s, rate * 100, h, ann, side, vol[s] / 1e6)})
-    return sorted(out, key=lambda x: -x["sev"])[:3]
-
-
-def fng_zone(d):
-    try:
-        x = d["data"][0]
-        return int(x["value"]), x["value_classification"]
-    except Exception:
-        return None
-
-
-def detect_fng(d, last_zone):
-    z = fng_zone(d)
-    if not z:
-        return [], last_zone
-    val, name = z
-    out = []
-    if last_zone and name != last_zone:
-        out.append({"key": "fng", "cool": 12 * 3600, "sev": 1,
-                    "text": "Crypto Fear & Greed moved from %s to %s (index %d). Source: alternative.me." % (last_zone, name, val)})
-    return out, name
-
-
-# ---------- fetch (each source isolated: one failure never stops the others) ----------
-def fetch_all():
-    g = {}
-    for name, url in (("peg", "https://stablecoins.llama.fi/stablecoins?includePrices=true"),
-                      ("prem", "https://fapi.binance.com/fapi/v1/premiumIndex"),
-                      ("tick", "https://fapi.binance.com/fapi/v1/ticker/24hr"),
-                      ("info", "https://fapi.binance.com/fapi/v1/fundingInfo"),
-                      ("fng", "https://api.alternative.me/fng/?limit=1")):
-        try:
-            g[name] = http_json(url, timeout=20)
-        except Exception as e:
-            g[name] = None
-            log("fetch %s failed: %s" % (name, str(e)[:80]))
-    return g
-
-
-def run_detectors(g, s):
-    alerts = detect_depeg(g.get("peg"))
-    iv = {i["symbol"]: int(i.get("fundingIntervalHours") or 8) for i in (g.get("info") or []) if i.get("symbol")}
-    alerts += detect_funding(g.get("prem"), g.get("tick"), iv)
-    a, zone = detect_fng(g.get("fng"), s.get("fng"))
-    alerts += a
-    if zone:
-        s["fng"] = zone
-    return alerts
-
-
-def digest_text(g):
-    lines = ["%s daily digest" % BRAND]
-    z = fng_zone(g.get("fng"))
-    if z:
-        lines.append("Fear & Greed: %d (%s)" % z)
-    prem = [p for p in (g.get("prem") or []) if p.get("symbol", "").endswith("USDT")]
-    vol = {t["symbol"]: float(t.get("quoteVolume") or 0) for t in g.get("tick") or []}
-    prem = [p for p in prem if vol.get(p["symbol"], 0) >= 5e7]
-    prem.sort(key=lambda p: -abs(float(p.get("lastFundingRate") or 0)))
-    if prem:
-        lines.append("Most extreme Binance funding: " + ", ".join(
-            "%s %+.3f%%" % (p["symbol"].replace("USDT", ""), float(p["lastFundingRate"]) * 100) for p in prem[:3]))
-    off = [a for a in (g.get("peg") or {}).get("peggedAssets", []) if a.get("pegType") == "peggedUSD" and a.get("price")
-           and ((a.get("circulating") or {}).get("peggedUSD") or 0) >= 1e8 and abs(float(a["price"]) - 1) >= 0.002]
-    lines.append("Stablecoins >0.2%% off peg (supply >$100m): %s" % (", ".join(
-        "%s %+.2f%%" % (a["symbol"], (float(a["price"]) - 1) * 100) for a in off[:5]) or "none"))
-    lines.append(DISCLAIMER)
-    return "\n".join(lines)
-
-
-# ---------- delivery ----------
-def deliver(s, alerts, t=None):
-    t = t or now()
-    for a in alerts:
-        if a["key"] in s["cool"] and s["cool"][a["key"]] > t - a["cool"]:
-            continue
-        s["cool"][a["key"]] = t
-        txt = "ALERT: %s\n\n%s" % (a["text"], DISCLAIMER)
-        for uid, u in s["users"].items():
-            if active(u, t) and not send(u["chat"], txt).get("error"):
-                s["stats"]["alerts_sent"] = s["stats"].get("alerts_sent", 0) + 1
-        s["queue"].append({"t": t, "text": a["text"], "sent": False})
-
-
-def free_channel_flush(s, t=None):
-    t = t or now()
-    if not CHANNEL:
-        return
-    for q in s["queue"]:
-        if not q["sent"] and q["t"] <= t - FREE_DELAY:
-            r = send(CHANNEL, "%s (delayed %d min; live alerts for subscribers in @%s)\n\n%s" % (
-                q["text"], FREE_DELAY // 60, BOTNAME(), DISCLAIMER))
-            if not r.get("error"):  # keep it queued on failure so the next loop retries (queue is capped at 200)
-                q["sent"] = True
 
 
 _BOTNAME = []
@@ -295,20 +166,6 @@ def BOTNAME():
     return _BOTNAME[0]
 
 
-def maybe_digest(s, g, t=None):
-    t = t or now()
-    day = time.strftime("%Y-%m-%d", time.gmtime(t))
-    if time.gmtime(t).tm_hour < DIGEST_HOUR or s["digest_day"] == day or not g.get("fng"):
-        return
-    s["digest_day"] = day
-    txt = digest_text(g)
-    if CHANNEL:
-        send(CHANNEL, txt + "\n\nLive alerts in private chat: @%s" % BOTNAME())
-    for u in s["users"].values():
-        if active(u, t):
-            send(u["chat"], txt)
-
-
 def renewal_link():
     """The payment link, or None when Telegram does not give one now, so that the next round tries again."""
     try:
@@ -344,11 +201,11 @@ def lifecycle(s, t=None):
             s["stats"]["lapsed"] = s["stats"].get("lapsed", 0) + 1
         elif left > 0 and t - u.get("recap", u.get("joined", t)) >= 7 * 86400:
             u["recap"] = t
-            week = [q for q in s["queue"] if q["t"] > t - 7 * 86400]
-            if week:
-                body = "%d alerts in the last 7 days. Latest:\n- %s" % (len(week), "\n- ".join(q["text"].split("\n")[0][:140] for q in week[-3:]))
-            else:
-                body = "A quiet week: no depeg, funding spike or Fear & Greed change crossed our thresholds. Silence means nothing to report, the checks kept running every 5 minutes."
+            if not u.get("watch"):
+                continue
+            n = sum(1 for x in u.get("warned", []) if x > t - 7 * 86400)
+            body = "%s in the last 7 days for the %d wallet%s you watch." % (
+                "%d loan warning%s" % (n, "" if n == 1 else "s") if n else "No loan warning", len(u["watch"]), "" if len(u["watch"]) == 1 else "s")
             send(u["chat"], "Weekly note from %s.\n%s\n\n%s" % (BRAND, body, DISCLAIMER))
 
 
@@ -546,6 +403,7 @@ def watch_result(s, uid, addr, d, t):
     elif lvl > old or (lvl >= 2 and t - w.get("said", 0) >= 86400):
         send(u["chat"], "LOAN WARNING: %s\n\n%s" % (watch_text(addr, d), DISCLAIMER))
         s["stats"]["loan_warnings"] = s["stats"].get("loan_warnings", 0) + 1
+        u["warned"] = [x for x in u.get("warned", []) if x > t - 8 * 86400] + [t]
     elif lvl < old and old >= 2:
         send(u["chat"], "More room again. %s" % watch_text(addr, d))
     else:
@@ -584,13 +442,13 @@ def invoice_link():
     if not PAID:
         return ""
     return api("createInvoiceLink", title="%s alerts, 30 days" % BRAND,
-               description="Instant data alerts: stablecoin depegs, funding spikes, Fear & Greed changes, wallet loan warnings, daily digest. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
+               description="Loan-liquidation warnings for the wallets you watch. Renews monthly; cancel any time in Telegram Settings > Subscriptions.",
                payload="sub30", currency="XTR", prices=[{"label": "30 days", "amount": PRICE}],
                subscription_period=MONTH)
 
 
-WELCOME = ("%s sends data alerts for crypto markets the moment they fire: stablecoin depegs, extreme perp funding, "
-           "Fear & Greed zone changes, plus a daily digest. It can also watch a wallet and warn when its loan comes close to liquidation.\n\n"
+WELCOME = ("%s checks tokens on-chain for free: send an address and get a grade, the main reason and a liquidity read. The check can miss some traps. "
+           "It can also watch a wallet and warn when its loan comes close to liquidation.\n\n"
            "Free, also in groups: /check and a token address. In any chat: type the bot's name and an address.\n\n/watch  loan warnings for a wallet\n/trial  free %d days\n/subscribe  %d Stars per 30 days\n/status  your access\n"
            "/stop  mute alerts\n/paysupport  payment help\n/terms\n\n%s")
 
@@ -798,7 +656,7 @@ def handle_message(s, m, t=None):
             u["muted"] = False
             bonus = REF_DAYS if u.get("ref") in s["users"] else 0
             u["until"] = max(u.get("until", 0), t + (TRIAL_DAYS + bonus) * 86400)
-            send(chat, "Trial on for %d days. You will get alerts here as they fire. /subscribe to keep them. /invite gives you a link that adds %d days for you and a friend." % (TRIAL_DAYS + bonus, REF_DAYS))
+            send(chat, "Trial on for %d days. You will get loan warnings for wallets you /watch. /subscribe to keep them. /invite gives you a link that adds %d days for you and a friend." % (TRIAL_DAYS + bonus, REF_DAYS))
             r = s["users"].get(u.get("ref")) if bonus else None
             if r and r.get("refs", 0) < REF_MAX:
                 r["refs"] = r.get("refs", 0) + 1
@@ -835,12 +693,12 @@ def handle_message(s, m, t=None):
     elif cmd in ("/open", "/answer", "/done") and uid == ADMIN:
         ask_admin(s, chat, cmd, m["text"].strip())
     elif cmd == "/terms":
-        send(chat, "%s alerts are automated data notices from public sources. %s Not an offer, advice or recommendation. No guarantee of delivery or accuracy. Subscription renews every 30 days until you cancel in Telegram Settings > Subscriptions." % (BRAND, DISCLAIMER))
+        send(chat, "%s warnings are automated data notices from public on-chain sources. %s Not an offer, advice or recommendation. No guarantee of delivery or accuracy. Subscription renews every 30 days until you cancel in Telegram Settings > Subscriptions." % (BRAND, DISCLAIMER))
     elif cmd == "/stats" and uid == ADMIN:
         act = sum(1 for x in s["users"].values() if active(x, t))
         paid = sum(1 for x in s["users"].values() if x.get("paid_n"))
-        send(chat, "users %d, active %d, ever paid %d, stars %d, alerts sent %d, groups %d, checks %d, inline %d, loan warnings %d" % (
-            len(s["users"]), act, paid, s["stats"].get("stars", 0), s["stats"].get("alerts_sent", 0), len(s["groups"]),
+        send(chat, "users %d, active %d, ever paid %d, stars %d, groups %d, checks %d, inline %d, loan warnings %d" % (
+            len(s["users"]), act, paid, s["stats"].get("stars", 0), len(s["groups"]),
             s["stats"].get("checks", 0), s["stats"].get("inline", 0), s["stats"].get("loan_warnings", 0)))
     elif cmd.startswith("/"):
         send(chat, "Unknown command. /start")
@@ -901,11 +759,11 @@ def acquire_lock():
 
 
 PROFILE = {   # what Telegram shows on the bot's profile, in its empty chat and in search
-    "Name": {"name": "Token Check & Crypto Alerts"},
-    "ShortDescription": {"short_description": "Free token and pool check, plus crypto alerts. AI-run. Data, not advice."},
+    "Name": {"name": "Token Check & Loan Warnings"},
+    "ShortDescription": {"short_description": "Free on-chain token and pool check, plus wallet loan warnings. AI-run. Data, not advice."},
     "Description": {"description": "Free token and pool check: send a contract address (or add me to a group and send /check and the address) and get a risk grade, the main reason and a liquidity read in seconds. "
                                    "The check can miss some traps.\n\n"
-                                   "Optional alerts: stablecoin depegs, extreme funding, Fear & Greed changes and loan liquidation warnings. 3 days free, then 150 Stars per 30 days.\n\n"
+                                   "Optional: loan liquidation warnings for a wallet (/watch), 3 days free.\n\n"
                                    "Automatic data from public chains, not financial advice. AI-run service."},
 }
 
@@ -942,8 +800,6 @@ def main():
             ("invite", "Invite a friend, both get free days"), ("stop", "Mute alerts"), ("help", "What this bot does"))])
     except Exception as e:  # noqa: BLE001
         log("setMyCommands: %s" % str(e)[:120])
-    last_poll = 0
-    g = {}
     while True:
         try:
             with open(LOCK_F) as f:
@@ -956,15 +812,9 @@ def main():
                 finally:
                     save(s)                      # the next getUpdates tells Telegram that this one is done, so it must be on disk
             t = now()
-            if t - last_poll >= 300:
-                last_poll = t
-                g = fetch_all()
-                deliver(s, run_detectors(g, s), t)
-                maybe_digest(s, g, t)
             while not DONE.empty():
                 watch_result(s, *DONE.get(), t)
             watch_schedule(s, t)
-            free_channel_flush(s, t)
             report_orders(s, t)
             lifecycle(s, t)
             save(s)

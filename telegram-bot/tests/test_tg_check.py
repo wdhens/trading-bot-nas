@@ -26,7 +26,7 @@ class T(unittest.TestCase):
         tg.send = lambda chat, text, **kw: (self.sent.append((chat, text)) or {})
         tg.api = lambda m, **p: self.api.append((m, p)) or {}
         tg.desk = lambda path, who, form=None: (self.asked.append((path, who, form)) or self.reply)
-        self.s = {"users": {}, "stats": {}, "groups": {}, "queue": [], "cool": {}}
+        self.s = {"users": {}, "stats": {}, "groups": {}}
 
     def say(self, text, typ="supergroup", chat=-5, uid=9, t=1000, **frm):
         tg.handle_update(self.s, {"message": {"message_id": 1, "chat": {"id": chat, "type": typ}, "from": dict({"id": uid}, **frm), "text": text}}, t)

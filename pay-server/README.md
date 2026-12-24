@@ -15,10 +15,12 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
 Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer carries its source, licence and cache age.
 
 **Crypto and DeFi**
-* basic: `/v1/signal`, `/v1/funding`, `/v1/fear-greed`, `/v1/global`, `/v1/defi`, `/v1/event-risk`, `/v1/gas-pulse`
+* basic: `/v1/signal`, `/v1/fear-greed`, `/v1/global`, `/v1/defi`, `/v1/event-risk`, `/v1/gas-pulse`
   (Ethereum, Base, Sui), `/v1/btc-network`, `/v1/trending`, `/v1/lighter-markets`
-* premium: `/v1/lighter-funding` (Lighter vs Binance/Bybit/Hyperliquid), `/v1/funding-arb`, `/v1/lighter-depth`
-  (order-book depth and slippage), `/v1/crowding`, `/v1/positioning`, `/v1/stablecoins`, `/v1/dex-volume`, `/v1/fees`, `/v1/yields`
+* premium: `/v1/lighter-funding` (Lighter vs Hyperliquid), `/v1/lighter-depth`
+  (order-book depth and slippage), `/v1/stablecoins`, `/v1/dex-volume`, `/v1/fees`, `/v1/yields`
+* off sale since 3.123.0 (exchange terms forbid resale; the routes answer 410): `/v1/funding`, `/v1/funding-arb`,
+  `/v1/funding-history`, `/v1/crowding`, `/v1/positioning`, `/v1/liquidation-levels`, `/v1/liquidations`
 * bundle: `/v1/regime`
 
 **Netherlands and Europe** (all basic)
