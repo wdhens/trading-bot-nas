@@ -9339,7 +9339,8 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     lab, colour, expl = CHECKER_LABEL[s["decision"]]
     url = _checker_url(subj, chain, ident)
     chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k) or "not rated").replace("_", " "))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
-    paid = "{}/v1/{}-verdict?{}".format(pages_base(), subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
+    base = pages_base()                                  # once: the name may change while this page is built
+    paid = "{}/v1/{}-verdict?{}".format(base, subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
     name = clean_symbol(s.get("symbol")) or ident
     short = "{}...{}".format(ident[:6], ident[-4:]) if subj == "token" else ""     # symbols can be faked: always show the address
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
@@ -9358,7 +9359,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         price = "0.02" if subj == "token" else "0.05"
         offer = ('<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources. Information, not advice.'
                  '{box}<small>For a bot or agent, the same answer as JSON: <a href="{p}">{p}</a> (x402, ${price}).</small></div><script src="/check/pay.js" defer></script>').format(
-                     p=e(paid), price=price, box=pay_box(paid[len(pages_base()):], price))
+                     p=e(paid), price=price, box=pay_box(paid[len(base):], price))
     else:                                                # nothing is for sale here, so no price either: the free things that do work
         offer = telegram_card() + ('<div class="card"><b>More free checks</b><br><a href="/check">Check another token</a>, or see '
                                    '<a href="/check/wallet">how close a wallet is to liquidation on Aave</a>.</div>')
@@ -20261,7 +20262,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, b"Not found", "text/plain")
                 return
             bot = client_family(self.headers.get("User-Agent")).startswith("bot:")
-            if not bot:
+            if not bot and client_family(self.headers.get("User-Agent")) != "adt-selftest":   # our own checks are not visits
                 with _STATS_LOCK:
                     _FREE_HITS["/check"] = _FREE_HITS.get("/check", 0) + 1
             try:
