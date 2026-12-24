@@ -1,0 +1,26 @@
+# Publish the article and code in hf/token-sell-test as the public dataset agentdatadesk/token-sell-test. Needs HF_TOKEN.
+name: Hugging Face article deploy
+on:
+  push:
+    branches: [main]
+    paths: ["hf/token-sell-test/**", "hf/deploy_dataset.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: {group: hf-article, cancel-in-progress: true}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DATASET_REPO: agentdatadesk/token-sell-test
+          DATASET_DIR: token-sell-test
+        run: |
+          python3 -m pip install -q huggingface_hub
+          python3 hf/deploy_dataset.py
+          code=$(curl -s -o /tmp/page.html -w "%{http_code}" "https://huggingface.co/datasets/$DATASET_REPO")
+          echo "page: $code"; grep -o "<title>[^<]*</title>" /tmp/page.html; grep -c "sale was refused" /tmp/page.html

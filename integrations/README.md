@@ -29,6 +29,8 @@ Each package names its framework in the User-Agent header (`add-langchain`, `add
 
 Guide: [make an OpenAI agent check a token before it buys](guides/openai-agents-token-check.md).
 
+Article: [how to check if a token can be sold before your trading bot buys it](https://huggingface.co/datasets/agentdatadesk/token-sell-test).
+
 ## Install
 
 `agent-data-desk` is on [PyPI](https://pypi.org/project/agent-data-desk/): `pip install "agent-data-desk[pay]"`.
