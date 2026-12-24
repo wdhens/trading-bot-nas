@@ -4,7 +4,7 @@ Usage: try_counts.py FILE [STATS_URL]. FILE is JSON {"last","total","exclude","l
 last read means the server restarted: the new value is added in full. "exclude" = our own test hits counted once at start,
 subtracted in the report. Only humans [0] and bots [1] of route /health are kept."""
 import json, os, sys, time, urllib.request
-TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a"] + ["v%d" % i for i in range(1, 11)]
+TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a"] + ["v%d" % i for i in range(1, 11)]
 path = sys.argv[1]
 url = sys.argv[2] if len(sys.argv) > 2 else "https://strawberryking.synology.me/v1/stats"
 with urllib.request.urlopen(url, timeout=30) as r:
@@ -17,6 +17,9 @@ except FileNotFoundError:
     data = {"last": {}, "total": {t: [0, 0] for t in TAGS}, "exclude": {}, "log": []}
     # first read: everything counted so far is our own testing (24 Dec 2026), excluded
     data["exclude"] = {t: v for t, v in now.items() if any(v)}
+# t6 (battery Space) went live 24 Dec 20:13 UTC; our own marked test hit t6o=1 is excluded
+for _t, _v in {"t6o": [1, 0]}.items():
+    data["exclude"].setdefault(_t, _v)
 for t in TAGS:
     old = data["last"].get(t, [0, 0]); tot = data["total"].setdefault(t, [0, 0])
     for i in (0, 1):
