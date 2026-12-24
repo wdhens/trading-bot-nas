@@ -83,8 +83,8 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
 
         Returns a decision (AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason,
         and what was not checked. A result without red flags does not mean the token is safe, and on a new token it
-        can change within minutes. Not investment advice. Free on Base, Ethereum and most other chains, with a limit
-        on new checks per hour. The more detailed answer on BNB Chain costs about $0.005.
+        can change within minutes. Not investment advice. Free on BNB Chain, Base, Ethereum and more, with a
+        limit on new checks per hour. The paid check is temporarily unavailable on BNB Chain.
 
         Args:
             token: Contract address: 0x and 40 hex characters.
