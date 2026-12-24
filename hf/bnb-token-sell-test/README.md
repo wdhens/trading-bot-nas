@@ -124,6 +124,22 @@ A large pool is no proof either. Of the 7,145 tokens with $5,000 or more in the 
 
 A sale test can't see this coming, because the sale still works until the money is gone.
 
+**A bad record is a strong sign, but no bad record says almost nothing.** Many buyers first look at what the maker did before. We tested a simple version of that. For the 1,213 tokens that refused the sale, and for 1,213 random tokens that could be sold, we looked up the wallet that made the token. Had it made another token on our refused list earlier?
+
+| Group | Maker had an earlier token that refuses the sale |
+|---|---|
+| Tokens that refused the sale | 78 of 1,212 (6.4%) |
+| Tokens that could be sold | 1 of 1,212 (0.1%) |
+
+For one token in each group we couldn't find the maker. So a wallet with such a record is a reason to stop, but more than 9 in 10 of the refusing tokens came from a wallet without one. Before we looked, we had decided that a useful warning must catch at least 10%, so this one fails on its own.
+
+We had planned to split the result by year. Adding 2025 and 2026 together was our choice afterwards: there it was 50 of 279, against 0 of 626. Keep these limits in mind:
+
+- The 78 tokens come from only 37 wallets.
+- We only know earlier tokens that still have $250 or more in a PancakeSwap v2 pool. Tokens whose pool is already empty are missing, so the real share may be higher.
+- "Refused" is our own simulation on one day. It doesn't show why the sale failed.
+- A wallet isn't a team. A maker can use a new wallet each time, and 696 of the tokens were made through another contract, which can hide the real maker.
+
 ## 3. Or ask a free check
 
 Our free check runs a similar test on BNB Chain. It also reads what the owner can still do, how long the money has been in the pool, and whether earlier buyers can sell. You don't need an account or a key.
