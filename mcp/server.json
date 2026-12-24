@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.wdhens/paid-data-feeds",
-  "title": "Pay-per-call data feeds",
-  "description": "Check a token for red flags before a trade. Free tools, then x402 USDC or credit.",
-  "version": "3.106.4",
+  "title": "Free token risk check",
+  "description": "Free crypto token risk check: contract red flags and liquidity, read on chain. Full JSON via x402.",
+  "version": "3.106.5",
   "websiteUrl": "https://strawberryking.synology.me/check?src=a",
   "remotes": [
     {

@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-data-desk"
-version = "0.1.6"
-description = "Tools that let an AI agent check a token for red flags before a trade. Pay per call with x402, first answers free."
+version = "0.1.7"
+description = "Crypto token risk check for AI agents and trading bots: contract red flags and liquidity on Base, Ethereum and more. Free checker, then pay per call with x402."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "openai-agents", "pydantic-ai", "crypto"]
-classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Programming Language :: Python :: 3"]
+keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "honeypot", "token-scanner", "trading-bot", "defi", "base", "ethereum", "openai-agents", "pydantic-ai", "crypto"]
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Intended Audience :: Financial and Insurance Industry", "Topic :: Office/Business :: Financial :: Investment", "Topic :: Security", "Programming Language :: Python :: 3"]
 dependencies = ["requests>=2.31"]
 
 [project.optional-dependencies]
@@ -19,9 +19,9 @@ pay = ["x402[evm]>=2.30,<3"]
 test = ["pytest>=8", "x402[evm]>=2.30,<3"]
 
 [project.urls]
-Homepage = "https://github.com/wdhens/trading-bot-nas/tree/main/integrations"
+Homepage = "https://strawberryking.synology.me/check?src=a"
+Source = "https://github.com/wdhens/trading-bot-nas/tree/main/integrations"
 Catalogue = "https://strawberryking.synology.me/v1/feeds?src=a"
-"Free token check" = "https://strawberryking.synology.me/check?src=a"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_data_desk"]
