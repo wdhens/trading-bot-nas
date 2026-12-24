@@ -36,3 +36,6 @@ environment `pypi-nltax`. Then run the workflow "Publish nl-income-tax-2026" by 
   `elizaos-plugins/registry` is archived. For the curated list, follow the current registry guide in `elizaOS/eliza`.
   Unscoped community plugins are named `elizaos-plugin-*`. The logo and banner are in the package's `images` folder.
 - CrewAI: no list to join. People find tools on PyPI by the `crewai-` prefix.
+
+## nl-income-tax-2026 on npm
+Package `integrations/js/nl-income-tax-2026`, workflow `publish-nl-tax-npm.yml`. A new npm package needs a first publish by a signed-in person (`npm login`, then `npm publish --access public` in the package folder); after that add a trusted publisher on the package's npm settings (GitHub, owner wdhens, repository trading-bot-nas, workflow publish-nl-tax-npm.yml, environment npm-nltax) and later versions go out through the workflow without a token.
