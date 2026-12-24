@@ -90,11 +90,56 @@ class Pages(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
                 mock.patch.object(m.urllib.request, "urlopen") as post:
-            for base in ("https://someone.synology.me", "https://Someone.Synology.me:443"):
+            for base in ("https://strawberryking.synology.me", "https://Strawberryking.Synology.me:443"):
                 with mock.patch.object(m, "PUBLIC_BASE_URL", base):
                     self.assertIsNone(m.indexnow_submit())
             post.assert_not_called()
             self.assertEqual(m.indexnow_summary(), {})
+
+    def test_pages_move_to_the_neutral_name_only_after_proof(self):
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+        old, new = "https://strawberryking.synology.me", "https://agentdatadesk.synology.me"
+        posts, answer = [], {"text": "somebody else"}
+
+        class Resp(io.BytesIO):
+            status = 200
+
+        def fake(req, timeout=0):
+            if req.data:
+                posts.append(json.loads(req.data.decode()))
+                return Resp(b"")
+            return Resp((m.ADDRESS_PROOF if req.full_url.startswith(old) else answer["text"]).encode())
+
+        ips = {"strawberryking.synology.me": "192.0.2.1", "agentdatadesk.synology.me": "192.0.2.9"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), mock.patch.object(m, "PUBLIC_BASE_URL", old), \
+                mock.patch.dict(m._PAGES, {"proven_at": 0}), mock.patch.object(m.urllib.request, "urlopen", fake), \
+                mock.patch.object(m.socket, "gethostbyname", ips.__getitem__):
+            self.assertFalse(m.pages_address_check())                  # points elsewhere
+            ips["agentdatadesk.synology.me"] = "192.0.2.1"
+            self.assertFalse(m.pages_address_check())                  # another server answers
+            self.assertEqual(m.pages_base(), old)
+            self.assertIn('rel="canonical" href="%s/check/token/base/%s"' % (old, A), self.get("/check/token/base/" + A)[1])
+            answer["text"] = m.ADDRESS_PROOF
+            self.assertTrue(m.pages_address_check())
+            for path in ("/check", "/check/tokens/base", "/check/token/base/" + A, "/check/sitemap.xml"):
+                page = self.get(path)[1]
+                self.assertIn(new, page)
+                self.assertNotIn("strawberryking", page, path)
+            self.assertEqual(m.PUBLIC_BASE_URL, old)                   # the paid feeds keep their catalogue address
+            self.assertEqual(m.indexnow_submit()["status"], 200)
+            self.assertEqual(posts[0]["host"], "agentdatadesk.synology.me")
+            self.assertTrue(all(u.startswith(new) for u in posts[0]["urlList"]))
+            m._PAGES["proven_at"] = 0                                  # a restart remembers it
+            m.pages_address_load()
+            self.assertEqual(m.pages_base(), new)
+            m._PAGES["proven_at"] -= m.PAGES_KEEP_S + 1                # gone for days: back to the address that works
+            self.assertEqual(m.pages_base(), old)
+
+    def test_address_proof_is_served(self):
+        self.assertEqual(self.get("/check/address-proof")[1], m.ADDRESS_PROOF)
 
     def test_indexnow_failure_is_tried_again(self):
         import tempfile

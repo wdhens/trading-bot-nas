@@ -1216,7 +1216,7 @@ def stroomprijs_page() -> str:
     allin = lambda p: (p + NL_TAX_EUR_KWH_EX_VAT + NL_MARKUP_EUR_KWH_EX_VAT) * (1 + NL_VAT)
     ct = lambda p: "{:.1f}".format(p * 100).replace(".", ",")
     now, st, tm = data.get("now") or {}, data.get("today") or {}, data.get("tomorrow")
-    base = PUBLIC_BASE_URL or ""
+    base = pages_base()
     rows = ""
     for r in data.get("hourly", []):
         rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
@@ -1442,6 +1442,65 @@ def _register_directories_once() -> None:
         pass
 
 
+# Address of the public pages. The paid feeds stay on PUBLIC_BASE_URL, because catalogues list them there; the pages move to the
+# neutral name as soon as that name demonstrably reaches this very server. PAGES_BASE_URL fixes the address by hand.
+NEUTRAL_HOST = os.getenv("NEUTRAL_HOST", "agentdatadesk.synology.me")
+PAGES_BASE_URL = os.getenv("PAGES_BASE_URL", "").rstrip("/")
+PERSONAL_HOSTS = {h for h in os.getenv("PERSONAL_HOSTS", "strawberryking.synology.me").lower().split(",") if h}
+ADDRESS_PROOF = secrets.token_hex(16)     # new at every start; served at /check/address-proof
+PAGES_KEEP_S = 3 * 86400                  # a short outage must not move the pages back and forth
+_PAGES = {"proven_at": 0, "checked_at": 0, "current_reachable": None, "error": None}
+
+
+def pages_base() -> str:
+    if PAGES_BASE_URL:
+        return PAGES_BASE_URL
+    if NEUTRAL_HOST and time.time() - _PAGES["proven_at"] < PAGES_KEEP_S:
+        return "https://" + NEUTRAL_HOST
+    return PUBLIC_BASE_URL
+
+
+def _address_is_ours(base: str) -> bool:
+    req = urllib.request.Request(base + "/check/address-proof", headers={"User-Agent": "adt-selftest"})
+    with urllib.request.urlopen(req, timeout=15) as resp:      # checks the certificate too
+        return resp.read(200).decode("ascii", "replace").strip() == ADDRESS_PROOF
+
+
+def pages_address_check() -> bool:
+    """Does the neutral name, with a valid certificate, reach this process and the same address as our current name?"""
+    now = int(time.time())
+    _PAGES.update(checked_at=now, error=None)
+    try:
+        _PAGES["current_reachable"] = _address_is_ours(PUBLIC_BASE_URL)
+    except Exception:  # noqa: BLE001
+        _PAGES["current_reachable"] = False   # then this network cannot see itself from outside, and the check below cannot pass either
+    try:
+        if socket.gethostbyname(NEUTRAL_HOST) != socket.gethostbyname(urllib.parse.urlsplit(PUBLIC_BASE_URL).hostname or ""):
+            raise RuntimeError("the neutral name points to another address")
+        if not _address_is_ours("https://" + NEUTRAL_HOST):
+            raise RuntimeError("the neutral name does not reach this server")
+    except Exception as exc:  # noqa: BLE001
+        _PAGES["error"] = str(exc)[:200]
+        return False
+    _PAGES["proven_at"] = now
+    try:
+        with open(os.path.join(DATA_DIR, "pages-address.json"), "w", encoding="utf-8") as fh:
+            json.dump({"host": NEUTRAL_HOST, "proven_at": now}, fh)
+    except OSError:
+        pass
+    return True
+
+
+def pages_address_load() -> None:
+    try:
+        with open(os.path.join(DATA_DIR, "pages-address.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("host") == NEUTRAL_HOST:
+            _PAGES["proven_at"] = int(d.get("proven_at") or 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+
+
 # IndexNow: tells Bing, Yandex, Seznam, Naver and others about pages without an account. The key is public by design.
 INDEXNOW_KEY = os.getenv("INDEXNOW_KEY", "6aec0b93812933487da5d13bd86f99ad")
 INDEXNOW_URL = os.getenv("INDEXNOW_URL", "https://api.indexnow.org/indexnow")
@@ -1449,11 +1508,12 @@ INDEXNOW_URL = os.getenv("INDEXNOW_URL", "https://api.indexnow.org/indexnow")
 
 def indexnow_submit() -> Optional[Dict[str, Any]]:
     """Send the sitemap addresses this host has not sent before (a new host starts at zero). None = nothing to do."""
-    if not CHECKER_ENABLED or not INDEXNOW_KEY or not INDEXNOW_URL or not PUBLIC_BASE_URL.startswith("https://"):
+    if not CHECKER_ENABLED or not INDEXNOW_KEY or not INDEXNOW_URL or not pages_base().startswith("https://"):
         return None
-    host = urllib.parse.urlsplit(PUBLIC_BASE_URL).netloc
-    if (urllib.parse.urlsplit(PUBLIC_BASE_URL).hostname or "").endswith(".synology.me"):
-        return None                       # a personal address: wait for the neutral one, search engines remember for long
+    base = pages_base()
+    host = urllib.parse.urlsplit(base).netloc
+    if (urllib.parse.urlsplit(base).hostname or "") in PERSONAL_HOSTS:
+        return None                       # carries a person's name: wait for the neutral one, search engines remember for long
     mark = os.path.join(DATA_DIR, "indexnow.json")
     try:
         with open(mark, encoding="utf-8") as fh:
@@ -1461,11 +1521,11 @@ def indexnow_submit() -> Optional[Dict[str, Any]]:
     except (OSError, ValueError):
         state = {}
     row = state.setdefault(host, {"sent": []})
-    urls = [_html.unescape(u) for u in re.findall(r"<loc>(.*?)</loc>", checker_sitemap())]
+    urls = [u for u in (_html.unescape(x) for x in re.findall(r"<loc>(.*?)</loc>", checker_sitemap())) if u.startswith(base + "/")]
     new = [u for u in urls if u not in set(row["sent"])][:10000]
     if not new:
         return None
-    body = json.dumps({"host": host, "key": INDEXNOW_KEY, "keyLocation": "{}/{}.txt".format(PUBLIC_BASE_URL, INDEXNOW_KEY), "urlList": new})
+    body = json.dumps({"host": host, "key": INDEXNOW_KEY, "keyLocation": "{}/{}.txt".format(base, INDEXNOW_KEY), "urlList": new})
     req = urllib.request.Request(INDEXNOW_URL, data=body.encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": UA})
     try:
@@ -1487,14 +1547,20 @@ def indexnow_submit() -> Optional[Dict[str, Any]]:
     return last
 
 
-def _indexnow_loop() -> None:
-    time.sleep(180)                       # the key file must answer on the public address first
+def _pages_loop() -> None:
+    """Hourly: is the neutral name ours yet? Daily, and right after the move: tell the search engines about new pages."""
+    time.sleep(180)                       # the public address must answer first
+    told_at, told_base = 0.0, ""
     while True:
         try:
-            indexnow_submit()
+            if NEUTRAL_HOST and not PAGES_BASE_URL and PUBLIC_BASE_URL.startswith("https://"):
+                pages_address_check()
+            if time.time() - told_at > 86400 or pages_base() != told_base:
+                told_at, told_base = time.time(), pages_base()
+                indexnow_submit()
         except Exception as exc:  # noqa: BLE001
-            print("indexnow: {}".format(exc))
-        time.sleep(24 * 3600)
+            print("pages: {}".format(exc))
+        time.sleep(3600)
 
 
 def indexnow_summary() -> Dict[str, Any]:
@@ -1509,7 +1575,8 @@ def indexnow_summary() -> Dict[str, Any]:
 
 def start_eu_refresher() -> None:
     if ARCHIVE_ON:
-        threading.Thread(target=_indexnow_loop, name="indexnow", daemon=True).start()
+        pages_address_load()
+        threading.Thread(target=_pages_loop, name="pages", daemon=True).start()
         threading.Thread(target=_register_directories_once, name="dir-register", daemon=True).start()
     if ARCHIVE_ON:  # same rule: never in the updater's test instance
         threading.Thread(target=_eu_refresher_loop, name="eu-energy", daemon=True).start()
@@ -8425,7 +8492,7 @@ def checker_indexable(s: Dict[str, Any]) -> bool:
 
 
 def _checker_url(subject: str, chain: str, ident: str) -> str:
-    return "{}/check/{}/{}/{}".format(PUBLIC_BASE_URL, subject, chain, token_ident(ident) if subject == "token" else ident.upper())
+    return "{}/check/{}/{}/{}".format(pages_base(), subject, chain, token_ident(ident) if subject == "token" else ident.upper())
 
 
 def checker_parse_path(path: str) -> Tuple[Optional[Dict[str, str]], str]:
@@ -9111,7 +9178,7 @@ def _checker_page(title: str, desc: str, body: str, canonical: str, index: bool,
             '<a href="{base}/check">Check another</a> · <a href="{base}/check/tokens/base">Checked tokens</a> · <a href="{base}/llms.txt">For AI agents</a></p></footer></main></body></html>').format(
         x=head_extra,
         t=e(title), d=e(desc), r="index,follow" if index else "noindex,follow",
-        c='<link rel="canonical" href="{}">'.format(e(canonical)) if canonical else "", css=_CHECKER_CSS, b=body, k=card, s=e(HUMAN_NAME), base=PUBLIC_BASE_URL)
+        c='<link rel="canonical" href="{}">'.format(e(canonical)) if canonical else "", css=_CHECKER_CSS, b=body, k=card, s=e(HUMAN_NAME), base=pages_base())
 
 
 TG_STATUS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram-bot", "status.json")
@@ -9194,7 +9261,7 @@ HUMAN_NAME = "Agent Data Desk"   # the name on X, Telegram and the newsletter
 
 def front_page() -> str:
     """3.116.0: / for a person. Starts at the question they have, not at our products; every term is explained."""
-    e, b = html_escape, PUBLIC_BASE_URL
+    e, b = html_escape, pages_base()
     check = ("" if not CHECKER_ENABLED else
              '<div class="card"><h2>Someone told me to buy a coin</h2><p>Paste the coin\'s contract address. You see who can change '
              'the coin, how much money is in its market and, on some networks, whether a small test purchase could be sold again.</p>'
@@ -9247,9 +9314,9 @@ def checker_home_page(recent: List[Dict[str, Any]], msg: str = "") -> str:  # er
             + '<div class="card"><b>Borrowing on Aave?</b><br><a href="/check/wallet">Check how close a wallet is to liquidation</a>, free, on all Aave V3 markets.</div>'
             + '<div class="card cta"><b>Want the full answer inside your bot or agent?</b><br>The paid call returns every reason, the factors, '
               'the liquidity read, what was not checked and the sources, as JSON (information, not advice): token $0.02 (only on chains where our accuracy test passed, now {t}), pool $0.05, pay per call in USDC (x402), no signup. '
-              '<a href="{b}/v1/feeds">All feeds</a></div>'.format(b=PUBLIC_BASE_URL, t=sold_chain_names()))
+              '<a href="{b}/v1/feeds">All feeds</a></div>'.format(b=pages_base(), t=sold_chain_names()))
     return _checker_page("Free token and pool risk check", "Paste a token address or pool and get a short on-chain risk grade: high risk found, caution or no material red flags found.",
-                         body, PUBLIC_BASE_URL + "/check", not msg)
+                         body, pages_base() + "/check", not msg)
 
 
 def checker_questions_html(s: Dict[str, Any], name: str, lab: str) -> str:
@@ -9272,7 +9339,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
     lab, colour, expl = CHECKER_LABEL[s["decision"]]
     url = _checker_url(subj, chain, ident)
     chips = "".join("<span>{}: {}</span>".format(e(n), e(str(s["dims"].get(k) or "not rated").replace("_", " "))) for k, n in CHECKER_DIM_NAMES if k in s["dims"])
-    paid = "{}/v1/{}-verdict?{}".format(PUBLIC_BASE_URL, subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
+    paid = "{}/v1/{}-verdict?{}".format(pages_base(), subj, urllib.parse.urlencode({"token": ident, "chain": chain} if subj == "token" else {"pool": ident, "chain": chain}))
     name = clean_symbol(s.get("symbol")) or ident
     short = "{}...{}".format(ident[:6], ident[-4:]) if subj == "token" else ""     # symbols can be faked: always show the address
     title = "{} ({}) on {}: {}, risk check".format(name, short, chain, lab) if name != ident else "{} on {}: {}, risk check".format(short, chain, lab)
@@ -9291,7 +9358,7 @@ def checker_result_page(s: Dict[str, Any]) -> str:
         price = "0.02" if subj == "token" else "0.05"
         offer = ('<div class="card cta"><b>Full version</b><br>Reasons for every dimension, the factors, liquidity depth, the list of what was not checked and the sources. Information, not advice.'
                  '{box}<small>For a bot or agent, the same answer as JSON: <a href="{p}">{p}</a> (x402, ${price}).</small></div><script src="/check/pay.js" defer></script>').format(
-                     p=e(paid), price=price, box=pay_box(paid[len(PUBLIC_BASE_URL):], price))
+                     p=e(paid), price=price, box=pay_box(paid[len(pages_base()):], price))
     else:                                                # nothing is for sale here, so no price either: the free things that do work
         offer = telegram_card() + ('<div class="card"><b>More free checks</b><br><a href="/check">Check another token</a>, or see '
                                    '<a href="/check/wallet">how close a wallet is to liquidation on Aave</a>.</div>')
@@ -9317,10 +9384,10 @@ def checker_sitemap() -> str:
         _checker_load()
         items = sorted((r for r in _CHECKER_STATE["results"].values() if checker_indexable(r)), key=lambda r: -r["ts"])[:CHECKER_SITEMAP_MAX]
     out = ['<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-           "<url><loc>{0}/</loc></url><url><loc>{0}/check</loc></url><url><loc>{0}/check/wallet</loc></url>".format(html_escape(PUBLIC_BASE_URL))
-           + "".join("<url><loc>{}/check/tokens/{}</loc><lastmod>{}</lastmod></url>".format(html_escape(PUBLIC_BASE_URL), html_escape(c), time.strftime("%Y-%m-%d", time.gmtime()))
+           "<url><loc>{0}/</loc></url><url><loc>{0}/check</loc></url><url><loc>{0}/check/wallet</loc></url>".format(html_escape(pages_base()))
+           + "".join("<url><loc>{}/check/tokens/{}</loc><lastmod>{}</lastmod></url>".format(html_escape(pages_base()), html_escape(c), time.strftime("%Y-%m-%d", time.gmtime()))
                      for c in checker_hub_chains())
-           + "".join("<url><loc>{}</loc></url>".format(html_escape(PUBLIC_BASE_URL + u)) for u in DUTCH_PAGES if ENERGY_LIVE or not u.startswith("/energie/"))]
+           + "".join("<url><loc>{}</loc></url>".format(html_escape(pages_base() + u)) for u in DUTCH_PAGES if ENERGY_LIVE or not u.startswith("/energie/"))]
     for r in items:
         q = r["query"]
         out.append("<url><loc>{}</loc><lastmod>{}</lastmod></url>".format(
@@ -9447,7 +9514,7 @@ def checker_tested_html(s: Dict[str, Any]) -> str:
 def checker_jsonld(title: str, desc: str, url: str, ts: int) -> str:
     d = {"@context": "https://schema.org", "@type": "WebPage", "name": title, "description": desc, "url": url,
          "dateModified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)), "inLanguage": "en",
-         "isPartOf": {"@type": "WebSite", "name": HUMAN_NAME, "url": PUBLIC_BASE_URL}}
+         "isPartOf": {"@type": "WebSite", "name": HUMAN_NAME, "url": pages_base()}}
     return '<script type="application/ld+json">{}</script>'.format(json.dumps(d).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
 
 
@@ -9484,7 +9551,7 @@ def checker_hub_page(chain: Optional[str]) -> Tuple[int, str]:
             '<div class="card"><table style="width:100%;border-collapse:collapse"><thead><tr><th align="left">Token</th><th align="left">Address</th>'
             '<th align="left">Grade</th><th align="left">Checked</th></tr></thead><tbody>{t}</tbody></table></div>'
             '<p>{o}</p><p><a href="/check">Check a token that is not listed</a> · <a href="/">What else we offer</a></p>').format(w=e(where), n=len(rows), t=trs, o=others)
-    canon = PUBLIC_BASE_URL + "/check/tokens" + ("/" + chain if chain else "")
+    canon = pages_base() + "/check/tokens" + ("/" + chain if chain else "")
     return 200, _checker_page(title, desc, body, canon, bool(rows), "check")
 
 
@@ -9693,7 +9760,7 @@ def wallet_page(address: str = "", res: Optional[Dict[str, Any]] = None, msg: st
     body += '<script src="/check/pay.js" defer></script>'
     return _checker_page("Free Aave wallet checkup: how close is a wallet to liquidation?",
                          "Paste a wallet address and see the lowest Aave V3 health factor across {} markets. Free, read-only, address not stored.".format(len(AAVE_MARKETS)),
-                         body, PUBLIC_BASE_URL + "/check/wallet", not address and not msg)
+                         body, pages_base() + "/check/wallet", not address and not msg)
 
 
 def wallet_watch_view(res: Dict[str, Any]) -> Dict[str, Any]:
@@ -9764,6 +9831,8 @@ def checker_route(path: str, query: Dict[str, List[str]], ip: str, bot: bool = F
         return 404, b"Not found", "text/plain", {}
     if path == "/check/sitemap.xml":
         return 200, checker_sitemap().encode("utf-8"), "application/xml", {"Cache-Control": "public, max-age=3600"}
+    if path == "/check/address-proof":
+        return 200, ADDRESS_PROOF.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"}
     if path == "/check/tokens" or path.startswith("/check/tokens/"):
         ch = path[len("/check/tokens"):].strip("/") or None
         if ch is not None and not re.fullmatch(r"[a-z0-9-]{2,20}", ch):
@@ -16437,6 +16506,7 @@ def public_stats() -> Dict[str, Any]:
                 "free_page_hits": dict(_FREE_HITS),
                 "check_visits": check_visits_summary(),
                 "indexnow": indexnow_summary(),
+                "pages_address": dict(_PAGES, base=pages_base()),
                 "src_hits": {k: {r: list(v) for r, v in rows.items()} for k, rows in _SRC_HITS.items()},
                 "home_readings": home_readings_summary(),
                 "discovery_doc_reads": {k: dict(v) for k, v in _DOC_READS.items()},
@@ -20280,7 +20350,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, _ICON_PNG, "image/png", {"Cache-Control": "public, max-age=86400"})
             return
         if path == "/robots.txt":
-            self._send(200, ("User-agent: *\nAllow: /\n" + ("Sitemap: " + PUBLIC_BASE_URL + "/check/sitemap.xml\n" if CHECKER_ENABLED else "")).encode(), "text/plain")
+            self._send(200, ("User-agent: *\nAllow: /\n" + ("Sitemap: " + pages_base() + "/check/sitemap.xml\n" if CHECKER_ENABLED else "")).encode(), "text/plain")
             return
         if path == "/free/nl-energy-cost-summary":
             try:
