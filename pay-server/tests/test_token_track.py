@@ -1,4 +1,5 @@
 """Offline tests for /v1/token-track (3.98.0): read-before-charge, shared daily record, expiry, free status."""
+import json
 import os
 import sys
 import time
@@ -30,6 +31,8 @@ class TokenTrack(unittest.TestCase):
         m.TRACK_CONFIRM_SEC = 0
         m.TRACK_PATH = os.path.join(m.DATA_DIR, "track-%s.json" % self._testMethodName)
         m._QCACHE.clear()
+        m._TRACK_STOP.clear()
+        m.TRACK_STOP_PATH = m.TRACK_PATH + ".stop"
 
     def tearDown(self):
         m.build_verdict_token = self.orig
@@ -122,6 +125,9 @@ class TokenTrack(unittest.TestCase):
         finally:
             m._save_json = orig
         self.assertIn("could not be stored", out["tracking"]["error"])
+        for path in m.TRACK_ROUTES:                       # 3.126.0: nobody else can pay, although the disk was full
+            self.assertEqual(m.stop_reason(path), (503, m.TRACK_STOP_NOTE))
+        self.assertIsNone(m.stop_reason("/v1/token-verdict"))
 
     def test_status_bad_ids(self):
         self.assertEqual(m.track_status("nope")[0], 400)
@@ -306,6 +312,49 @@ class TokenTrack(unittest.TestCase):
         liq = {"pool": "0x" + "1" * 40, "quote": "WETH", "venue": "Uniswap v4", "depth_usd": 1e6}
         self.assertIsNone(f(dict(P), {"liquidity": liq})["liq"])
         self.assertIsNone(f({"chain": "robinhood", "token": T}, {"liquidity": dict(liq, venue="Uniswap v2")})["liq"])
+
+    # ---- 3.126.0 stop switch and delivery counts
+    def switch(self, answer):
+        orig = m._http_get_json
+        m._http_get_json = lambda url, timeout=8: answer
+        try:
+            m.track_switch_read()
+        finally:
+            m._http_get_json = orig
+
+    def test_switch_closes_survives_restart_and_bad_answers(self):
+        self.assertEqual(m.track_sales_stop(), "")
+        self.switch({"open": False})
+        m._TRACK_STOP.clear()                             # restart
+        self.assertEqual(m.track_sales_stop(), "switch")
+        for bad in ({}, [], {"open": "true"}, {"open": True, "faults_cleared_before": "now"}):
+            with self.assertRaises(ValueError):
+                self.switch(bad)
+        self.assertEqual(m.track_sales_stop(), "switch")
+        self.switch({"open": True})
+        self.assertEqual(m.track_sales_stop(), "")
+
+    def test_fault_stays_until_cleared(self):
+        m.track_sales_fault()
+        m._TRACK_STOP.clear()
+        self.switch({"open": True, "faults_cleared_before": 0})
+        self.assertEqual(m.track_sales_stop(), "fault")
+        self.switch({"open": True, "faults_cleared_before": int(time.time()) + 1})
+        self.assertEqual(m.track_sales_stop(), "")
+
+    def test_stopped_sale_keeps_sold_trackings_and_counts_them(self):
+        own = sorted(m.SELF_WALLETS)[0]
+        tid = m.track_after_paid(P, {"payer": "0x" + "9" * 40}, m.build_track_preview(P))["tracking"]["id"]
+        m.track_after_paid(P, {"payer": own}, m.build_track_preview(P))
+        m.track_sales_fault()
+        v = m.track_sales_view()
+        self.assertEqual((v["for_sale"], v["stopped_by"], v["paid_but_not_stored"]), (False, "fault", 1))
+        self.assertEqual([(v[k]["started"], v[k]["status_opened"]) for k in ("outside", "own_test")], [(1, 0), (1, 0)])
+        self.assertEqual(m.track_status_seen(tid)[0], 200)
+        self.assertEqual(m.track_status_seen("trk_" + "x" * 24)[0], 404)
+        v = m.track_sales_view()
+        self.assertEqual([v[k]["status_opened"] for k in ("outside", "own_test")], [1, 0])
+        self.assertNotIn(tid, json.dumps(v))
 
 
 if __name__ == "__main__":
