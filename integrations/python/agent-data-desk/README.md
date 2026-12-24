@@ -3,6 +3,17 @@
 Tools that let an AI agent check a token for red flags before a trade, and see what its owner can still do to it.
 You pay per call, and the first answers are free.
 
+## Try it free first
+
+- **In a browser:** paste a token address into the [free token check](https://strawberryking.synology.me/check?src=a). It
+  covers Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
+- **In an MCP client:** add `https://strawberryking.synology.me/mcp` and use the free tool `check_token_or_pool`.
+
+The answer names the red flags it found, such as an owner who can pause or upgrade the contract, or thin liquidity. It is
+read from the blockchain. No red flags doesn't mean that a token is safe.
+
+## Install
+
 ```
 pip install agent-data-desk          # free answers and prepaid tokens
 pip install "agent-data-desk[pay]"   # also pays from a wallet
@@ -31,11 +42,6 @@ agent = Agent("openai:gpt-5", tools=get_functions())
 
 There are separate packages for LangChain (`langchain-agent-data-desk`) and CrewAI (`crewai-agent-data-desk`).
 
-## See an example first
-
-[An example answer of the token check](https://strawberryking.synology.me/v1/token-check/preview?src=a) opens in a browser
-for free. A check of your own token costs $0.005.
-
 ## Check a token before your agent buys it
 
 ```python
@@ -46,7 +52,8 @@ check = desk.get("/v1/token-check", {"token": "0x833589fCD6eDb6E08f4c7C32D4f71b5
 print(check["answer"]["decision"], check["answer"]["reason"])
 ```
 
-You can try the same check in a browser for free: [token check](https://strawberryking.synology.me/check?src=a). The
+This check costs $0.005 after your free answers. An [example answer](https://strawberryking.synology.me/v1/token-check/preview?src=a)
+shows every field. The
 [guide for the OpenAI Agents SDK](https://github.com/wdhens/trading-bot-nas/blob/main/integrations/guides/openai-agents-token-check.md)
 shows how to make the check a hard rule for a buy tool.
 
