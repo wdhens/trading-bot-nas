@@ -35,3 +35,4 @@
 {"t":1798056492,"n":69,"down":[],"p50":0.41,"cert_days":57,"nas_30d":96.8}
 {"t":1798071826,"n":69,"down":[],"p50":0.34,"cert_days":57,"nas_30d":96.67}
 {"t":1798094277,"n":69,"down":[],"p50":0.46,"cert_days":57,"nas_30d":96.7}
+{"t":1798122332,"n":56,"down":["/v1/event-risk","/v1/lighter-funding","/v1/brief","/v1/regime"],"p50":0.51,"cert_days":57,"nas_30d":100.0}
