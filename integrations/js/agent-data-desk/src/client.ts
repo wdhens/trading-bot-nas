@@ -2,7 +2,7 @@ import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-export const VERSION = "0.1.7";
+export const VERSION = "0.1.8";
 const BASE_URL = "https://strawberryking.synology.me";
 const NETWORK = "eip155:8453";
 const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -46,6 +46,11 @@ export interface FeedAnswer {
 /** The call failed. The message is safe to show to a model. */
 export class DataDeskError extends Error {
   override name = "DataDeskError";
+}
+
+/** The full answer is not sold for this token's chain. Nothing was charged. Use `freeCheck` instead. */
+export class NotSoldError extends DataDeskError {
+  override name = "NotSoldError";
 }
 
 /**
@@ -132,7 +137,38 @@ export class DataDeskClient {
     return reply.body as { changed: boolean | null };
   }
 
-  private async send(path: string, params: Record<string, unknown>, headers: Record<string, string>): Promise<Reply> {
+  /**
+   * Check a token for red flags with the free checker. Never pays, and works without a wallet or token. The answer has
+   * `decision`, `reason` and `trade_test`, the result of a simulated buy and sale. New checks are limited to a few per
+   * hour for each IP address.
+   */
+  async freeCheck(token: string, chain = "base"): Promise<Record<string, unknown>> {
+    const call = { name: "check_token_or_pool", arguments: { token, chain } };
+    const reply = await this.send("/mcp", { src: "a" }, {}, { jsonrpc: "2.0", id: 1, method: "tools/call", params: call });
+    if (reply.status !== 200) throw this.error(reply);
+    const { result, error } = reply.body as {
+      result?: { isError?: boolean; content?: { text?: string }[] };
+      error?: { message?: string };
+    };
+    const text = result?.content?.[0]?.text ?? "";
+    let answer: unknown;
+    try {
+      answer = result?.isError ? undefined : JSON.parse(text);
+    } catch {
+      answer = undefined;
+    }
+    if (typeof answer !== "object" || answer === null) {
+      throw new DataDeskError(`The free check failed: ${(error?.message || text || "no details").slice(0, 300)}`);
+    }
+    return answer as Record<string, unknown>;
+  }
+
+  private async send(
+    path: string,
+    params: Record<string, unknown>,
+    headers: Record<string, string>,
+    json?: unknown,
+  ): Promise<Reply> {
     const url = new URL(this.baseUrl + path);
     for (const [name, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== "") url.searchParams.set(name, String(value));
@@ -141,7 +177,13 @@ export class DataDeskClient {
     let text: string;
     try {
       response = await this.fetch(url, {
-        headers: { "User-Agent": this.userAgent, Accept: "application/json", ...headers },
+        ...(json === undefined ? {} : { method: "POST", body: JSON.stringify(json) }),
+        headers: {
+          "User-Agent": this.userAgent,
+          Accept: "application/json",
+          ...(json === undefined ? {} : { "Content-Type": "application/json" }),
+          ...headers,
+        },
         // A token or signed payment must never travel to another host.
         redirect: "manual",
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -165,6 +207,7 @@ export class DataDeskClient {
 
   private error({ status, body }: Reply): DataDeskError {
     const message = String(body.error ?? "no details").slice(0, 300);
+    if (status === 422 && body.free_check) return new NotSoldError(message);
     if (status !== 402) return new DataDeskError(`HTTP ${status}: ${message}`);
     if (this.token || this.key) return new DataDeskError(`The payment was not accepted: ${message}`);
     return new DataDeskError(

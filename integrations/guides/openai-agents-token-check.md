@@ -4,10 +4,10 @@ An agent that can buy tokens can also buy a trap. You can tell the model to chec
 This guide puts the check inside the buy tool, so no purchase happens without it.
 
 It uses the [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) and
-[`agent-data-desk`](https://pypi.org/project/agent-data-desk/). The first 5 answers are free and need no account.
+[`agent-data-desk`](https://pypi.org/project/agent-data-desk/). The check is free and needs no account or key.
 
 ```
-pip install openai-agents "agent-data-desk[pay]>=0.1.1"
+pip install openai-agents "agent-data-desk>=0.1.8"
 ```
 
 ## The code
@@ -16,7 +16,7 @@ pip install openai-agents "agent-data-desk[pay]>=0.1.1"
 from agents import Agent, Runner, function_tool
 from agent_data_desk import DataDeskClient, DataDeskError
 
-desk = DataDeskClient(max_price_usd=0.01, budget_usd=0.25)
+desk = DataDeskClient()
 
 
 def swap(token: str, chain: str, usd: float) -> str:
@@ -33,11 +33,13 @@ def buy_token(token: str, chain: str, usd: float) -> str:
         usd: Amount to spend in US dollars.
     """
     try:
-        answer = desk.get("/v1/token-check", {"token": token, "chain": chain})["data"]["answer"]
+        answer = desk.free_check(token, chain)
     except DataDeskError as exc:
         return f"Not bought: the check failed ({exc})"
-    if answer["decision"] != "NO_MATERIAL_RED_FLAGS_DETECTED":
-        return f"Not bought: {answer['decision']}. {answer['reason']}"
+    if answer.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED":
+        return f"Not bought: {answer.get('decision', 'no result')}. {answer.get('reason', '')}"
+    if (answer.get("trade_test") or {}).get("sell_ok") is not True:
+        return "Not bought: no test sale went through"
     return swap(token, chain, usd)
 
 
@@ -57,7 +59,7 @@ Set `OPENAI_API_KEY` to run it. The `swap` function only returns a text, so noth
 
 | Decision | What the code above does |
 |---|---|
-| `NO_MATERIAL_RED_FLAGS_DETECTED` | Buys |
+| `NO_MATERIAL_RED_FLAGS_DETECTED` | Buys, if a simulated sale went through |
 | `CAUTION` | Refuses. You could ask a person instead |
 | `INSUFFICIENT_DATA` | Refuses, because unknown is not good news |
 | `AVOID` | Refuses |
@@ -66,15 +68,15 @@ If the check itself fails, the tool refuses too.
 
 ## What the check cannot do
 
-- It never says that a token is safe. The answer lists what was not checked, in `not_run`.
+- It never says that a token is safe. It simulates one buy and one sale, at the moment of the check.
 - A new token can change within minutes: its maker can take the money out of the pool right after a clean result. Keep
   the amount small and check again before every purchase.
-- It works for tokens on EVM chains. It is not investment advice.
+- It is not investment advice.
 
-## Paying after the free answers
+## Limits of the free check
 
-A check costs about $0.005. Set `X402_PRIVATE_KEY` to the key of a small, separate wallet with a little USDC on Base, or
-`AGENT_DATA_DESK_TOKEN` to a prepaid token. Never use your main wallet. In the code above, the client refuses any answer
-over $0.01 and stops after $0.25. The [package page](https://pypi.org/project/agent-data-desk/) has the details.
+The server runs about 6 new checks per hour for each IP address, and has a limit per day for everyone together. A token
+that someone checked in the last few hours is answered from memory and doesn't count. When a limit is reached, the code above refuses to
+buy.
 
 To look at a token yourself, use the [free token check](https://strawberryking.synology.me/check?src=a) in a browser.

@@ -2,7 +2,7 @@ import type { Tool } from "ai";
 import { DataDeskClient, type DataDeskOptions } from "./client.js";
 import { toolDefinitions } from "./definitions.js";
 
-export { DataDeskClient, DataDeskError, type DataDeskOptions, type Feed, type FeedAnswer } from "./client.js";
+export { DataDeskClient, DataDeskError, NotSoldError, type DataDeskOptions, type Feed, type FeedAnswer } from "./client.js";
 export { type ToolDefinition, toolDefinitions } from "./definitions.js";
 
 /**

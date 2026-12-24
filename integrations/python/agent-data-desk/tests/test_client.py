@@ -44,15 +44,15 @@ def server(monkeypatch):
     class Server:
         calls, replies = [], []
 
-        def get(self, url, **kwargs):
-            self.calls.append({"url": url, **kwargs})
+        def request(self, method, url, **kwargs):
+            self.calls.append({"method": method, "url": url, **kwargs})
             if url.endswith("/v1/feeds"):
                 return reply(200, CATALOGUE)
             return self.replies.pop(0)
 
     fake = Server()
     fake.calls, fake.replies = [], []
-    monkeypatch.setattr(requests, "get", fake.get)
+    monkeypatch.setattr(requests, "request", fake.request)
     return fake
 
 
@@ -138,6 +138,39 @@ def test_only_feed_paths(server, path):
     with pytest.raises(DataDeskError):
         DataDeskClient().get(path)
     assert not server.calls
+
+
+NOT_SOLD = {"error": "Not for sale on base", "charged": False, "free_check": "https://example.test/check"}
+
+
+def mcp(answer, **changes):
+    return reply(200, {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps(answer)}], **changes}})
+
+
+def test_token_check_uses_the_free_checker_where_nothing_is_sold(server):
+    server.replies = [reply(422, NOT_SOLD), mcp({"decision": "CAUTION"})]
+    desk = DataDeskClient(KEY)
+    tools = {f.__name__: f for f in get_functions(desk)}
+    assert json.loads(tools["token_check"]("0xabc")) == {"data": {"decision": "CAUTION"}}
+    call = server.calls[1]
+    assert call["method"] == "POST" and call["url"].endswith("/mcp") and not call["allow_redirects"]
+    assert call["json"]["params"]["arguments"] == {"token": "0xabc", "chain": "base"}
+    assert desk.signed_usd == 0 and not any(map(signed, server.calls))
+
+
+def test_free_check_never_sends_the_prepaid_token(server):
+    server.replies = [mcp({"decision": "CAUTION"})]
+    DataDeskClient(token="adt_test").free_check("0xabc")
+    assert "Authorization" not in server.calls[0]["headers"]
+
+
+@pytest.mark.parametrize("answer", [
+    reply(429, {"error": "Too many checks"}), reply(200, {"error": {"message": "bad token"}}), reply(200, {"result": None}),
+    mcp({"decision": "CAUTION"}, isError=True), mcp("text")])
+def test_failed_free_check_raises(server, answer):
+    server.replies = [answer]
+    with pytest.raises(DataDeskError):
+        DataDeskClient().free_check("0xabc")
 
 
 def test_functions_return_json_and_never_raise(server):

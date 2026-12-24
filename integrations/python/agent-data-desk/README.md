@@ -48,12 +48,13 @@ There are separate packages for LangChain (`langchain-agent-data-desk`) and Crew
 from agent_data_desk import DataDeskClient
 
 desk = DataDeskClient()
-check = desk.get("/v1/token-check", {"token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "chain": "base"})["data"]
-print(check["answer"]["decision"], check["answer"]["reason"])
+check = desk.free_check("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "base")
+print(check["decision"], check["reason"])
+print(check["trade_test"])  # the result of a simulated buy and sale
 ```
 
-This check costs $0.005 after your free answers. An [example answer](https://strawberryking.synology.me/v1/token-check/preview?src=a)
-shows every field. The
+This check is free and needs no account or key. New checks are limited to about 6 per hour for each IP address, so a
+busy bot needs its own fallback. A result without red flags does not mean that a token is safe. The
 [guide for the OpenAI Agents SDK](https://github.com/wdhens/trading-bot-nas/blob/main/integrations/guides/openai-agents-token-check.md)
 shows how to make the check a hard rule for a buy tool.
 
@@ -61,7 +62,7 @@ shows how to make the check a hard rule for a buy tool.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `token_check` | Are there red flags before I buy this token? | $0.005 |
+| `token_check` | Are there red flags before I buy this token? | Free on most chains, $0.005 on BNB Chain |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
 The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
