@@ -12,24 +12,29 @@ def word(x):
     return (x[2:].lower() if isinstance(x, str) else f"{x:x}").rjust(64, "0")
 
 
-def simulate(calls):
-    block = {"stateOverrides": {ME: {"balance": hex(10**18)}},
-             "calls": [{"from": ME, **c} for c in calls]}
-    body = {"jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{"blockStateCalls": [block]}, "latest"]}
+def rpc(method, params):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     req = urllib.request.Request(RPC, json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "User-Agent": "sell-test/1"})
     reply = json.load(urllib.request.urlopen(req, timeout=20))
     if "error" in reply:
         raise RuntimeError(reply["error"]["message"])
-    return reply["result"][0]["calls"]
+    return reply["result"]
+
+
+def simulate(calls, block):
+    state = {"stateOverrides": {ME: {"balance": hex(10**18)}},
+             "calls": [{"from": ME, **c} for c in calls]}
+    return rpc("eth_simulateV1", [{"blockStateCalls": [state]}, block])[0]["calls"]
 
 
 def sell_test(token):
+    block = hex(int(rpc("eth_blockNumber", []), 16) - 3)      # use one block, or the price can move in between
     end = word(int(time.time()) + 3600)
     buy = {"to": ROUTER, "value": hex(SIZE), "data": "0xb6f9de95" + word(0) + word(128) + word(ME) + end
            + word(2) + word(WETH) + word(token)}
     balance = {"to": token, "data": "0x70a08231" + word(ME)}
-    bought = simulate([buy, balance])
+    bought = simulate([buy, balance], block)
     if bought[0]["status"] != "0x1":
         return "could not buy (no Uniswap v2 pool, or the purchase was refused)"
     amount = int(bought[1]["returnData"], 16)
@@ -37,7 +42,7 @@ def sell_test(token):
     sell = {"to": ROUTER, "data": "0x791ac947" + word(amount) + word(0) + word(160) + word(ME) + end
             + word(2) + word(token) + word(WETH)}
     wallet = {"to": MULTICALL, "data": "0x4d2301cc" + word(ME)}          # getEthBalance
-    result = simulate([buy, approve, wallet, sell, wallet])
+    result = simulate([buy, approve, wallet, sell, wallet], block)
     if result[3]["status"] != "0x1":
         return "bought, but the sale was refused"
     back = int(result[4]["returnData"], 16) - int(result[2]["returnData"], 16)
