@@ -6,5 +6,5 @@ colorTo: blue
 sdk: static
 pinned: false
 license: mit
-short_description: Gratis berekening en leveranciersoverzicht dubbele energiebelasting (NL)
+short_description: Thuisbatterij na saldering: rekenhulp en leveranciers
 ---
