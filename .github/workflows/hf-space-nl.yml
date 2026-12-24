@@ -1,0 +1,27 @@
+# Deploy the free static HF Space agentdatadesk/nl-tools (Dutch calculators and the idea board, hf/space-nl). Needs HF_TOKEN.
+name: Hugging Face NL tools deploy
+on:
+  push:
+    branches: [main]
+    paths: ["hf/space-nl/**", "hf/deploy_space.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: {group: hf-space-nl, cancel-in-progress: true}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_REPO: agentdatadesk/nl-tools
+          SPACE_SDK: static
+          SPACE_DIR: space-nl
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
+          python3 -m pip install -q huggingface_hub
+          python3 hf/deploy_space.py
+          for p in "" ere-zonnedimmer.html zzp-uurtarief.html; do curl -s -o /dev/null -w "$p %{http_code}\n" "https://agentdatadesk-nl-tools.hf.space/$p"; done
