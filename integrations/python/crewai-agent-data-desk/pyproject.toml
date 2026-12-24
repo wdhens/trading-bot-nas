@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "crewai-agent-data-desk"
-version = "0.1.7"
+version = "0.1.8"
 description = "CrewAI tools that check a token for red flags before a trade. Pay per call with x402, first answers free."
 readme = "README.md"
 license = "MIT"

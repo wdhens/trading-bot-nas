@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-data-desk"
-version = "0.1.7"
+version = "0.1.8"
 description = "Crypto token risk check for AI agents and trading bots: contract red flags and liquidity on Base, Ethereum and more. Free checker, then pay per call with x402."
 readme = "README.md"
 license = "MIT"

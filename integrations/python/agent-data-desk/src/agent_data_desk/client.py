@@ -10,6 +10,7 @@ A wallet only ever signs a payment that is USDC on Base, goes to the desk's own 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -19,7 +20,7 @@ from typing import Any, Mapping
 
 import requests
 
-__version__ = "0.1.7"
+__version__ = "0.1.8"
 
 BASE_URL = "https://strawberryking.synology.me"
 NETWORK = "eip155:8453"
@@ -35,6 +36,10 @@ class DataDeskError(Exception):
 
 class PaymentRequired(DataDeskError):
     """The free trial is used up and no wallet or token is set."""
+
+
+class NotSold(DataDeskError):
+    """The full answer is not sold for this token's chain. Nothing was charged. Use ``free_check`` instead."""
 
 
 class BudgetExceeded(DataDeskError):
@@ -116,13 +121,39 @@ class DataDeskClient:
             raise self._error(response)
         return self._json(response)
 
+    def free_check(self, token: str, chain: str = "base") -> dict[str, Any]:
+        """Check a token for red flags with the free checker. Never pays, and works without a wallet or token.
+
+        The answer has ``decision``, ``reason`` and ``trade_test``, the result of a simulated buy and sale. New checks
+        are limited to a few per hour for each IP address.
+        """
+        call = {"name": "check_token_or_pool", "arguments": {"token": token, "chain": chain}}
+        response = self._send("/mcp", {"src": "a"}, {}, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
+        if response.status_code != 200:
+            raise self._error(response)
+        body = self._json(response)
+        try:
+            text = body["result"]["content"][0]["text"]
+            answer = None if body["result"].get("isError") else json.loads(text)
+        except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+            text, answer = "", None
+        if not isinstance(answer, dict):
+            error = body.get("error")
+            message = (error.get("message") if isinstance(error, dict) else None) or text or "no details"
+            raise DataDeskError(f"The free check failed: {str(message)[:300]}")
+        return answer
+
     # -- HTTP ------------------------------------------------------------------------------------------------
 
-    def _send(self, path: str, query: Mapping[str, str], headers: Mapping[str, str]) -> requests.Response:
+    def _send(
+        self, path: str, query: Mapping[str, str], headers: Mapping[str, str], body: Any = None
+    ) -> requests.Response:
         try:
             # No redirects: a token or signed payment must never travel to another host.
-            return requests.get(
+            return requests.request(
+                "GET" if body is None else "POST",
                 self._base_url + path,
+                json=body,
                 params=query,
                 headers={"User-Agent": self._user_agent, "Accept": "application/json", **headers},
                 timeout=self._timeout,
@@ -158,9 +189,12 @@ class DataDeskClient:
                 "AGENT_DATA_DESK_TOKEN (prepaid, see /v1/credit)."
             )
         try:
-            message = str(self._json(response).get("error", ""))[:300]
+            body = self._json(response)
         except DataDeskError:
-            message = ""
+            body = {}
+        message = str(body.get("error", ""))[:300]
+        if response.status_code == 422 and body.get("free_check"):
+            return NotSold(message)
         return DataDeskError(f"HTTP {response.status_code}: {message or 'no details'}")
 
     # -- Payment ---------------------------------------------------------------------------------------------

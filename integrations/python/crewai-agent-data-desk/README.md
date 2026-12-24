@@ -39,7 +39,7 @@ To give an agent fewer tools, filter the list by name: `[t for t in get_tools() 
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `token_check` | Are there red flags before I buy this token? | $0.005 |
+| `token_check` | Are there red flags before I buy this token? | Free on most chains, $0.005 on BNB Chain |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
 The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
