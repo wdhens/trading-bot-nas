@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://agentdatadesk-thuisbatterij-na-saldering.static.hf.space/sitemap.xml
