@@ -4,7 +4,7 @@ Usage: try_counts.py FILE [STATS_URL]. FILE is JSON {"last","total","exclude","l
 last read means the server restarted: the new value is added in full. "exclude" = our own test hits counted once at start,
 subtracted in the report. Only humans [0] and bots [1] of route /health are kept."""
 import json, os, sys, time, urllib.request
-TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a"] + ["v%d" % i for i in range(1, 11)]
+TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a","t7o","t7s","t7a"] + ["v%d" % i for i in range(1, 11)]
 path = sys.argv[1]
 url = sys.argv[2] if len(sys.argv) > 2 else "https://strawberryking.synology.me/v1/stats"
 with urllib.request.urlopen(url, timeout=30) as r:

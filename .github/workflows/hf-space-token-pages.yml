@@ -1,0 +1,38 @@
+# Deploy the free static HF Space agentdatadesk/can-you-sell-base-tokens (dated token pages, made by hf/token_pages.py, hf/space-token-pages). Needs HF_TOKEN.
+name: Hugging Face token pages deploy
+on:
+  push:
+    branches: [main]
+    paths: ["hf/space-token-pages/**", "hf/deploy_space.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: {group: hf-space-token-pages, cancel-in-progress: true}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_REPO: agentdatadesk/can-you-sell-base-tokens
+          SPACE_SDK: static
+          SPACE_DIR: space-token-pages
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set, skipping"; exit 0; fi
+          python3 -m pip install -q huggingface_hub
+          python3 hf/deploy_space.py
+          python3 -c "from huggingface_hub import HfApi;i=HfApi().space_info('agentdatadesk/can-you-sell-base-tokens');print('host',i.host,'files',[s.rfilename for s in i.siblings])"
+          for i in 1 2 3 4 5 6; do c=$(curl -sL -o /dev/null -w "%{http_code}" "https://agentdatadesk-can-you-sell-base-tokens.static.hf.space/"); echo "try $i: $c"; [ "$c" = 200 ] && break; sleep 20; done
+          # tell Bing and other IndexNow search engines about the pages (no account needed; key file is in the Space)
+          for u in "" aero.html uni.html usdt.html dola.html virtual.html brett.html spx.html aixbt.html well.html; do echo "https://agentdatadesk-can-you-sell-base-tokens.static.hf.space/$u"; done > /tmp/urls
+          python3 - <<'PY'
+          import json,urllib.request
+          urls=open('/tmp/urls').read().split()
+          body=json.dumps({"host":"agentdatadesk-can-you-sell-base-tokens.static.hf.space","key":"5a3cd7d702477aefec95999a090a33c4","keyLocation":"https://agentdatadesk-can-you-sell-base-tokens.static.hf.space/5a3cd7d702477aefec95999a090a33c4.txt","urlList":urls}).encode()
+          try:
+              r=urllib.request.urlopen(urllib.request.Request("https://api.indexnow.org/indexnow",body,{"Content-Type":"application/json"}),timeout=30);print("indexnow",r.status)
+          except Exception as e: print("indexnow failed",e)
+          PY
