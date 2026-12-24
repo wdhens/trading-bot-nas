@@ -1,0 +1,8 @@
+measurement,result,count,out_of
+"Uniswap v2 census on Base, 2026-12-22","bought and sold in simulation",3515,3918
+"Uniswap v2 census on Base, 2026-12-22","purchase refused",70,3918
+"Uniswap v2 census on Base, 2026-12-22","bought, but the sale was refused",18,3918
+"Uniswap v2 census on Base, 2026-12-22","pool under $250, not tested",315,3918
+"New pools on Base, created 2026-11-26 to 2026-12-20","less than 10% of the money left 1 hour after creation",866,888
+"New pools on Base, created 2026-11-26 to 2026-12-20","less than 10% of the money left 1 day after creation",881,888
+"Second random set of new pools on Base","less than 10% of the money left 1 day later",195,196
