@@ -85,6 +85,17 @@ class Pages(unittest.TestCase):
             self.assertEqual(sent[1]["host"], "new.test")
             self.assertEqual(m.indexnow_summary()["new.test"]["last"]["status"], 202)
 
+    def test_indexnow_never_sends_the_personal_address(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m.urllib.request, "urlopen") as post:
+            for base in ("https://someone.synology.me", "https://Someone.Synology.me:443"):
+                with mock.patch.object(m, "PUBLIC_BASE_URL", base):
+                    self.assertIsNone(m.indexnow_submit())
+            post.assert_not_called()
+            self.assertEqual(m.indexnow_summary(), {})
+
     def test_indexnow_failure_is_tried_again(self):
         import tempfile
         from unittest import mock

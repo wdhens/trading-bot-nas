@@ -1451,13 +1451,15 @@ def indexnow_submit() -> Optional[Dict[str, Any]]:
     """Send the sitemap addresses this host has not sent before (a new host starts at zero). None = nothing to do."""
     if not CHECKER_ENABLED or not INDEXNOW_KEY or not INDEXNOW_URL or not PUBLIC_BASE_URL.startswith("https://"):
         return None
+    host = urllib.parse.urlsplit(PUBLIC_BASE_URL).netloc
+    if (urllib.parse.urlsplit(PUBLIC_BASE_URL).hostname or "").endswith(".synology.me"):
+        return None                       # a personal address: wait for the neutral one, search engines remember for long
     mark = os.path.join(DATA_DIR, "indexnow.json")
     try:
         with open(mark, encoding="utf-8") as fh:
             state = json.load(fh)
     except (OSError, ValueError):
         state = {}
-    host = urllib.parse.urlsplit(PUBLIC_BASE_URL).netloc
     row = state.setdefault(host, {"sent": []})
     urls = [_html.unescape(u) for u in re.findall(r"<loc>(.*?)</loc>", checker_sitemap())]
     new = [u for u in urls if u not in set(row["sent"])][:10000]
