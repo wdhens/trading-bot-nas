@@ -30,7 +30,7 @@ class Live(unittest.TestCase):
                 raise r
             return r, {}
         for p in (mock.patch.object(m, "_facilitator_post", post),
-                  mock.patch.object(m, "record_sale", lambda f, s, ua=None: self.sales.append((f["path"], f["price"]))),
+                  mock.patch.object(m, "record_sale", lambda f, s, ua=None, ip=None: self.sales.append((f["path"], f["price"]))),
                   mock.patch.object(m, "FACILITATOR_BASE", m.CDP_FACILITATOR),  # as on the live server
                   mock.patch.object(m, "_cached", lambda k, ttl, b: ({"answer": 42}, {"age_sec": 0})),
                   mock.patch.object(m, "JOURNEY_PATH", os.path.join(t.name, "j.json")),

@@ -1,0 +1,187 @@
+"""?ref= and ?src= in a link: visit, free check, trial and sale land under that tag, once per client and day, without ourselves."""
+import http.client, json, os, sys, tempfile, threading, unittest
+from unittest import mock
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("PUBLIC_BASE_URL", "https://example.test")
+import test_pay_server as base
+m = base.m
+UA = "Mozilla/5.0 test"
+FEED = {"path": "/v1/stablecoins", "price": "10000", "key": "stablecoins"}
+
+
+class Attribution(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = t.name
+        sales = {k: (type(v)() if isinstance(v, (dict, list)) else v) for k, v in m._SALES.items()}
+        for p in (mock.patch.object(m, "REF_PATH", os.path.join(t.name, "r.json")), mock.patch.object(m, "TRIAL_PATH", os.path.join(t.name, "t.json")),
+                  mock.patch.object(m, "SALES_FILE", os.path.join(t.name, "s.jsonl")), mock.patch.object(m, "PUBLIC_BASE_URL", "https://x.test"),
+                  mock.patch.dict(m._JOURNEY, {}, clear=True), mock.patch.dict(m._LOOKERS, {}, clear=True), mock.patch.dict(m._REF_DAY, {}, clear=True),
+                  mock.patch.dict(m._REF_BASE, {"days": {}, "ok": True}), mock.patch.dict(m._REF_OWN, {"ips": {"8.8.4.4"}}), mock.patch.dict(m._SALES, sales),
+                  mock.patch.object(m, "build_feed_answer", lambda feed, params: ({"params": params}, {"age_sec": 0}))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.srv = m.BoundedThreadingHTTPServer(("127.0.0.1", 0), m.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def get(self, path, ip="1.1.1.1", ua=UA, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=20)
+        c.request("GET", path, headers=dict({"User-Agent": ua, "X-Forwarded-For": ip, "Accept": "text/html"}, **headers))
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    def rows(self):
+        with m._STATS_LOCK:
+            d = m.ref_days()
+        return list(d.values())[-1] if d else {}
+
+    def test_one_tagged_visit_shows_under_its_tag(self):
+        self.get("/?ref=builders")
+        self.get("/?ref=builders")                               # the same visitor again
+        self.assertEqual(self.rows(), {"builders": {"visit": 1, "front_page": 1}})
+        self.get("/?src=x", ip="1.0.0.1")                        # the older spelling means the same
+        self.assertEqual(self.rows()["x"]["visit"], 1)
+
+    def test_tag_follows_the_visitor_to_trial_and_sale(self):
+        self.get("/?ref=market")
+        self.assertEqual(self.get("/v1/stablecoins?coin=USDC&trial=1")[0], 200)
+        self.assertEqual((self.rows()["market"]["free_answer"], self.rows()["market"]["visit"]), (1, 1))
+        m.record_sale(FEED, {"payer": "0x" + "4" * 40}, UA, "1.1.1.1")
+        with m._STATS_LOCK:
+            paid = m.ref_summary()["paid"]
+        self.assertEqual(paid, {"market": {"paid_calls": 1, "usd": 0.01, "buyer_days": 1}})
+        self.get("/?src=tg", ip="1.0.0.9")
+        with m._STATS_LOCK:
+            totals = m.ref_summary()["totals"]
+        self.assertEqual(totals["market"], {"visits": 1, "free_checks": 0, "trials": 1, "sales": 1, "usd": 0.01})
+        self.assertEqual(totals["tg"], {"visits": 1, "free_checks": 0, "trials": 0, "sales": 0, "usd": 0.0})
+        with open(m.SALES_FILE) as fh:
+            self.assertEqual(json.loads(fh.read())["ref"], "market")      # so it survives a restart
+
+    def test_first_link_wins_and_a_link_beats_a_plain_visit(self):
+        self.get("/")
+        self.assertEqual(list(self.rows()), ["direct"])
+        self.get("/?ref=x")
+        self.get("/?ref=market")
+        self.assertEqual(self.rows(), {"x": {"visit": 1, "front_page": 1}})
+
+    def test_without_tag_the_kind_of_site(self):
+        self.get("/", Referer="https://www.google.com/")
+        self.get("/", ip="1.0.0.1", Referer="https://x.test/check")       # inside our own pages
+        self.assertEqual(sorted(self.rows()), ["direct", "search"])
+
+    def test_we_and_bots_are_not_counted(self):
+        self.get("/?ref=x", ip="8.8.4.4")                        # our own public address
+        self.get("/?ref=x", ip="192.168.1.20")
+        self.get("/?ref=x", ua="adt-selftest/1")
+        self.get("/?ref=x", ua="GPTBot")
+        self.assertEqual(self.rows(), {})
+        m.record_sale(FEED, {"payer": m.PAY_TO}, UA, "1.1.1.1")
+        m.record_sale(FEED, {"payer": "0x" + "5" * 40}, UA, "8.8.4.4")
+        with m._STATS_LOCK:
+            self.assertEqual(m.ref_summary()["paid"], {})
+
+    def test_a_tag_never_breaks_or_changes_a_paid_feed(self):
+        st, body = self.get("/v1/stablecoins?coin=USDC&trial=1&ref=builders", Accept="application/json")
+        self.assertEqual((st, json.loads(body)["data"]["params"]), (200, {"coin": "USDC", "chain": "ethereum"}))
+        for path, want in (("/v1/a?ref=x", "/v1/a"), ("/v1/a?x=1&src=y&z=2", "/v1/a?x=1&z=2"), ("/check?ref=x", "/check?ref=x"),
+                           ("/v1/a?pref=1", "/v1/a?pref=1"), (m.XM_FEED["path"] + "?ref=x&src=y", m.XM_FEED["path"] + "?ref=x")):
+            self.assertEqual(m.without_tags(path), want)
+
+    def test_odd_tags_are_dropped(self):
+        for i, tag in enumerate(("%3Cscript%3E", "a" * 40, "x%20y", "")):
+            self.get("/?ref=" + tag, ip="1.0.0.%d" % (i + 1))
+        self.assertEqual(list(self.rows()), ["direct"])
+
+    def test_totals_survive_a_restart_and_hold_no_client(self):
+        self.get("/?ref=builders")
+        m.ref_save()
+        with open(m.REF_PATH) as fh:
+            text = fh.read()
+        self.assertNotIn("1.1.1.1", text)
+        self.assertNotIn(m.client_id_today(UA, "1.1.1.1"), text)
+        m._REF_DAY.clear()
+        m._REF_BASE["days"] = {}
+        m.ref_load()
+        self.assertEqual(self.rows()["builders"]["visit"], 1)
+        with open(m.REF_PATH, "w") as fh:
+            fh.write("{broken")
+        m._REF_BASE["ok"] = False
+        m.ref_load()
+        m.ref_save()                                             # a file we cannot read is never overwritten
+        with open(m.REF_PATH) as fh:
+            self.assertEqual(fh.read(), "{broken")
+
+    # ---- 3.129.0: a tag in the link of a paid route changes neither the answer, the price nor the refusal
+    PAID = {"/v1/token-verdict": "token=0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82&chain=bnb", "/v1/token-check": "token=0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82&chain=bnb",
+            "/v1/token-track": "token=0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82&chain=bnb", "/v1/pool-track": "pool=ETH-USDC&chain=base",
+            "/v1/pool-verdict": "pool=ETH-USDC", "/v1/aave": "chain=base&asset=USDC", "/v1/fx": "from=USD&to=JPY"}
+
+    def test_tag_on_every_paid_route_gives_the_same_price(self):
+        with mock.patch.object(m, "extra_accepts_v2", lambda feed: []):
+            for path in m.FEEDS_BY_PATH:
+                q = self.PAID.get(path, "")
+                plain = self.get(path + ("?" + q if q else ""))
+                for tag in ("src=x", "ref=x"):
+                    for url in (path + "?" + (q + "&" if q else "") + tag, path + "?" + tag + ("&" + q if q else "")):
+                        if path == m.XM_FEED["path"] and tag == "ref=x":
+                            continue                         # reads ref itself
+                        got = self.get(url)
+                        self.assertEqual(got[0], plain[0], url)
+                        if plain[0] == 402:
+                            a, b = json.loads(plain[1]), json.loads(got[1])
+                            self.assertEqual((a["error"], a["accepts"], a["resource"]), (b["error"], b["accepts"], b["resource"]), url)
+        for path, q in self.PAID.items():
+            if path in m.FEEDS_BY_PATH:
+                st, body = self.get(path + "?" + q + "&src=x")
+                self.assertEqual((st, "Unknown parameter" in body), (402, False), path)
+        self.assertEqual(self.get("/v1/token-verdict?" + self.PAID["/v1/token-verdict"] + "&srcx=1")[1].count("Unknown parameter"), 1)
+
+    def test_paid_link_with_a_tag_is_counted_and_kept_with_the_sale(self):
+        seen, url = [], "/v1/token-verdict?" + self.PAID["/v1/token-verdict"] + "&src=card-a1"
+        feed = m.FEEDS_BY_PATH["/v1/token-verdict"]
+        with mock.patch.dict(feed, {"qbuilder": lambda p: seen.append(p) or {"feed": "x"}}), mock.patch.dict(m._SRC_HITS, {}, clear=True), \
+                mock.patch.object(m, "parse_payment_header", lambda h: ({"accepted": {}}, 2, "")), mock.patch.object(m, "check_payload_matches", lambda *a: ""), \
+                mock.patch.object(m, "attach_discovery", lambda *a: None), mock.patch.object(m, "verify_payment", lambda *a: (True, "")), \
+                mock.patch.object(m, "settle_payment", lambda *a: (True, "", {"payer": "0x" + "5" * 40})):
+            self.assertEqual(self.get(url)[0], 200)
+            self.assertEqual(m._SRC_HITS["card-a1"]["/v1/token-verdict"], [1, 0])
+        self.assertNotIn("src", seen[0])
+        with open(m.SALES_FILE) as fh:
+            self.assertEqual(json.loads(fh.read())["ref"], "card-a1")
+        self.assertEqual(self.rows()["card-a1"]["visit"], 1)
+
+    def test_power_prices_survive_a_restart(self):
+        now = 1_800_000_000
+        good = {"ts": now - 7200, "unix": [now - 3600, now], "price": [90.0, 80.0], "license": "CC BY 4.0"}
+        old = dict(good, unix=[now - 90000, now - 86400])
+        with mock.patch.object(m, "EU_ZONES_PATH", os.path.join(self.dir, "z.json")), mock.patch.dict(m._EU_ZONES, {"NL": good, "BE": old, "FR": {"ts": 5}}, clear=True):
+            m.eu_zones_save()
+            m._EU_ZONES.clear()
+            m.eu_zones_load(now)
+            self.assertEqual(m._EU_ZONES, {"NL": good})
+            down = mock.Mock(side_effect=OSError("HTTP Error 503"))
+            with mock.patch.object(m, "_http_get_json", down):
+                self.assertEqual(len(m._nl_prices_ec(now)), 2)
+                self.assertTrue(down.called)                     # the source is still asked first
+                with self.assertRaises(OSError):
+                    m._nl_prices_ec(now + 7200)                  # never prices of the past
+            for bad in ("{broken", "[]", '{"NL": 3}'):
+                with open(m.EU_ZONES_PATH, "w") as fh:
+                    fh.write(bad)
+                m._EU_ZONES.clear()
+                m.eu_zones_load(now)
+                self.assertEqual(m._EU_ZONES, {})
+
+    def test_bot_state_is_readable_while_the_bot_never_ran(self):
+        with mock.patch.object(m, "TG_STATUS_PATH", os.path.join(self.dir, "telegram-bot", "status.json")):
+            with open(os.path.join(self.dir, "pay_state.json"), "w") as fh:
+                json.dump({"last_tg": None}, fh)
+            self.assertEqual(m.telegram_setup(), {"token_set": False, "start": "not_tried", "last_error": None})
+
+
+if __name__ == "__main__":
+    unittest.main()
