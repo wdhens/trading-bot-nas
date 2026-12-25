@@ -89,7 +89,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.129.2"
+VERSION = "3.129.3"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -4746,6 +4746,10 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
     dims = with_pool_age(chain, dims, recognized, liq)
     decision, why = verdict_decide(dims, recognized)
+    if decision == "NO_MATERIAL_RED_FLAGS_DETECTED" and not recognized and sim is not None and not sim.get("tested"):
+        # 25 Dec 2026: a token on BNB Chain that refuses every sale got a clean result, because that one test trade could not be finished.
+        decision, why = "INSUFFICIENT_DATA", "we could not finish a test sale, so we do not know whether this token can be sold ({}); nothing else was found".format(
+            sim.get("why") or "no answer")
     ev = verdict_evidence(dims, flags, owner_kind, sim, liq, recognized, chain)
     return {"decision": decision, "confidence": round(0.9 * read / expected, 2) if expected else 0.0, "reason": why, "evidence": ev,
             "dimensions": dims, "recognized_protocol_reserve": recognized,
