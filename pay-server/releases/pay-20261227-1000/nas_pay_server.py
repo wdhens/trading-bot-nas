@@ -1268,6 +1268,16 @@ def stroomprijs_page() -> str:
         tax="{:.4f}".format(NL_TAX_EUR_KWH_EX_VAT).replace(".", ","), mk="{:.2f}".format(NL_MARKUP_EUR_KWH_EX_VAT).replace(".", ","))
 
 
+def stroomprijs_down_page() -> str:
+    """Sent with a 503 while the price source does not answer: plain words, no technical error, and no old prices."""
+    return ('<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            "<title>Stroomprijs vandaag: tijdelijk niet beschikbaar</title>"
+            "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45}</style></head><body>"
+            "<h1>Stroomprijs vandaag</h1><p><b>De stroomprijzen zijn tijdelijk niet beschikbaar.</b> De bron van onze prijzen geeft op dit "
+            "moment geen antwoord. We tonen liever niets dan verouderde prijzen. Zodra de bron weer werkt, staan de prijzen hier "
+            "vanzelf terug.</p></body></html>")
+
+
 def build_nl_energy_cost() -> Dict:
     base = build_nl_energy()
     now_ts = int(time.time())
@@ -1728,8 +1738,8 @@ def build_nl_today() -> Dict:
         e, _ = _cached("nl_energy", 900, build_nl_energy)
         out["energy"] = {"now": e.get("now"), "today": e.get("today"),
                          "cheapest_windows": e.get("cheapest_windows"), "tomorrow_published": e.get("tomorrow_published")}
-    except Exception as exc:  # noqa: BLE001
-        out["errors"]["energy"] = str(exc)[:100]
+    except Exception as exc:  # noqa: BLE001 - power prices are the main part of this answer: without them nothing is sold
+        raise RuntimeError("power prices are temporarily unavailable: {}".format(str(exc)[:100]))
     try:
         req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=12) as resp:
@@ -1742,8 +1752,6 @@ def build_nl_today() -> Dict:
         out["trains"] = {"active": len(rows), "disruptions": rows[:20]} if rows is not None else {"status": "not configured yet"}
     except Exception as exc:  # noqa: BLE001
         out["errors"]["trains"] = str(exc)[:100]
-    if len(out["errors"]) >= 3:
-        raise RuntimeError("all NL sources failed: {}".format(out["errors"]))
     out["note"] = ("One call for a Dutch day: power prices and cheapest hours, official weather warnings (KNMI via "
                    "MeteoAlarm) and NS rail disruptions. Sources: Energy-Charts (CC BY 4.0 SMARD), MeteoAlarm (CC BY 4.0), NS API.")
     return out
@@ -20661,7 +20669,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, with_affiliates(stroomprijs_page(), "stroomprijs", "nl").encode("utf-8"), "text/html; charset=utf-8",
                            {"Cache-Control": "public, max-age=900"})
             except Exception as exc:  # noqa: BLE001
-                self._send_json(502, {"error": "prices unavailable right now: " + str(exc)[:120]})
+                print("stroomprijs page without prices: {}".format(str(exc)[:120]))
+                self._send(503, stroomprijs_down_page().encode("utf-8"), "text/html; charset=utf-8",
+                           {"Cache-Control": "no-store", "Retry-After": "900"})
             return
         if path in ENERGY_PAGES or path in ("/partners", "/partners/pending", "/v1/battery-report", "/v1/partner-apply"):
             if not ENERGY_LIVE:   # 3.43.0: dark until the person's go-live OK
@@ -20706,8 +20716,10 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data, _ = _cached("nl_energy_cost_summary", 900, build_nl_energy_cost_summary)
                 self._send_json(200, data, {"Cache-Control": "public, max-age=900"})
-            except Exception as exc:
-                self._send_json(502, {"error": str(exc)[:200]})
+            except Exception as exc:  # noqa: BLE001
+                print("free power summary without prices: {}".format(str(exc)[:120]))
+                self._send_json(503, {"error": "Prices are temporarily unavailable: the price source is not answering. Try again later."},
+                                {"Cache-Control": "no-store", "Retry-After": "900"})
             return
         if path == "/v1/source-health":
             try:
