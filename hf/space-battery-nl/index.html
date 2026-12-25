@@ -33,7 +33,7 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <label>Dagen per jaar met zonne-overschot<small>Meestal 150 tot 250</small><input id="days" type="number" value="220"></label>
 <label>Prijs batterij inclusief installatie (EUR)<input id="price" type="number" value="1500"></label>
 <label>Levensduur die je meeneemt (jaren)<small>Alleen voor het overzicht over de levensduur; slijtage is niet meegenomen</small><input id="life" type="number" value="15"></label>
-<label>Scenario: verandering van de jaarwaarde vanaf 2029 (%)<small>Standaard 0 = uit. Het ontwerp van de ACM voor tijdsafhankelijke nettarieven (zie onder) noemt nog geen bedragen; vul hier zelf een aanname in, bijvoorbeeld -20 of +20.</small><input id="chg" type="number" value="0"></label>
+<label>Scenario (ontwerp, geen voorspelling): tijdsafhankelijke nettarieven vanaf 2029<small>Het ontwerp van de ACM (zie onder) noemt nog geen bedragen. Deze voorbeelden zeggen alleen: stel dat een batterij die in de avond levert vanaf 2029 per jaar zoveel extra waard wordt. Standaard uit.</small><select id="chg"><option value="0">Uit (huidige regels)</option><option value="50">Voorbeeld: 50 euro per jaar extra</option><option value="100">Voorbeeld: 100 euro per jaar extra</option></select></label>
 <label>Heeft je leverancier een vaste teruglever&shy;vergoeding per dag die stijgt met de teruglevering?
 <small>Sommige leveranciers rekenen een vast bedrag per dag, gestaffeld op jaarlijkse teruglevering. Zo niet, kies 'nee'.</small>
 <select id="tiered"><option value="1">Ja, gestaffeld (sommige leveranciers doen dit)</option><option value="0">Nee</option></select></label>
@@ -76,7 +76,7 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <ul class="note">
 <li><b>Besloten:</b> de salderingsregeling stopt per 1 januari 2027; tot 2030 geldt een ondergrens van 50% van de kale leveringsprijs voor teruglevering (Rijksoverheid). De rekenhulp hierboven gebruikt alleen dit.</li>
 <li><b>Ontwerp (ACM, gepubliceerd 8 oktober 2026):</b> tijdsafhankelijke nettarieven voor huishoudens en kleine aansluitingen (tot 3x80 ampère), ingangsdatum 1 januari 2029; een definitief besluit staat gepland voor begin 2027. Ongeveer een derde van de transportkosten blijft vast (op basis van aansluitcapaciteit), twee derde hangt af van hoeveel stroom je afneemt en wanneer. In de winter is het duurste blok 18 tot 22 uur (weegfactor 1,00); in de zomer geldt van 11 tot 17 uur geen kWh-tarief (0,00) en is 20 tot 24 uur het duurst (0,65). Op teruglevering aan het net zouden kleine aansluitingen geen transporttarief betalen. De ACM noemt geen bedragen: die verschillen per netbeheerder en per jaar (<a href="https://www.acm.nl/nl/publicaties/uitleg-bij-ontwerp-codebesluit-volume-en-tijdsafhankelijke-tarieven-voor-kleine-aansluitingen">ACM</a>, <a href="https://www.acm.nl/system/files/documents/ontwerp-codebesluit-volume-en-tijdsafhankelijke-tarieven-voor-kleine-aansluitingen-acm.pdf">ontwerpbesluit</a>, gelezen 25 december 2026).</li>
-<li>Wat dit voor een batterij betekent is daarom nog niet uit te rekenen: een batterij die 's avonds levert, zou dan meer nettarief mijden dan nu, maar hoeveel in euro's is niet bekend. Daarom staat het hierboven alleen als scenario-invoer (standaard uit) en zit het niet in de standaarduitkomst.</li>
+<li>Wat dit voor een batterij betekent is daarom nog niet uit te rekenen: een batterij die 's avonds levert, zou dan meer nettarief mijden dan nu, maar hoeveel in euro's is niet bekend. Daarom staat het hierboven alleen als voorbeeldscenario (standaard uit) en zit het niet in de standaarduitkomst.</li>
 </ul>
 <h2>Waar dit op rust</h2>
 <ul class="note">
@@ -108,9 +108,9 @@ function read(){var g=function(i){return parseFloat(document.getElementById(i).v
 function eur(x){return '€'+Math.round(x).toLocaleString('nl-NL')}
 function pay(price,v){return v>0?(price/v).toFixed(1).replace('.',',')+' jaar':'nooit'}
 function life(p,v){
-  var n=Math.max(1,Math.round(p.life)),f=1+p.chg/100,tot=0,yr=null,cum=0;
-  for(var y=1;y<=n;y++){var val=v*(y>=3?f:1);tot+=val;cum+=val;if(yr===null&&cum>=p.price)yr=y}
-  var s='<p><b>Over '+n+' jaar (vanaf 2027, bij de huidige regels'+(p.chg?', met je scenario vanaf 2029':'')+'):</b> '+eur(tot)+' waarde, '+(tot>=p.price?'ongeveer ':'')+eur(tot-p.price)+' na aftrek van de aanschafprijs'+(yr?'; terugverdiend in jaar '+yr:'; niet terugverdiend binnen die periode')+'.</p>';
+  var n=Math.max(1,Math.round(p.life)),tot=0,yr=null,cum=0;
+  for(var y=1;y<=n;y++){var val=v+(y>=3?p.chg:0);tot+=val;cum+=val;if(yr===null&&cum>=p.price)yr=y}
+  var s='<p><b>Over '+n+' jaar (vanaf 2027, '+(p.chg?'met het voorbeeldscenario vanaf 2029':'bij de huidige regels')+'):</b> '+eur(tot)+' waarde, '+(tot>=p.price?'ongeveer ':'')+eur(tot-p.price)+' na aftrek van de aanschafprijs'+(yr?'; terugverdiend in jaar '+yr:'; niet terugverdiend binnen die periode')+'.</p>';
   return s}
 var edited=false;
 function run(){
