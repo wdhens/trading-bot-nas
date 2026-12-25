@@ -40,3 +40,4 @@
 {"t":1798158269,"n":56,"down":["/v1/event-risk","/v1/lighter-funding","/v1/brief","/v1/regime"],"p50":0.52,"cert_days":56,"nas_30d":100.0}
 {"t":1798181534,"n":56,"down":["/v1/event-risk","/v1/lighter-funding","/v1/brief","/v1/regime"],"p50":0.39,"cert_days":56,"nas_30d":100.0}
 {"t":1798209558,"n":56,"down":[],"p50":0.53,"cert_days":56,"nas_30d":100.0}
+{"t":1798229628,"n":56,"down":[],"p50":0.57,"cert_days":55,"nas_30d":100.0}
