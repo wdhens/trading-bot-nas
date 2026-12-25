@@ -4,7 +4,7 @@ Usage: try_counts.py FILE [STATS_URL]. FILE is JSON {"last","total","exclude","l
 last read means the server restarted: the new value is added in full. "exclude" = our own test hits counted once at start,
 subtracted in the report. Only humans [0] and bots [1] are kept: route /check for the tags in CHECK_TAGS, else /health."""
 import json, os, sys, time, urllib.request
-TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a","t14o","t14s","t14a","e1"] + ["c-"+x for x in ("bright","overstappen","solarmag","mijnbatterij","homey","ha","radar","tweakers","eigenhuis","q","x","devto","linkedin")] + ["qgen","quse-fixed","quse-share","qcmp-bat","qcmp-pan","qcmp-wp","qcmp-iso"] + ["c-q-"+x for x in ("isde","x","bright","overstappen","solarmag","mijnbatterij","ha","q")] + ["v%d" % i for i in range(1, 11)]
+TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a","t14o","t14s","t14a","e1"] + ["c-"+x for x in ("bright","overstappen","solarmag","mijnbatterij","homey","ha","radar","tweakers","eigenhuis","q","x","devto","linkedin")] + ["qgen","quse-fixed","quse-share","qcmp-bat","qcmp-pan","qcmp-wp","qcmp-iso","qs-bat","qs-pan","qs-wp","qs-iso","qs-res","qs-copy","e2"] + ["c-s-"+x for x in ("x","isde","bright","overstappen","solarmag","mijnbatterij","anwb","hier","devto","bluesky","q","check","embed")] + ["c-q-"+x for x in ("isde","x","bright","overstappen","solarmag","mijnbatterij","ha","q")] + ["v%d" % i for i in range(1, 11)]
 # links to the free token check: a = guides and packages, art/bnb = our two Hugging Face articles, brain = Brain Board
 CHECK_TAGS = ["a", "art", "bnb", "brain"]
 TAGS += CHECK_TAGS
