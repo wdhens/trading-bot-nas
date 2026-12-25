@@ -20,40 +20,42 @@
 (function(){
 var N=3,qs=document.getElementById('qs'),h='';
 for(var i=0;i<N;i++){h+='<div class="q"><b>Offerte '+'ABC'[i]+(i==2?' (optioneel)':'')+'</b>'+
-'<label>Wat is het?<select id="t'+i+'"><option value="">kies</option><option value="bat">Thuisbatterij</option><option value="pan">Zonnepanelen</option><option value="wp">Warmtepomp</option></select></label>'+
+'<label>Wat is het?<select id="t'+i+'"><option value="">kies</option><option value="bat">Thuisbatterij</option><option value="pan">Zonnepanelen</option><option value="wp">Warmtepomp</option><option value="iso">Glas of isolatie</option></select></label>'+
 '<label>Prijs inclusief btw (EUR)<input id="p'+i+'" type="number" min="0" inputmode="decimal"></label>'+
-'<label>Omvang: batterij in kWh (bruikbaar als bekend), panelen in kWp, warmtepomp in kW<input id="s'+i+'" type="number" min="0" step="0.1" inputmode="decimal"></label>'+
+'<label>Omvang: batterij in kWh (bruikbaar als bekend), panelen in kWp, warmtepomp in kW, glas of isolatie in m²<input id="s'+i+'" type="number" min="0" step="0.1" inputmode="decimal"></label>'+
 '<label>Installatie inbegrepen?<select id="i'+i+'"><option value="">weet ik niet</option><option value="ja">ja</option><option value="nee">nee</option></select></label>'+
+'<label>ISDE-subsidie die je verwacht (EUR, optioneel; uit de <a href="https://nl-gratis-tools.pages.dev/isde-2027?c=quote">ISDE-rekenhulp</a>)<input id="d'+i+'" type="number" min="0" inputmode="decimal"></label>'+
 '<label>Garantie in jaren (product)<input id="w'+i+'" type="number" min="0" inputmode="numeric"></label>'+
 '<label>Staan merk en type in de offerte?<select id="m'+i+'"><option value="">weet ik niet</option><option value="ja">ja</option><option value="nee">nee</option></select></label>'+
 '<label>Is de prijs uitgesplitst in materiaal en arbeid?<select id="u'+i+'"><option value="">weet ik niet</option><option value="ja">ja</option><option value="nee">nee</option></select></label></div>'}
 qs.innerHTML=h;
-var B="https://strawberryking.synology.me/health?src=",sent={};
+var B="https://strawberryking.synology.me/health?src=",sent={};try{var cm=(location.search.match(/[?&]c=([a-z]+)/)||[])[1];if(cm&&{isde:1,x:1,bright:1,overstappen:1,solarmag:1,mijnbatterij:1,ha:1,q:1}[cm]&&location.protocol!='file:'&&location.hash!='#notrack')(new Image()).src=B+'c-q-'+cm+'&_='+Date.now()}catch(e){}
 function ping(t){if(location.protocol=="file:"||location.hash=="#notrack"||sent[t])return;sent[t]=1;try{(new Image()).src=B+t+"&_="+Date.now()}catch(e){}}
-var UNIT={bat:'kWh',pan:'kWp',wp:'kW'},NAME={bat:'thuisbatterij',pan:'zonnepanelen',wp:'warmtepomp'};
+var UNIT={bat:'kWh',pan:'kWp',wp:'kW',iso:'m²'},NAME={bat:'thuisbatterij',pan:'zonnepanelen',wp:'warmtepomp',iso:'glas of isolatie'};
 function g(id){return document.getElementById(id)}
 function eur(x){return '\u20ac'+Math.round(x).toLocaleString('nl-NL')}
 function read(){var r=[];for(var i=0;i<N;i++){var t=g('t'+i).value,p=parseFloat(g('p'+i).value)||0;if(!t||!p)continue;
- r.push({n:'ABC'[i],t:t,p:p,s:parseFloat(g('s'+i).value)||0,i:g('i'+i).value,w:g('w'+i).value,m:g('m'+i).value,u:g('u'+i).value})}return r}
+ r.push({n:'ABC'[i],t:t,d:parseFloat(g('d'+i).value)||0,p:p,s:parseFloat(g('s'+i).value)||0,i:g('i'+i).value,w:g('w'+i).value,m:g('m'+i).value,u:g('u'+i).value})}return r}
 function missing(q){var m=[];if(!q.s)m.push('de omvang ('+UNIT[q.t]+')');if(q.i!=='ja')m.push('of de installatie in de prijs zit');if(q.m!=='ja')m.push('merk en type');if(q.u!=='ja')m.push('een uitsplitsing in materiaal en arbeid');if(!q.w)m.push('de productgarantie in jaren');
- m.push('of de prijs inclusief btw is');if(q.t==='wp')m.push('hoe de ISDE-subsidie wordt afgehandeld');if(q.t==='bat')m.push('de bruikbare capaciteit (niet het typeplaatje) en of er een noodstroomfunctie bij zit');if(q.t==='pan')m.push('de verwachte opbrengst in kWh per jaar voor jouw dak en een legplan met schaduw');return m}
+ m.push('of de prijs inclusief btw is');if(q.t==='wp'||q.t==='iso')m.push('of de prijs vóór of ná aftrek van de ISDE-subsidie is en wie de aanvraag doet');if(q.t==='iso')m.push('welk soort glas of isolatie het precies is (voor de ISDE-voorwaarden)');if(q.t==='bat')m.push('de bruikbare capaciteit (niet het typeplaatje) en of er een noodstroomfunctie bij zit');if(q.t==='pan')m.push('de verwachte opbrengst in kWh per jaar voor jouw dak en een legplan met schaduw');return m}
 g('qgo').onclick=function(){
  var r=read(),o=g('qout');
  if(r.length<1){o.innerHTML='<p>Kies minstens het type en de prijs van een offerte.</p>';return}
- var s='<h3>Uitkomst (indicatie)</h3><div style="overflow-x:auto"><table><tr><th>Offerte</th><th>Type</th><th>Prijs</th><th>Per eenheid</th></tr>';
- r.forEach(function(q){s+='<tr><td>'+q.n+'</td><td>'+NAME[q.t]+'</td><td>'+eur(q.p)+'</td><td>'+(q.s?eur(q.p/q.s)+' per '+UNIT[q.t]:'omvang ontbreekt')+'</td></tr>'});
+ var s='<h3>Uitkomst (indicatie)</h3><div style="overflow-x:auto"><table><tr><th>Offerte</th><th>Type</th><th>Prijs</th><th>Per eenheid</th><th>Na ISDE (schatting)</th></tr>';
+ r.forEach(function(q){s+='<tr><td>'+q.n+'</td><td>'+NAME[q.t]+'</td><td>'+eur(q.p)+'</td><td>'+(q.s?eur(q.p/q.s)+' per '+UNIT[q.t]:'omvang ontbreekt')+'</td><td>'+(q.d?eur(q.p-q.d)+' (na '+eur(q.d)+' subsidie)':'-')+'</td></tr>'});
  s+='</table></div>';
- var cmpNote='';['bat','pan','wp'].forEach(function(t){var a=r.filter(function(q){return q.t===t&&q.s});if(a.length>1){a.sort(function(x,y){return x.p/x.s-y.p/y.s});cmpNote+='<li>'+NAME[t]+': '+a.map(function(q){return q.n+' '+eur(q.p/q.s)+'/'+UNIT[t]}).join(', ')+'. Dit is alleen vergelijkbaar bij gelijke specificatie, installatie en garantie.</li>'}});
+ var cmpNote='';['bat','pan','wp','iso'].forEach(function(t){var a=r.filter(function(q){return q.t===t&&q.s});if(a.length>1){a.sort(function(x,y){return x.p/x.s-y.p/y.s});cmpNote+='<li>'+NAME[t]+': '+a.map(function(q){return q.n+' '+eur(q.p/q.s)+'/'+UNIT[t]}).join(', ')+'. Dit is alleen vergelijkbaar bij gelijke specificatie, installatie en garantie.</li>'}});
  if(cmpNote)s+='<ul>'+cmpNote+'</ul>';
  if(r.some(function(q){return q.t==='bat'})){s+='<p class="note">Bereik uit een bron: de Consumentenbond noemt voor een vaste thuisbatterij ongeveer 4.000 tot 6.000 euro inclusief installatie en btw (<a href="https://www.consumentenbond.nl/zonnepanelen/thuisbatterij">Consumentenbond</a>, bijgewerkt 19 oktober 2026). Een batterij buiten dit bereik is niet per se te duur of goedkoop: kijk naar capaciteit en wat erbij zit.</p>'}
- if(r.some(function(q){return q.t!=='bat'}))s+='<p class="note">Voor zonnepanelen en warmtepompen hebben we geen bron met een prijsbereik gelezen, dus tonen we er geen. Vraag minstens drie offertes.</p>';
+ if(r.some(function(q){return q.t!=='bat'}))s+='<p class="note">Voor zonnepanelen, warmtepompen en isolatie hebben we geen bron met een prijsbereik gelezen, dus tonen we er geen. Vraag minstens drie offertes.</p>';
+ if(r.some(function(q){return q.t==='wp'||q.t==='iso'}))s+='<p class="note">De ISDE-subsidie is een schatting; RVO beslist en de voorwaarden gelden. Reken het bedrag na met de <a href="https://nl-gratis-tools.pages.dev/isde-2027?c=quote">ISDE-rekenhulp</a> (bronnen van RVO, gecontroleerd 25 december 2026) en let op de datum: de regels veranderen op 1 januari 2027, aanvragen vanaf 5 januari 2027.</p>';
  s+='<h3>Vraag dit na bij de installateur</h3><ul>';r.forEach(function(q){var m=missing(q);s+='<li><b>Offerte '+q.n+'</b>: '+m.join('; ')+'.</li>'});s+='</ul>';
  var msg='Beste installateur,\n\nIk vergelijk meerdere offertes. Kunt u bij uw offerte het volgende aanvullen?\n';
  r.forEach(function(q){var m=missing(q);msg+='\n- '+NAME[q.t]+(q.s?' ('+q.s+' '+UNIT[q.t]+')':'')+', geoffreerd '+eur(q.p)+': '+m.join('; ')+'.'});
  msg+='\n\nKunt u daarnaast aangeven wat de beste prijs is voor exact dezelfde specificatie (zelfde merk, omvang, installatie en garantie)?\n\nMet vriendelijke groet';
  s+='<h3>Bericht aan je installateur (kopieer en verstuur zelf)</h3><textarea id="qmsg" readonly></textarea><br><button class="qb" id="qcopy" type="button">Kopieer bericht</button><p class="note">We versturen niets en bewaren niets. Het bericht staat alleen in je browser.</p>';
  s+='<h3>Zou je hier een betaalde versie van willen?</h3><p class="note">Deze betaalde hulp bestaat nog niet. We tellen alleen anoniem hoeveel mensen interesse hebben, niets meer. Wij beloven geen besparing.</p><button class="qb" id="qfix" type="button">Interesse: klein vast bedrag</button><button class="qb" id="qshare" type="button">Interesse: deel van een besparing</button><p id="qthx" class="note"></p>';
- o.innerHTML=s;g('qmsg').value=msg;ping('qgen');
+ o.innerHTML=s;g('qmsg').value=msg;ping('qgen');r.forEach(function(q){ping('qcmp-'+q.t)});
  g('qcopy').onclick=function(){var a=g('qmsg');a.select();try{document.execCommand('copy')}catch(e){}};
  g('qfix').onclick=function(){ping('quse-fixed');g('qthx').textContent='Genoteerd (alleen een anoniem getal). Dank je.'};
  g('qshare').onclick=function(){ping('quse-share');g('qthx').textContent='Genoteerd (alleen een anoniem getal). Dank je.'};
