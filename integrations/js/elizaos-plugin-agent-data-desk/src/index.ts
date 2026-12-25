@@ -63,7 +63,7 @@ function toAction(definition: ToolDefinition): Action {
 export const agentDataDeskPlugin: Plugin = {
   name: "agent-data-desk",
   packageName: "elizaos-plugin-agent-data-desk",
-  description: "Market, risk, energy and security data for agents, paid per call over x402. First answers are free.",
+  description: "Market, risk and security data for agents, paid per call over x402. First answers are free.",
   actions: toolDefinitions.map(toAction),
 };
 

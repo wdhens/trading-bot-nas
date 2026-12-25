@@ -125,19 +125,6 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         return answer("/v1/pool-check", {"pool": pool, "chain": chain, "range": range_pct})
 
     @_tool
-    def electricity_prices_europe(zone: Optional[str] = None):
-        """Get European day-ahead wholesale electricity prices, to plan charging, heating or compute.
-
-        Returns the price now, today's average, lowest and highest, and the cheapest 3-hour block ahead.
-        Prices exclude taxes. Costs about $0.005.
-
-        Args:
-            zone: Bidding zone, such as NL, DE-LU, FR or NO2, to include every price slot ahead. Leave empty
-                for a summary of all zones.
-        """
-        return answer("/v1/eu-energy", {"zone": zone})
-
-    @_tool
     def package_vulnerability_check(ecosystem: Ecosystem, name: str, version: str):
         """Check one exact package version for known vulnerabilities before installing or upgrading it.
 
@@ -156,7 +143,7 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         """Get one fact in a fixed question format. Free text outside these formats is refused, at no cost.
 
         Formats: "fx USD JPY 100", "tvl aave", "chain Base", "cve CVE-2021-44228", "price ETH",
-        "energy DE-LU", "weather NL", "fear-greed". Costs about $0.01.
+        "weather NL", "fear-greed". Costs about $0.01.
 
         Args:
             question: The question, in one of the formats above.
@@ -206,7 +193,6 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
         token_check,
         token_risk,
         liquidity_pool_check,
-        electricity_prices_europe,
         package_vulnerability_check,
         ask_data_question,
         list_data_feeds,

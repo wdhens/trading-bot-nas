@@ -40,7 +40,7 @@ browser, because the wallet key must stay private.
 | `token_check` | Are there red flags before I buy this token? | Free on BNB Chain, Base and more. The paid check is temporarily unavailable on BNB Chain |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
-The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
+The package also has tools for other data: package vulnerabilities, crypto markets, events and pools, and
 any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
 their sources allow resale.
 
