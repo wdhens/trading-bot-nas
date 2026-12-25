@@ -30,6 +30,12 @@ jobs:
             ok=""; for i in 1 2 3 4 5 6; do c=$(curl -sL -o /dev/null -w "%{http_code}" "https://$host/"); echo "$host try $i: $c"; [ "$c" = 200 ] && ok=1 && break; sleep 20; done
             [ -n "$ok" ] || { echo "FAIL: https://$host/ did not answer 200 (name taken? canonical tags assume this name)"; return 1; }
             curl -sL "https://$host/" | grep -q "canonical\" href=\"https://$host/" || { echo "FAIL: canonical tag does not name $host"; return 1; }
+            page=$(curl -sL "https://$host/")
+            echo "$page" | grep -q "2g9BRaZaJbZt1ovuUV0Wf_ixu5IZZ_meEV2T35Wo6jg" || { echo "FAIL: first google-site-verification tag missing on $host"; return 1; }
+            echo "$page" | grep -q "mUn4DC6RSWleCiaID4Mk5Dwh5Pj0Iyt_XHPa1oV8Ipo" || { echo "FAIL: second google-site-verification tag missing on $host"; return 1; }
+            c404=$(curl -s -o /dev/null -w "%{http_code}" "https://$host/zz-no-such-page-$RANDOM"); echo "$host unknown path: $c404"
+            [ "$c404" = 404 ] || { echo "FAIL: unknown path on $host answers $c404, not 404"; return 1; }
+            echo "CHECKS OK for $host: 200, canonical, both verification tags, real 404"
             python3 - "$host" "$key" <<'PY'
           import json,sys,urllib.request
           host,key=sys.argv[1],sys.argv[2]
