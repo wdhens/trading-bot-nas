@@ -9,6 +9,9 @@ Sensors: price now (excl./incl. VAT), start of the cheapest 3-hour window, and a
 HACS > Integrations > three dots > Custom repositories > add this repository (category Integration) > install > restart >
 Settings > Devices & services > Add integration > "Stroomprijs NL".
 
+Thinking about a home battery? Our own free calculator (in Dutch, no account) works out whether one pays off for you when net metering ends:
+https://thuisbatterij-na-saldering.pages.dev/?c=ha
+
 ## Example automation
 ```yaml
 alias: Wasmachine in goedkoopste uren
@@ -33,9 +36,6 @@ window once those prices are out (usually early afternoon), and is unknown until
 
 **Update from 0.1.0:** that version reads the price from our server, and that stops on 3 January 2027 at the latest. Update in HACS and
 restart Home Assistant; your sensors and automations keep their names.
-
-Thinking about a home battery? This free Dutch calculator works out whether one pays off when net metering ends:
-https://thuisbatterij-na-saldering.pages.dev/
 
 ## Tell me what you'd use
 Which extras would you actually use (hourly forecast, "start in X minutes" notification, per-device advice)? Vote in https://github.com/wdhens/stroomprijs-nl-ha/issues/1
