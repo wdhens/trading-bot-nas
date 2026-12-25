@@ -2511,20 +2511,9 @@ class PaymentHeaderSizeTests(unittest.TestCase):
 
 
 class StroomprijsPageTests(unittest.TestCase):
-    def test_page_renders_from_cached_feed(self):
-        import time as _t
-        now = int(_t.time()) // 3600 * 3600
-        rows = [{"readingDate": _t.strftime("%Y-%m-%dT%H:00:00Z", _t.gmtime(now + i * 3600)), "price": 0.1 + i / 100}
-                for i in range(-3, 20)]
-        data = m.nl_energy_summary(rows, None, now + 60)
-        orig = m._cached
-        m._cached = lambda key, ttl, builder: (data, {"age_sec": 0})
-        try:
-            page = m.stroomprijs_page()
-        finally:
-            m._cached = orig
-        self.assertIn("<h1>Stroomprijs vandaag</h1>", page)
-        self.assertIn("CC BY 4.0", page)
+    def test_page_has_no_paid_links(self):
+        page = m.stroomprijs_page()
+        self.assertIn("<h1>Wanneer is stroom goedkoop?</h1>", page)
         self.assertNotIn("/v1/", page)            # the paid feeds behind it are off sale
         self.assertIn("/stroomprijs-vandaag", m.llms_txt())
 

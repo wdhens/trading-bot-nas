@@ -1,4 +1,4 @@
-"""Power price source down: visitors get plain words. Netherlands today: no power prices, no charge without its sources."""
+"""Power exchange prices left the free places. Netherlands today: no power prices, no charge without its sources."""
 import json, os, sys, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,15 +15,19 @@ class PowerSourceDown(a.Attribution):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_page_says_it_in_plain_dutch(self):
+    def test_free_places_give_no_prices_and_ask_no_source(self):
         code, body = self.get("/stroomprijs-vandaag")
-        self.assertEqual(code, 503)
-        self.assertIn("tijdelijk niet beschikbaar", body)
-        self.assertNotIn("Error", body)
+        self.assertEqual(code, 200)
+        self.assertIn("Wanneer is stroom goedkoop?", body)
+        self.assertNotRegex(body, r"\d,\d|\u20ac|EUR|Error")
+        self.assertIn('rel="canonical" href="' + m.pages_base() + '/stroomprijs-vandaag"', body)
         code, body = self.get("/free/nl-energy-cost-summary")
-        self.assertEqual(code, 503)
-        self.assertIn("temporarily unavailable", json.loads(body)["error"])
-        self.assertNotIn("HTTP Error", body)
+        self.assertEqual(code, 410)
+        self.assertIn("has stopped", json.loads(body)["error"])
+        sample = m.flex_sample_page() + m.FLEX_SAMPLE_MD + json.dumps(m.FLEX_SAMPLE_DATA)
+        for word in ("day-ahead", "day_ahead", "EUR/MWh"):
+            self.assertNotIn(word, sample)
+        m._http_get_json.assert_not_called()
 
     def test_netherlands_today_has_no_power_prices_and_is_not_charged_without_its_sources(self):
         settle = mock.Mock(return_value=(True, "", {"payer": "0x" + "1" * 40}))

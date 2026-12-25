@@ -14,16 +14,28 @@ Settings > Devices & services > Add integration > "Stroomprijs NL".
 alias: Wasmachine in goedkoopste uren
 trigger:
   - platform: state
-    entity_id: binary_sensor.stroomprijs_nl_goedkoopste_3_uur_actief
+    entity_id: binary_sensor.goedkoopste_3_uur_actief
     to: "on"
 action:
   - service: switch.turn_on
     target: {entity_id: switch.wasmachine}
 ```
 
-## Want more?
-The free sensors use one small public call (updated every 15 minutes). Hourly prices, 1/2/4 hour windows and
-a home battery report (does a battery pay off on your usage?) are on https://strawberryking.synology.me/stroomprijs-vandaag
-and https://strawberryking.synology.me/energie/thuisbatterij-na-saldering.
+## Where the prices come from
+Your own Home Assistant asks the source: [Energy-Charts](https://api.energy-charts.info) (Fraunhofer ISE), and
+[SMARD.de](https://www.smard.de/en/datennutzung) (Bundesnetzagentur) when Energy-Charts gives no price. Nothing runs through a server of ours.
+It asks a few times a day at most while the prices are complete, and every half hour while one is missing.
 
-Data: Energy-Charts (Fraunhofer ISE) CC BY 4.0. Not financial advice. Prices are day-ahead market prices, excluding energy tax and supplier margin.
+The prices are for your own use at home. They are day-ahead market prices, without energy tax and supplier margin. Not financial advice.
+
+The cheapest 3-hour window is fixed per day, so it does not move while it is running. After it has ended the sensor shows tomorrow's
+window once those prices are out (usually early afternoon), and is unknown until then.
+
+**Update from 0.1.0:** that version reads the price from our server, and that stops on 3 January 2027 at the latest. Update in HACS and
+restart Home Assistant; your sensors and automations keep their names.
+
+Thinking about a home battery? This free Dutch calculator works out whether one pays off when net metering ends:
+https://thuisbatterij-na-saldering.pages.dev/
+
+## Tell me what you'd use
+Which extras would you actually use (hourly forecast, "start in X minutes" notification, per-device advice)? Vote in https://github.com/wdhens/stroomprijs-nl-ha/issues/1

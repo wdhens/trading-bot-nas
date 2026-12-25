@@ -57,6 +57,11 @@ class PlanTests(unittest.TestCase):
 
 
 class EnergyConnectorTests(unittest.TestCase):
+    """The connector has stopped; its code is still checked, with the stop lifted here only."""
+    def run(self, result=None):
+        with mock.patch.dict(m.CONNECTOR_STOPPED, clear=True):
+            return super().run(result)
+
     def setUp(self):
         z = {"unix": [T0 + i * 3600 for i in range(24)], "price": [100 + 10 * ((i * 7) % 24) for i in range(24)],
              "ts": T0, "license": "CC BY 4.0"}
@@ -143,10 +148,26 @@ class PatchConnectorTests(unittest.TestCase):
             self.assertEqual([x["cve"] for x in r["newly_exploited"]], ["CVE-2026-1"])
 
 
+class StoppedConnectorTests(unittest.TestCase):
+    def test_energy_says_that_it_has_stopped(self):
+        with mock.patch.object(m, "_http_get_json", side_effect=AssertionError("no source may be asked")):
+            for t in m.CONNECTORS["energy"]["tools"]:
+                r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": t["name"], "arguments": {}}}, "energy")["result"]
+                self.assertTrue(r["isError"])
+                self.assertIn("has stopped", r["content"][0]["text"])
+            r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, "energy")["result"]
+        self.assertIn("has stopped", r["instructions"])
+        self.assertIn("has stopped", m.connector_page("energy"))
+        self.assertNotIn("/mcp/energy", m.connector_page("energy"))
+
+
 class DirectoryRulesTests(unittest.TestCase):
     def test_tools_carry_what_directories_ask_for(self):
         for slug, c in m.CONNECTORS.items():
             tools = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, slug)["result"]["tools"]
+            if slug in m.CONNECTOR_STOPPED:
+                self.assertEqual(tools, [])
+                continue
             self.assertEqual([t["name"] for t in tools], [t["name"] for t in c["tools"]])
             for t in tools:
                 self.assertTrue(t["title"] and t["annotations"]["readOnlyHint"] and len(t["name"]) <= 64)
@@ -162,7 +183,7 @@ class DirectoryRulesTests(unittest.TestCase):
                 self.assertNotIn(w, text.lower(), (slug, w))
 
     def test_connectors_do_not_reach_the_main_tools(self):
-        r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_data"}}, "energy")
+        r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_data"}}, "patch")
         self.assertEqual(r["error"]["code"], -32602)
         r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "plan_charging"}})
         self.assertEqual(r["error"]["code"], -32602)
@@ -183,7 +204,7 @@ class DirectoryRulesTests(unittest.TestCase):
             self.assertEqual(req("GET", "/mcp/" + slug)[0], 405)
             code, body = req("GET", "/connectors/" + slug)
             self.assertEqual(code, 200)
-            self.assertIn('id="privacy"', body)
+            self.assertEqual('id="privacy"' in body, slug not in m.CONNECTOR_STOPPED)
             self.assertIn(m.LEGAL_SUPPORT_EMAIL, body)
         self.assertEqual(req("POST", "/mcp/nope", "{}")[0], 404)
 

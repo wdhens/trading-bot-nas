@@ -89,7 +89,7 @@ BUNDLE_PRICE_USDC_ATOMIC = os.getenv("BUNDLE_PRICE_USDC_ATOMIC", "20000")    # $
 PORT = int(os.getenv("PORT", "8402"))
 NETWORK = "eip155:8453"
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-VERSION = "3.129.1"
+VERSION = "3.129.2"
 
 EVM_RPC = os.getenv("EVM_RPC_URL", "https://ethereum-rpc.publicnode.com")
 # Public Ethereum RPCs come and go (eth.llamarpc.com returned HTTP 525 in Nov 2026), so try several in order.
@@ -1034,8 +1034,8 @@ def profile_costs(rows: List[Dict], now_ts: int, tax: float, markup: float, vat:
 # 3.46.0: free "Nordic flex signal" sample page (demand test, Energinet DK1, CC BY 4.0). Static snapshot of
 # 2026-12-09: Energinet rate-limits (HTTP 429), so no auto-refresh yet. Non-bot visits counted in
 # /v1/stats free_page_hits["/flex-sample"]. Park 2027-01-09 if fewer than 50 outside visits.
-FLEX_SAMPLE_MD = '# Nordic flex signal: free sample (9 Dec 2026)\n\n*For home battery and EV owners and installers. Informational only, not advice.*\n\nWindow: 8 Dec 2026 18:05 UTC to 9 Dec 2026 18:04 UTC, West Denmark (DK1).\n\n## What the data says\n\n- **CO2 intensity:** 75.9 to 146.8 g/kWh, mean 112.8, latest 114.0.\n- **Offshore wind:** 329 to 2,758 MW, mean 1,634, latest 2,221.\n- **Onshore wind:** mean 842 MW.\n- **DK1-NL exchange (Denmark-Netherlands interconnector):** 323 to 701 MW, mean 659, latest 700. Sign as published by Energinet: positive is import into Denmark.\n- **aFRR activation (DK1):** non-trivial in 93% of minutes. One reading of 14,139 MW is almost certainly a data error; Energinet warns real-time data may contain errors.\n- **Day-ahead price DK1 (EUR/MWh):**\n\n| Day | Mean | Min | Max |\n|---|---|---|---|\n| 8 Dec | 253 | 143 | 359 |\n| 9 Dec | 193 | 156 | 224 |\n| 10 Dec | 184 | 139 | 231 |\n\n## What it could mean for flexible loads\n\nA hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on both carbon and price, and the spread inside each day (for example 156 to 224 EUR/MWh on 9 Dec) is what a battery or smart charger works with. This sample does not show why prices moved between days, and it covers Denmark only.\n\n## Dutch context (no live Dutch grid data in this sample)\n\n- The Dutch regulator ACM published a draft decision on time-dependent grid tariffs for small connections on 8 October 2026. A final decision is expected by year-end, with introduction from 2029 at the earliest.\n- Dutch distribution-grid open data (Liander, Stedin) was checked, but no current machine-readable congestion feed could be confirmed, so none is included here.\n\n## Caveats\n\n- Real-time data can contain errors (see the aFRR outlier). Check your own system and grid codes before acting.\n- DK1 numbers do not describe the Dutch grid.\n- Informational use only.\n\n## Sources and licence\n\nData: Energinet, Energi Data Service (www.energidataservice.dk), licensed CC BY 4.0. Values aggregated and summarised; changes: min/max/mean calculations. Draft text by a local model, checked and edited by Claude.\n'
-FLEX_SAMPLE_DATA = {'window_utc': ['2026-12-08T18:05:00', '2026-12-09T18:04:00'], 'co2_g_per_kwh': {'min': 75.9, 'max': 146.8, 'mean': 112.8, 'last': 114.0}, 'wind_offshore_mw': {'min': 328.5, 'max': 2757.7, 'mean': 1633.5, 'last': 2220.6}, 'wind_onshore_mw': {'min': 123.2, 'max': 1177.4, 'mean': 841.6, 'last': 857.3}, 'exchange_dk1_nl_mw_positive_is_import_to_dk': {'min': 323.2, 'max': 701.1, 'mean': 658.7, 'last': 699.6}, 'afrr_dk1_mw': {'min': -453.7, 'max': 14139.0, 'mean': 22.7, 'last': 10.0}, 'afrr_dk1_active_minutes_pct': 93.1, 'dk1_day_ahead_eur_mwh': {'2026-12-08': {'min': 143.4, 'max': 358.7, 'mean': 253.3, 'n': 96}, '2026-12-09': {'min': 155.6, 'max': 224.3, 'mean': 193.2, 'n': 96}, '2026-12-10': {'min': 139.4, 'max': 230.8, 'mean': 183.6, 'n': 96}}}
+FLEX_SAMPLE_MD = '# Nordic flex signal: free sample (9 Dec 2026)\n\n*For home battery and EV owners and installers. Informational only, not advice.*\n\nWindow: 8 Dec 2026 18:05 UTC to 9 Dec 2026 18:04 UTC, West Denmark (DK1).\n\n## What the data says\n\n- **CO2 intensity:** 75.9 to 146.8 g/kWh, mean 112.8, latest 114.0.\n- **Offshore wind:** 329 to 2,758 MW, mean 1,634, latest 2,221.\n- **Onshore wind:** mean 842 MW.\n- **DK1-NL exchange (Denmark-Netherlands interconnector):** 323 to 701 MW, mean 659, latest 700. Sign as published by Energinet: positive is import into Denmark.\n- **aFRR activation (DK1):** non-trivial in 93% of minutes. One reading of 14,139 MW is almost certainly a data error; Energinet warns real-time data may contain errors.\n\n## What it could mean for flexible loads\n\nA hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on carbon. This sample contains no prices, and it covers Denmark only.\n\n## Dutch context (no live Dutch grid data in this sample)\n\n- The Dutch regulator ACM published a draft decision on time-dependent grid tariffs for small connections on 8 October 2026. A final decision is expected by year-end, with introduction from 2029 at the earliest.\n- Dutch distribution-grid open data (Liander, Stedin) was checked, but no current machine-readable congestion feed could be confirmed, so none is included here.\n\n## Caveats\n\n- Real-time data can contain errors (see the aFRR outlier). Check your own system and grid codes before acting.\n- DK1 numbers do not describe the Dutch grid.\n- Informational use only.\n\n## Sources and licence\n\nData: Energinet, Energi Data Service (www.energidataservice.dk), licensed CC BY 4.0. Values aggregated and summarised; changes: min/max/mean calculations. Draft text by a local model, checked and edited by Claude.\n'
+FLEX_SAMPLE_DATA = {'window_utc': ['2026-12-08T18:05:00', '2026-12-09T18:04:00'], 'co2_g_per_kwh': {'min': 75.9, 'max': 146.8, 'mean': 112.8, 'last': 114.0}, 'wind_offshore_mw': {'min': 328.5, 'max': 2757.7, 'mean': 1633.5, 'last': 2220.6}, 'wind_onshore_mw': {'min': 123.2, 'max': 1177.4, 'mean': 841.6, 'last': 857.3}, 'exchange_dk1_nl_mw_positive_is_import_to_dk': {'min': 323.2, 'max': 701.1, 'mean': 658.7, 'last': 699.6}, 'afrr_dk1_mw': {'min': -453.7, 'max': 14139.0, 'mean': 22.7, 'last': 10.0}, 'afrr_dk1_active_minutes_pct': 93.1}
 
 
 def _md_inline(t: str) -> str:
@@ -1049,7 +1049,7 @@ LEGAL_SUPPORT_EMAIL = "claude.patriot489@passinbox.com"
 _LEGAL_PAGES = {
     "terms": ("Terms of Sale", """
 <h2>What we sell</h2>
-<p>Agent Data Desk offers downloadable open-data files (CSV, JSON, Markdown), for example Dutch and EU electricity prices and Dutch tax-law parameter tables. Payments are processed by our payment provider (Stripe); the price, applicable VAT and the payment terms are shown at checkout before you pay.</p>
+<p>Agent Data Desk offers downloadable open-data files (CSV, JSON, Markdown), for example Dutch tax-law parameter tables. Payments are processed by our payment provider (Stripe); the price, applicable VAT and the payment terms are shown at checkout before you pay.</p>
 <h2>Developer plan (subscription)</h2>
 <p>The Developer plan is a monthly card subscription that gives one API key with a monthly credit for calls to our feeds (exchange-rate and security data). It renews every month until you cancel; you can cancel at any time through the link in the Stripe receipt email, and the plan then stops at the end of the paid period. Credit is used per call at each feed's listed price; unused credit carries over for one further period and then expires. Answers that fail are not charged. We may refund the last payment if the service was materially unavailable or not as described. If you are a consumer in the EU and the credit is made available immediately, you agree that it starts at once; refunds on request are decided case by case, and nothing here limits your mandatory statutory rights.</p>
 <h2>Sources, licences and attribution</h2>
@@ -1132,7 +1132,7 @@ def flex_sample_page(md: Optional[str] = None, body_only: bool = False) -> str:
     base = PUBLIC_BASE_URL
     ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset",
                      "name": "Nordic flex signal sample (West Denmark DK1, 9 Dec 2026)",
-                     "description": "CO2 intensity, wind output, DK1-NL exchange, aFRR and day-ahead prices for DK1, aggregated.",
+                     "description": "CO2 intensity, wind output, DK1-NL exchange and aFRR for DK1, aggregated.",
                      "license": "https://creativecommons.org/licenses/by/4.0/",
                      "creator": {"@type": "Organization", "name": "Energinet (Energi Data Service)"},
                      "url": base + "/flex-sample",
@@ -1141,7 +1141,7 @@ def flex_sample_page(md: Optional[str] = None, body_only: bool = False) -> str:
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>Nordic flex signal: free sample</title>'
-            '<meta name="description" content="Free sample: West Denmark (DK1) CO2 intensity, wind, NL interconnector flow and day-ahead prices for flexible loads. CC BY 4.0 Energinet data.">'
+            '<meta name="description" content="Free sample: West Denmark (DK1) CO2 intensity, wind and NL interconnector flow for flexible loads. CC BY 4.0 Energinet data.">'
             '<link rel="canonical" href="{base}/flex-sample"><script type="application/ld+json">{ld}</script>'
             '<style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.5}}'
             'table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:right}}</style></head><body>'
@@ -1216,61 +1216,38 @@ def ev_sample_page() -> str:
             '</body></html>').format(base=base, ld=ld.replace("</", "<\\/"), body=flex_sample_page(EV_SAMPLE_MD, True))
 
 
-# 3.44.0 (ops review 2026-12-09): free Dutch page "stroomprijs vandaag", server-rendered from the same cached
-# nl-energy answer as the paid feed (no extra upstream call). Humans find it by search; it points agents to the feed.
+# 3.129.2: the hourly prices left this page, because it is not clear that we may show the power exchange's prices. The address stays, with
+# general knowledge only: no figure on this page may come from those prices.
 def stroomprijs_page() -> str:
-    data, _ = _cached("nl_energy", 900, build_nl_energy)
-    e = lambda x: html_escape(str(x))
-    allin = lambda p: (p + NL_TAX_EUR_KWH_EX_VAT + NL_MARKUP_EUR_KWH_EX_VAT) * (1 + NL_VAT)
-    ct = lambda p: "{:.1f}".format(p * 100).replace(".", ",")
-    now, st, tm = data.get("now") or {}, data.get("today") or {}, data.get("tomorrow")
-    base = pages_base()
-    rows = ""
-    for r in data.get("hourly", []):
-        rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-            e(r["local"]), ct(r["eur_kwh"]), ct(r["eur_kwh_incl_vat"]), ct(allin(r["eur_kwh"])))
-    wins = "".join("<li>{} uur vanaf {}: gemiddeld {} ct/kWh (kaal, excl. btw)</li>".format(
-        e(w.get("hours")), e(w.get("start_local")), ct(float(w.get("avg_eur_kwh") or 0))) for w in data.get("cheapest_windows", []))
-    nowline = ("<p class=big>Nu ({}): <b>{} ct/kWh</b> kaal excl. btw, {} ct incl. btw, ongeveer <b>{} ct</b> all-in op een "
-               "dynamisch contract. Ten opzichte van vandaag: {}.</p>").format(
-        e(now.get("local")), ct(now["eur_kwh"]), ct(now["eur_kwh_incl_vat"]), ct(allin(now["eur_kwh"])),
-        {"cheap": "goedkoop", "normal": "gemiddeld", "expensive": "duur"}.get(now.get("vs_today"), "onbekend")) if now else ""
-    day = ("<p>Vandaag: gemiddeld {} ct, laagste {} ct om {}, hoogste {} ct om {}, {} uur met negatieve prijs.</p>").format(
-        ct(st["avg_eur_kwh"]), ct(st["min_eur_kwh"]), e(st["min_at_local"]), ct(st["max_eur_kwh"]), e(st["max_at_local"]),
-        e(st["negative_hours"])) if st else ""
-    tom = ("<p>Morgen: gemiddeld {} ct, laagste {} ct om {}.</p>".format(ct(tm["avg_eur_kwh"]), ct(tm["min_eur_kwh"]),
-                                                                        e(tm["min_at_local"])) if tm else
-           "<p>De prijzen van morgen verschijnen meestal na 13:00.</p>")
-    ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset", "name": "Stroomprijs vandaag (NL day-ahead)",
-                     "description": "Dynamische stroomprijs per uur in Nederland voor vandaag en morgen, met goedkoopste uren.",
-                     "inLanguage": "nl", "isAccessibleForFree": True, "license": "https://creativecommons.org/licenses/by/4.0/",
-                     "creator": {"@type": "Organization", "name": "Energy-Charts (Fraunhofer ISE) / SMARD"}})
+    faq = [("Wanneer is stroom meestal goedkoop?",
+            "Overdag tussen de ochtend en het einde van de middag, vooral als de zon schijnt. Ook als het hard waait en in het weekend, "
+            "met zondag vaak als goedkoopste dag."),
+           ("Wanneer is stroom meestal duur?",
+            "Op werkdagen in de ochtend en in de avond, als veel mensen tegelijk stroom gebruiken en de zon weinig levert."),
+           ("Waar zie ik de prijs van vandaag en morgen?",
+            "In de app of op de website van je eigen energieleverancier. Daar staat de prijs die jij betaalt, met belasting en opslag. "
+            "De prijzen voor morgen verschijnen meestal in de loop van de middag."),
+           ("Voor wie maakt het uur uit?",
+            "Alleen voor wie een dynamisch contract heeft. Met een vast of variabel contract betaal je niet per uur een andere prijs, "
+            "hooguit een dag- en een nachttarief."),
+           ("Wat kun je het best verschuiven?",
+            "Apparaten die veel stroom gebruiken en kunnen wachten: de auto opladen, de wasmachine, de droger, de vaatwasser of de boiler.")]
+    e = html_escape
+    ld = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "nl",
+                     "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
+    battery = ('<h2>Heb je zonnepanelen?</h2><p>Reken uit of een thuisbatterij voor jou loont als de salderingsregeling stopt: '
+               '<a href="/energie/thuisbatterij-na-saldering">thuisbatterij na saldering</a>. Gratis, zonder account.</p>') if ENERGY_LIVE else ""
     return ('<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            "<title>Stroomprijs vandaag per uur (dynamisch) | goedkoopste uren</title>"
-            '<meta name="description" content="Dynamische stroomprijs vandaag en morgen per uur in Nederland: nu, gemiddeld, goedkoopste '
-            'uren en all-in schatting. Elk kwartier bijgewerkt, gratis.">'
-            '<link rel="canonical" href="{base}/stroomprijs-vandaag"><script type="application/ld+json">{ld}</script>'
-            "<style>body{{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45}}"
-            "table{{border-collapse:collapse;width:100%;font-size:.9rem}}td,th{{padding:.2rem .4rem;border-bottom:1px solid #ddd;text-align:right}}"
-            "td:first-child,th:first-child{{text-align:left}}.big{{font-size:1.15rem}}.note{{font-size:.85rem;color:#555}}</style></head><body>"
-            "<h1>Stroomprijs vandaag</h1>{nowline}{day}{tom}<h2>Goedkoopste uren</h2><ul>{wins}</ul>"
-            "<h2>Prijs per uur (ct/kWh)</h2><table><tr><th>Uur</th><th>Kaal</th><th>Incl. btw</th><th>All-in schatting</th></tr>{rows}</table>"
-            '<p class="note">Kaal = groothandelsprijs NL day-ahead (EPEX). All-in schatting = kaal + energiebelasting {tax} + '
-            "opslag leverancier {mk} (aanname), plus 21% btw; je eigen contract kan afwijken. Geen advies. "
-            "Bron: Energy-Charts (Fraunhofer ISE), data CC BY 4.0 Bundesnetzagentur | SMARD.de.</p>"
-            "</body></html>").format(
-        base=e(base), ld=ld.replace("</", "<\\/"), nowline=nowline, day=day, tom=tom, wins=wins, rows=rows,
-        tax="{:.4f}".format(NL_TAX_EUR_KWH_EX_VAT).replace(".", ","), mk="{:.2f}".format(NL_MARKUP_EUR_KWH_EX_VAT).replace(".", ","))
-
-
-def stroomprijs_down_page() -> str:
-    """Sent with a 503 while the price source does not answer: plain words, no technical error, and no old prices."""
-    return ('<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            "<title>Stroomprijs vandaag: tijdelijk niet beschikbaar</title>"
-            "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45}</style></head><body>"
-            "<h1>Stroomprijs vandaag</h1><p><b>De stroomprijzen zijn tijdelijk niet beschikbaar.</b> De bron van onze prijzen geeft op dit "
-            "moment geen antwoord. We tonen liever niets dan verouderde prijzen. Zodra de bron weer werkt, staan de prijzen hier "
-            "vanzelf terug.</p></body></html>")
+            "<title>Wanneer is stroom goedkoop? Uitleg over de stroomprijs per uur</title>"
+            '<meta name="description" content="Wanneer stroom op een dynamisch contract meestal goedkoop of duur is, waar je de prijs van vandaag '
+            'vindt en welke apparaten je het best verschuift.">'
+            '<link rel="canonical" href="' + e(pages_base()) + '/stroomprijs-vandaag"><script type="application/ld+json">' + ld.replace("</", "<\\/") + "</script>"
+            "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.5}.note{font-size:.85rem;color:#555}"
+            "</style></head><body><h1>Wanneer is stroom goedkoop?</h1>"
+            "<p>Deze pagina toont geen prijzen per uur meer. Wel lees je hier op welke momenten stroom meestal goedkoop is.</p>"
+            + "".join("<h2>{}</h2><p>{}</p>".format(e(q), e(a)) for q, a in faq) + battery +
+            '<p class="note">Algemene uitleg, geen advies; op een losse dag kan het anders zijn. Lees ook de uitleg van de '
+            '<a href="https://www.anwb.nl/energie/wanneer-is-stroom-goedkoop">ANWB</a>.</p></body></html>')
 
 
 def build_nl_energy_cost() -> Dict:
@@ -1292,21 +1269,6 @@ def build_nl_energy_cost() -> Dict:
     }
 
 
-def build_nl_energy_cost_summary() -> Dict:
-    """FREE daily summary of the paid NL energy-cost feed: same public source, no x402 needed.
-    Only the current price, the cheapest 3h window today and a few headline task costs."""
-    full = build_nl_energy_cost()
-    # profile_costs returns a list; keep the headline fields only, small and stable for agents
-    keep = [{"key": p.get("key"), "label": p.get("label"), "kwh": p.get("kwh"),
-             "start_now": p.get("start_now"), "cheapest": p.get("cheapest"),
-             "saving_vs_now_eur": p.get("saving_vs_now_eur")}
-            for p in (full.get("profiles") or []) if isinstance(p, dict)]
-    return {
-        "feed": "nl_energy_cost_summary", "free": True,
-        "now_local": full.get("now_local"), "tomorrow_published": full.get("tomorrow_published"),
-        "headline_tasks": keep,
-        "note": full.get("note"),
-    }
 # EU ENERGY, EU WEATHER WARNINGS, NS TRAINS, NETHERLANDS TODAY (3.9.0)
 # EU day-ahead prices: Energy-Charts API (Fraunhofer ISE; data CC BY 4.0, Bundesnetzagentur | SMARD.de).
 # Weather warnings: MeteoAlarm legacy Atom feeds (CC BY 4.0 equivalent, attribution meteoalarm.org).
@@ -9340,10 +9302,9 @@ def front_page() -> str:
              '<p><b>No public site lists the coin, and you can only buy it on the seller\'s own website or app?</b> Then nobody outside can check it. '
              'Don\'t send money because of a message or a call.</p></details></div>')
     body = ('<h1>Quick answers before you spend money</h1><p>Pick the question you have. These answers are free and need no account.</p>' + check
-            + '<div class="card"><h2>When is electricity cheapest today?</h2><p><a href="/stroomprijs-vandaag">Netherlands: prices per hour today</a> (in Dutch). '
-              'For other European countries, ask your AI assistant with the free connector below.</p></div>'
-              '<div class="card"><h2>I use an AI assistant such as Claude</h2><p>Add one of our free connectors and ask in your own words:</p>'
-              '<ul><li><a href="/connectors/energy">European power prices</a>: "When should I charge my car tonight?"</li>'
+            + '<div class="card"><h2>When is electricity usually cheap?</h2><p><a href="/stroomprijs-vandaag">Explanation for the Netherlands</a> (in Dutch).</p></div>'
+              '<div class="card"><h2>I use an AI assistant such as Claude</h2><p>Add our free connector and ask in your own words:</p>'
+              '<ul>'
               '<li><a href="/connectors/patch">Security updates</a>: "Which of these known software flaws should I fix first?"</li></ul></div>'
               '<div class="card"><h2>I trade or lend crypto</h2><p><a href="/check">Check a token or a pool</a>, or <a href="/check/wallet">see how close an '
               'Aave loan is to being sold off</a>.</p></div>' + telegram_card()
@@ -9355,7 +9316,7 @@ def front_page() -> str:
               '<details><summary>DeFi</summary><p>Trading and lending crypto through programs instead of a bank. There is no helpdesk that can undo a mistake.</p></details>'
               '<details><summary>AI agent</summary><p>A program that carries out a task for you with the help of an AI model. Some can buy data themselves, for cents.</p></details>'
               '<p><b>Never give anyone your wallet\'s recovery words</b>, also not to us. We never ask for them.</p></div>')
-    page = _checker_page("Quick answers before you spend money", "Check a coin before you buy it, see the cheapest electricity hours, or use our data in your own AI assistant. Free, no account.",
+    page = _checker_page("Quick answers before you spend money", "Check a coin before you buy it, or use our data in your own AI assistant. Free, no account.",
                          body, b + "/", True)
     return page.replace('Free check by {}. Built from on-chain reads (pools also use public price history) and fixed rules; not financial advice, not a prediction, '
                         'and never a safety guarantee.'.format(e(HUMAN_NAME)), "{}. Automated information, not financial advice.".format(e(HUMAN_NAME)))
@@ -18120,6 +18081,9 @@ _ZONE_ARG = {"type": "string", "description": "Country or price zone, e.g. NL, D
 _PKG_PROPS = {"ecosystem": {"type": "string", "enum": sorted(VULN_ECOSYSTEMS), "description": "Package registry"},
               "name": {"type": "string", "description": "Package name, e.g. lodash or org.apache.logging.log4j:log4j-core"},
               "version": {"type": "string", "description": "Exact version, e.g. 4.17.20"}}
+# 3.129.2: stopped connectors keep their code; every call and the page say why.
+CONNECTOR_STOPPED = {"energy": "This connector has stopped. It gave power exchange prices, and it is not clear that we may pass those on. "
+                               "Your energy supplier's app shows today's and tomorrow's prices. You can remove this connector."}
 CONNECTORS: Dict[str, Dict[str, Any]] = {
     "energy": {
         "name": "eu-power-prices", "title": "European Power Prices",
@@ -18184,6 +18148,11 @@ CONNECTORS: Dict[str, Dict[str, Any]] = {
 def connector_page(slug: str) -> str:
     """Documentation, privacy and support page for one connector (directories ask for all three)."""
     c, e = CONNECTORS[slug], html_escape
+    if slug in CONNECTOR_STOPPED:
+        return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<meta name="robots" content="noindex"><title>' + e(c["title"]) + " connector: stopped</title></head><body><h1>" + e(c["title"])
+                + "</h1><p>" + e(CONNECTOR_STOPPED[slug]) + '</p><h2 id="support">Support</h2><p><a href="mailto:' + e(LEGAL_SUPPORT_EMAIL) + '">'
+                + e(LEGAL_SUPPORT_EMAIL) + "</a></p></body></html>")
     url = (PUBLIC_BASE_URL or "") + "/mcp/" + slug
     li = "".join
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -18214,6 +18183,7 @@ def connector_page(slug: str) -> str:
 def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
     """One JSON-RPC message in, one response out (None for notifications). `connector` = one of CONNECTORS, else /mcp."""
     prof = CONNECTORS[connector] if connector else None
+    gone = CONNECTOR_STOPPED.get(connector or "")
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     mid, method = msg.get("id"), msg.get("method")
@@ -18224,7 +18194,7 @@ def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
             "protocolVersion": MCP_PROTOCOL, "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": prof["name"], "title": prof["title"], "version": VERSION} if prof else
                           {"name": SERVICE_NAME, "version": VERSION},
-            "instructions": prof["instructions"] if prof else "Free teaser tools plus get_data: the full answer of any feed (5 free per client, then a prepaid credit_token or pay per request over x402). Start with paid_data_catalog."}}
+            "instructions": gone or prof["instructions"] if prof else "Free teaser tools plus get_data: the full answer of any feed (5 free per client, then a prepaid credit_token or pay per request over x402). Start with paid_data_catalog."}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
@@ -18233,7 +18203,9 @@ def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
              "inputSchema": t.get("schema") or {"type": "object", "properties": {}, "additionalProperties": False},
              "annotations": {"title": t.get("title") or t["name"].replace("_", " ").capitalize(), "readOnlyHint": True,
                              "destructiveHint": False, "openWorldHint": True}}
-            for t in (prof["tools"] if prof else MCP_TOOLS)]}}
+            for t in ([] if gone else prof["tools"] if prof else MCP_TOOLS)]}}
+    if method == "tools/call" and gone:
+        return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": gone}], "isError": True}}
     if method == "tools/call":
         name = (msg.get("params") or {}).get("name")
         tool = next((t for t in prof["tools"] if t["name"] == name), None) if prof else MCP_BY_NAME.get(name)
@@ -18551,8 +18523,8 @@ def llms_txt() -> str:
               "- [x402 discovery]({}/.well-known/x402)".format(PUBLIC_BASE_URL),
               "- [Free MCP endpoint, Streamable HTTP]({}/mcp)".format(PUBLIC_BASE_URL) + ": tool get_data returns full answers (5 free per client, then credit_token)",
               "- [A2A agent card]({}/.well-known/agent-card.json)".format(PUBLIC_BASE_URL),
-              "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
-              "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector, day-ahead; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
+              "- [When power is usually cheap in the Netherlands (free Dutch explanation, no prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
+              "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
               "- [Stablecoin Watch: free depeg and MiCA status page]({}/stablecoin-watch)".format(PUBLIC_BASE_URL),
               *(["- [Free token and pool risk check: short grade per token or pool, one shareable page each]({}/check)".format(PUBLIC_BASE_URL)]
                 if CHECKER_ENABLED else []),
@@ -20643,13 +20615,8 @@ class Handler(BaseHTTPRequestHandler):
                        {"Cache-Control": "public, max-age=3600"})
             return
         if path == "/stroomprijs-vandaag":
-            try:
-                self._send(200, with_affiliates(stroomprijs_page(), "stroomprijs", "nl").encode("utf-8"), "text/html; charset=utf-8",
-                           {"Cache-Control": "public, max-age=900"})
-            except Exception as exc:  # noqa: BLE001
-                print("stroomprijs page without prices: {}".format(str(exc)[:120]))
-                self._send(503, stroomprijs_down_page().encode("utf-8"), "text/html; charset=utf-8",
-                           {"Cache-Control": "no-store", "Retry-After": "900"})
+            self._send(200, with_affiliates(stroomprijs_page(), "stroomprijs", "nl").encode("utf-8"), "text/html; charset=utf-8",
+                       {"Cache-Control": "public, max-age=3600"})
             return
         if path in ENERGY_PAGES or path in ("/partners", "/partners/pending", "/v1/battery-report", "/v1/partner-apply"):
             if not ENERGY_LIVE:   # 3.43.0: dark until the person's go-live OK
@@ -20691,13 +20658,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, ("User-agent: *\nAllow: /\n" + ("Sitemap: " + pages_base() + "/check/sitemap.xml\n" if CHECKER_ENABLED else "")).encode(), "text/plain")
             return
         if path == "/free/nl-energy-cost-summary":
-            try:
-                data, _ = _cached("nl_energy_cost_summary", 900, build_nl_energy_cost_summary)
-                self._send_json(200, data, {"Cache-Control": "public, max-age=900"})
-            except Exception as exc:  # noqa: BLE001
-                print("free power summary without prices: {}".format(str(exc)[:120]))
-                self._send_json(503, {"error": "Prices are temporarily unavailable: the price source is not answering. Try again later."},
-                                {"Cache-Control": "no-store", "Retry-After": "900"})
+            self._send_json(410, {"error": "This free summary has stopped: it is not clear that we may pass on the power exchange prices behind it."})
             return
         if path == "/v1/source-health":
             try:

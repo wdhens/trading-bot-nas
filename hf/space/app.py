@@ -11,11 +11,11 @@ def _get(path):
         return json.loads(r.read())
 
 def find_feeds(topic: str = "") -> str:
-    """Search the catalog of pay-per-call data feeds for AI agents (EU/Dutch electricity prices, crypto market,
+    """Search the catalog of pay-per-call data feeds for AI agents (crypto market,
     DeFi TVL/yields/Aave/stablecoins, CVE and package risk, ECB FX, signed point-in-time records).
 
     Args:
-        topic: words to match in feed path, title or description, e.g. "electricity", "fx", "cve". Empty lists all.
+        topic: words to match in feed path, title or description, e.g. "stablecoin", "fx", "cve". Empty lists all.
 
     Returns:
         JSON list of matching feeds with path, url, price in USD and description.
@@ -31,14 +31,14 @@ def preview_feed(path: str) -> str:
     """Get a free sample answer for one feed, in the exact JSON shape the paid feed returns.
 
     Args:
-        path: feed path from find_feeds, e.g. "/v1/eu-energy" or "/v1/regime".
+        path: feed path from find_feeds, e.g. "/v1/fx" or "/v1/regime".
 
     Returns:
         JSON sample (marked preview) with price and whether it is a stored real answer or a documented example.
     """
     p = "/" + path.strip().strip("/")
     if not p.startswith("/v1/") or any(c in p for c in "?#.."):
-        return json.dumps({"error": "give a feed path like /v1/eu-energy"})
+        return json.dumps({"error": "give a feed path like /v1/fx"})
     try:
         return json.dumps(_get(p + "/preview"), ensure_ascii=False)
     except Exception as e:
@@ -62,11 +62,11 @@ with gr.Blocks(title="Agent Data Desk feed finder") as demo:
     gr.Markdown("# Agent Data Desk feed finder\nFree MCP tools to find and preview pay-per-call data feeds for AI agents "
                 "(x402, USDC on Base, no API key). Add this Space as an MCP server, or try the tools below.")
     with gr.Tab("Find feeds"):
-        t = gr.Textbox(label="Topic", placeholder="electricity, fx, cve ...")
+        t = gr.Textbox(label="Topic", placeholder="stablecoin, fx, cve ...")
         o = gr.Code(language="json")
         gr.Button("Search").click(find_feeds, t, o)
     with gr.Tab("Preview"):
-        p = gr.Textbox(label="Feed path", value="/v1/eu-energy")
+        p = gr.Textbox(label="Feed path", value="/v1/fx")
         o2 = gr.Code(language="json")
         gr.Button("Preview").click(preview_feed, p, o2)
     with gr.Tab("How to pay"):
