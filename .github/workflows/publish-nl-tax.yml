@@ -1,0 +1,41 @@
+# Tests and publishes the free Python package nl-income-tax-2026 (data: hf/nl-tax-2026 sample) to PyPI when run by hand on main.
+# PyPI side: one pending trusted publisher (owner wdhens, repository trading-bot-nas, this workflow file, environment pypi-nltax). No token.
+name: Publish nl-income-tax-2026
+on:
+  pull_request:
+    paths: [integrations/python/nl-income-tax-2026/**, .github/workflows/publish-nl-tax.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: integrations/python/nl-income-tax-2026
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: integrations/python/nl-income-tax-2026}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install build -e ".[test]"
+      - run: pytest -q
+      - run: python -m build --outdir dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: integrations/python/nl-income-tax-2026/dist
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi-nltax
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: dist, path: dist}
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with: {skip-existing: true}

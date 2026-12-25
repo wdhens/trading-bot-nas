@@ -1,0 +1,41 @@
+article,parameter,value,condition
+2.10,bovengrens tweede schijf belastbaar inkomen uit werk en woning (grens tot de derde schijf),€ 78.426,
+2.10,extra belastingtarief bij grondslagverminderende posten,"11,94%","bij aftrek ondernemersaftrek, MKB-winstvrijstelling, etc."
+2.10a,maximum heffing bij grondslagverminderende posten,"11,94%",van de in aftrek gebrachte bedragen
+2.12,tarief tweede schijf belastbaar inkomen aanmerkelijk belang,31%,voor het gedeelte van het belastbaar inkomen boven € 68.843
+3.15,maximum niet-aftrekbare algemene kosten,€ 5.700,
+3.16,grensbedrag reizen en verblijf cursussen/opleidingen,€ 1500,"voor cursussen, opleidingen, congressen, seminars, symposia, excursies en studiereizen"
+3.16,grensbedrag vergoeding arbeid door partner,€ 5000,voor aftrekbaarheid van vergoeding van arbeid door de partner
+3.17,verhuiskosten inboedelvervoer toevoeging,€ 7750,bij verhuizing naar een andere woonruimte
+3.19,bijtelling vast bedrag boven €1.350.000,€14.850,voor woningwaarde boven €1.350.000 (vast toevoegsel)
+3.20,bijtelling percentage auto ≤ 16 jaar oud,22%,auto niet meer dan 16 jaar geleden voor het eerst in gebruik genomen
+3.20,bijtelling percentage auto > 16 jaar oud,35%,auto meer dan 16 jaar geleden voor het eerst in gebruik genomen
+3.20,maximale verlaging bijtelling CO₂-vrij auto,€ 1.200,tenzij auto waterstofaangedreven of voorzien van geïntegreerde zonnepanelen met specifieke
+3.20a,bijtellingstarief fiets privégebruik,7%,voor alle fietsen die ook voor privédoeleinden ter beschikking staan
+3.22,maximum percentage niet-EU/EER-schepen in tijd- of reischarter,75%,voor belastingplichtigen die schepen in tijd- of reischarter houden
+3.23,forfaitair bedrag per dag per 1000 nettoton (tot 1000),"€ 9,08",
+3.23,forfaitair bedrag per dag per 1000 nettoton (1000-10000),"€ 6,81",
+3.23,forfaitair bedrag per dag per 1000 nettoton (25000-50000),"€ 2,27",
+3.23,forfaitair bedrag per dag per 1000 nettoton (>50000),"€ 0,50",
+3.23,extra forfaitair bedrag per dag per 1000 nettoton (>50000),"€ 1,77",niet van toepassing op schepen die na 31-12-2008 voor het eerst een vlag voeren of die 5 j
+3.23,"korting winst bij exploitatie als bedoeld in art. 3.22, vijfde lid, onderdeel d",75%,
+3.41,kleinschaligheidsinvesteringsaftrek drempel 2,€ 71.683,start tariefvermindering
+3.41,kleinschaligheidsinvesteringsaftrek drempel 3,€ 132.746,start vermindering maximum
+3.41,kleinschaligheidsinvesteringsaftrek verminderingstarief,"7,56%",investering > € 132.746
+3.42,maximum totale energie-investering per belastingplichtige per jaar,€ 153.000.000,
+3.45,kleinschaligheidsinvesteringsaftrek minimumbedrag,€ 450,voor kleinschaligheidsinvesteringsaftrek
+3.47,drempelbedrag desinvesteringsbijtelling,€ 2.900,
+3.58,waardevermindering woning ondernemingsvermogen,60%,woning gaat behoren tot ondernemingsvermogen van huishoudenslid bij overlijden
+3.76,basis zelfstandigenaftrek (onder 67 jaar),€ 1.200,ondernemer onder pensioengerechtigde leeftijd
+3.76,verhoging zelfstandigenaftrek voor starters,€ 2123,ondernemer was in 5 voorafgaande jaren niet actief en kreeg max. 2x aftrek
+3.77,basisaftrek S&O-werk,€ 15.979,voor ondernemers die ≥ 500 uur S&O-werk verrichten
+3.77,extra aftrek voor starters (2 jaar),€ 7.996,ondernemers die in voorafgaande 5 jaar niet actief waren en ≤ 2 S&O-verklaringen ontvingen
+3.78a,startersaftrek arbeidsongeschiktheid (één jaar eerdere toepassing),€ 8000,indien in één van de vijf voorafgaande jaren aftrek is toegepast
+3.78a,startersaftrek arbeidsongeschiktheid (twee jaar eerdere toepassing),€ 4000,indien in twee van de vijf voorafgaande jaren aftrek is toegepast
+3.79a,MKB-winstvrijstelling percentage,"12,7%",
+3.87,reisaftrek 10-15 km (4 dagen/week),€ 574,"reisafstand per openbaar vervoer tussen 10 en 15 km, 4 dagen/week"
+3.87,reisaftrek 15-20 km (4 dagen/week),€ 762,"reisafstand per openbaar vervoer tussen 15 en 20 km, 4 dagen/week"
+3.87,reisaftrek 20-30 km (4 dagen/week),€ 1.268,"reisafstand per openbaar vervoer tussen 20 en 30 km, 4 dagen/week"
+3.87,reisaftrek 30-40 km (4 dagen/week),€ 1.572,"reisafstand per openbaar vervoer tussen 30 en 40 km, 4 dagen/week"
+3.87,reisaftrek 40-50 km (4 dagen/week),€ 2.047,"reisafstand per openbaar vervoer tussen 40 en 50 km, 4 dagen/week"
+3.87,reisaftrek 50-60 km (4 dagen/week),€ 2.279,"reisafstand per openbaar vervoer tussen 50 en 60 km, 4 dagen/week"
