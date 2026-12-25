@@ -261,7 +261,7 @@ def check_text(d):
             lines.append(str(d["accuracy_note"])[:200])
         elif not report_open(d.get("chain")):
             lines.append("We have not yet compared our results on this chain with other tools, so treat this one as untested.")
-    lines.append("Automatic check, not advice and not a safety guarantee.")
+    lines.append("Automatic check: information, not advice, and not a safety guarantee.")
     return "\n".join(lines)
 
 
@@ -270,7 +270,7 @@ def check_buttons(d):
     rows = [[{"text": "Full report, %d Stars" % REPORT_PRICE, "url": "https://t.me/%s?start=%s" % (BOTNAME(), rep)}]] if (
         PAID and report_open(d.get("chain")) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", rep) and d.get("decision") not in ("NO_CONTRACT", "INSUFFICIENT_DATA")) else []
     return {"inline_keyboard": [[{"text": "Open the check", "url": d["url"] + "?src=telegram"}]] + rows + [
-                                [{"text": "Alerts for coins and loans", "url": "https://t.me/%s?start=check" % BOTNAME()}],
+                                [{"text": "Loan warnings for a wallet", "url": "https://t.me/%s?start=check" % BOTNAME()}],
                                 [{"text": "Share this free checker", "url": "https://t.me/share/url?url=%s&text=%s" % (
                                     urllib.parse.quote("https://t.me/%s" % BOTNAME(), safe=""), urllib.parse.quote("Free token and pool check in Telegram", safe=""))}]]}
 
@@ -463,14 +463,14 @@ def uid_int(uid):
 def report_invoice(chat, chain, token):
     """One-off purchase in Stars: the full answer of our paid token verdict (reasons per dimension, liquidity, what was not checked)."""
     return api("sendInvoice", chat_id=chat, title="Full token report", description="Reasons for each of the four levels, liquidity in USD, trade test, "
-               "what was NOT checked, sources. One report for %s on %s. Data, not advice." % (token[:10] + "...", chain),
+               "what was NOT checked, sources. One report for %s on %s. Information, not advice." % (token[:10] + "...", chain),
                payload="rep:%s:%s" % (chain, token), provider_token="", currency="XTR", prices=[{"label": "Full report", "amount": REPORT_PRICE}])
 
 
 def report_text(v, trade=None):
     a = v.get("answer") or {}
     sym = re.sub(r"[^A-Za-z0-9$_+-]", "", str(a.get("symbol") or ""))[:16]
-    lines = ["Full report %s on %s: %s (confidence %s)" % (sym or "token", (v.get("query") or {}).get("chain"), a.get("decision"), a.get("confidence")),
+    lines = ["Full report %s on %s: %s (confidence %s)" % (sym or "token", (v.get("query") or {}).get("chain"), str(a.get("finding") or a.get("decision")).replace("_", " ").lower(), a.get("confidence")),
              str(a.get("reason") or "")[:400], ""]
     for k, dd in (v.get("dimensions") or {}).items():
         if dd.get("level") != "n/a":
@@ -484,7 +484,7 @@ def report_text(v, trade=None):
         lines.append("Flags: %s" % ", ".join(str(x) for x in f["flags"])[:300])
     lines.append("")
     lines.append("Not checked: " + "; ".join(str(x) for x in (v.get("not_checked") or []))[:500])
-    lines.append("Automatic on-chain screen, not advice and not a safety guarantee. " + DISCLAIMER)
+    lines.append("Automatic on-chain screen: information, not advice, and not a safety guarantee. " + DISCLAIMER)
     return "\n".join(lines)[:3900]
 
 

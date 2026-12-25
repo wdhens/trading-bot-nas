@@ -62,7 +62,7 @@ Set `OPENAI_API_KEY` to run it. The `swap` function only returns a text, so noth
 | `NO_MATERIAL_RED_FLAGS_DETECTED` | Buys, if a simulated sale went through |
 | `CAUTION` | Refuses. You could ask a person instead |
 | `INSUFFICIENT_DATA` | Refuses, because unknown is not good news |
-| `AVOID` | Refuses |
+| `AVOID` (we show it as "High risk found"; the field `finding` says `HIGH_RISK_FOUND`) | Refuses |
 
 If the check itself fails, the tool refuses too.
 

@@ -44,6 +44,113 @@ class Pages(unittest.TestCase):
         _, page2, _ = self.get("/check/token/base/0x" + "1" * 40)
         self.assertNotIn("Can you sell", page2)
 
+    def test_two_questions_are_answered_from_the_measurement_only(self):
+        _, page, _ = self.get("/check/token/base/" + A)
+        self.assertIn("<h2>Can you sell USDC?</h2><p>Measured on ", page)
+        self.assertIn("<h2>Is USDC safe?</h2><p>No check can tell you that.", page)
+        self.assertEqual(page.count("Trade test:"), 1)
+        _, page2, _ = self.get("/check/token/base/0x" + "1" * 40)
+        self.assertNotIn("Can you sell", page2)          # no sale was simulated: the question is not raised
+        self.assertIn("A simulated buy and sale: not run", page2)
+        r = row(A, "USDC", "AVOID", dict(TT, sell_ok=False))
+        m._CHECKER_STATE["results"][r["key"]] = r
+        _, page3, _ = self.get("/check/token/base/" + A)
+        self.assertIn("could be bought but not sold", page3)
+        self.assertIn("High risk found", page3)
+        self.assertNotIn("avoid", page3.lower())
+
+    def test_indexnow_sends_each_address_once_per_host(self):
+        import json
+        import tempfile
+        from unittest import mock
+        sent = []
+
+        class Resp:
+            status = 202
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(req, timeout=0):
+            sent.append(json.loads(req.data.decode()))
+            return Resp()
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m, "PUBLIC_BASE_URL", "https://example.test"), mock.patch.object(m.urllib.request, "urlopen", fake):
+            self.assertEqual(m.indexnow_submit()["status"], 202)
+            self.assertIn("https://example.test/check/token/base/" + A, sent[0]["urlList"])
+            self.assertEqual(sent[0]["keyLocation"], "https://example.test/%s.txt" % m.INDEXNOW_KEY)
+            self.assertIsNone(m.indexnow_submit())
+            with mock.patch.object(m, "PUBLIC_BASE_URL", "https://new.test"):
+                m.indexnow_submit()
+            self.assertEqual(sent[1]["host"], "new.test")
+            self.assertEqual(m.indexnow_summary()["new.test"]["last"]["status"], 202)
+
+    def test_indexnow_never_sends_the_personal_address(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m.urllib.request, "urlopen") as post:
+            for base in ("https://strawberryking.synology.me", "https://Strawberryking.Synology.me:443"):
+                with mock.patch.object(m, "PUBLIC_BASE_URL", base):
+                    self.assertIsNone(m.indexnow_submit())
+            post.assert_not_called()
+            self.assertEqual(m.indexnow_summary(), {})
+
+    def test_pages_move_to_the_neutral_name_only_after_proof(self):
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+        old, new = "https://strawberryking.synology.me", "https://agentdatadesk.synology.me"
+        posts, answer = [], {"text": "somebody else"}
+
+        class Resp(io.BytesIO):
+            status = 200
+
+        def fake(req, timeout=0):
+            if req.data:
+                posts.append(json.loads(req.data.decode()))
+                return Resp(b"")
+            return Resp((m.ADDRESS_PROOF if req.full_url.startswith(old) else answer["text"]).encode())
+
+        ips = {"strawberryking.synology.me": "192.0.2.1", "agentdatadesk.synology.me": "192.0.2.9"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), mock.patch.object(m, "PUBLIC_BASE_URL", old), \
+                mock.patch.dict(m._PAGES, {"proven_at": 0}), mock.patch.object(m.urllib.request, "urlopen", fake), \
+                mock.patch.object(m.socket, "gethostbyname", ips.__getitem__):
+            self.assertFalse(m.pages_address_check())                  # points elsewhere
+            ips["agentdatadesk.synology.me"] = "192.0.2.1"
+            self.assertFalse(m.pages_address_check())                  # another server answers
+            self.assertEqual(m.pages_base(), old)
+            self.assertIn('rel="canonical" href="%s/check/token/base/%s"' % (old, A), self.get("/check/token/base/" + A)[1])
+            answer["text"] = m.ADDRESS_PROOF
+            self.assertTrue(m.pages_address_check())
+            for path in ("/check", "/check/tokens/base", "/check/token/base/" + A, "/check/sitemap.xml"):
+                page = self.get(path)[1]
+                self.assertIn(new, page)
+                self.assertNotIn("strawberryking", page, path)
+            self.assertEqual(m.PUBLIC_BASE_URL, old)                   # the paid feeds keep their catalogue address
+            self.assertEqual(m.indexnow_submit()["status"], 200)
+            self.assertEqual(posts[0]["host"], "agentdatadesk.synology.me")
+            self.assertTrue(all(u.startswith(new) for u in posts[0]["urlList"]))
+            m._PAGES["proven_at"] = 0                                  # a restart remembers it
+            m.pages_address_load()
+            self.assertEqual(m.pages_base(), new)
+            m._PAGES["proven_at"] -= m.PAGES_KEEP_S + 1                # gone for days: back to the address that works
+            self.assertEqual(m.pages_base(), old)
+
+    def test_address_proof_is_served(self):
+        self.assertEqual(self.get("/check/address-proof")[1], m.ADDRESS_PROOF)
+
+    def test_indexnow_failure_is_tried_again(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "DATA_DIR", d), \
+                mock.patch.object(m, "PUBLIC_BASE_URL", "https://example.test"), \
+                mock.patch.object(m.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertIsNone(m.indexnow_submit()["status"])
+            self.assertIsNotNone(m.indexnow_submit())
+            self.assertEqual(m.indexnow_summary()["example.test"]["accepted_urls"], 0)
+
     def test_hostile_symbol_is_dropped_everywhere(self):
         _, page, _ = self.get("/check/token/base/0x" + "1" * 40)
         self.assertNotIn("<script>x", page)

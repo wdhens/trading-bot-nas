@@ -131,11 +131,11 @@ class Checker(unittest.TestCase):
                                    ([], "low", "critical", "Little liquidity found")):
             page = self._avoid(flags, c, l)
             self.assertIn(label, page)
-            self.assertNotIn(">Avoid<", page)
+            self.assertNotIn(">High risk found<", page)
             self.assertIn('content="noindex,follow"', page)
             self.assertNotIn(A, self.get("/check/sitemap.xml")[1].decode())
         page = self._avoid(["can_mint"], "critical", "critical")
-        self.assertIn(">Avoid<", page)
+        self.assertIn(">High risk found<", page)
         self.assertIn('content="index,follow"', page)
 
     def test_pool_with_only_weak_economics_is_not_called_avoid(self):
@@ -143,7 +143,7 @@ class Checker(unittest.TestCase):
             return {"query": {"pool": "ETH-USDC", "chain": "base"}, "answer": {"subject": "pool", "symbol": "ETH-USDC", "decision": "AVOID",
                     "confidence": .6, "reason": "r"}, "dimensions": {"contract": {"level": contract}, "economic": {"level": "unfavourable"}}}
         m.build_verdict_query = build
-        for contract, label in (("elevated", "Fees may not cover the expected loss"), ("critical", ">Avoid<")):
+        for contract, label in (("elevated", "Fees may not cover the expected loss"), ("critical", ">High risk found<")):
             m._CHECKER_STATE["results"] = {}
             self.assertIn(label, self.get("/check/pool/base/ETH-USDC")[1].decode())
 

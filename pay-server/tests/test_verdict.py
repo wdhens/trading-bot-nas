@@ -75,7 +75,7 @@ class PoolDims(unittest.TestCase):
         return dims([], ("USDC", A), OKRES, **k)
 
     def test_economics_and_legs(self):
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "fees > IL"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "fees > IL"}}
         legs = {"ETH": self.leg(), "USDC": self.leg()}
         self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
         pc2 = {"answer": {"label": "avoid", "confidence": 0.65, "reason": "IL > fees"}}
@@ -87,12 +87,12 @@ class PoolDims(unittest.TestCase):
         pc = {"answer": {"label": "unknown", "confidence": 0.3, "reason": "no history"}}
         legs = {"ETH": self.leg()}
         self.assertEqual(m.verdict_pool_dims(pc, legs, 5e6)["decision"], "INSUFFICIENT_DATA")
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "x"}}
         self.assertEqual(m.verdict_pool_dims(pc, legs, None)["decision"], "INSUFFICIENT_DATA")
         self.assertEqual(m.verdict_pool_dims(pc, legs, 500)["decision"], "AVOID")
 
     def test_bad_leg_drives_pool(self):
-        pc = {"answer": {"label": "enter_ok", "confidence": 0.65, "reason": "x"}}
+        pc = {"answer": {"label": "fees_above_loss", "confidence": 0.65, "reason": "x"}}
         bad = dims([], ("USDC", A), OKRES, {"answer": {"label": "depeg"}, "deviation_bps": -400})
         self.assertEqual(m.verdict_pool_dims(pc, {"ETH": self.leg(), "USDC": bad}, 5e6)["decision"], "AVOID")
 

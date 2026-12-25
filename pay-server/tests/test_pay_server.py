@@ -26,6 +26,10 @@ def load():
 
 
 m = load()
+# Tests never read the live list of chains (24 Dec 2026: closing BNB Chain there broke tests on unchanged code). Here BNB Chain and Sui are open;
+# what happens while BNB Chain is closed, or the list cannot be read, is tested in test_spare_dollars.py.
+m.CHAIN_STATUS_URL = ""
+m._CHAIN_STATUS["chains"] = {"bnb": True, "sui": True}
 m.MICA_EMT_URL = "file://" + os.path.join(HERE, "fixtures", "esma_emtwp_2026-12-14.csv")
 
 
@@ -494,7 +498,7 @@ class YieldsParamTests(unittest.TestCase):
         self.assertEqual(e["cap_headroom_pct"], 50.0)
         self.assertEqual(r["answer"]["label"], "caution")
         self.assertEqual(m.lend_label(0.97, 5e6, None)[0], "withdrawal_risk")
-        self.assertEqual(m.lend_label(0.5, 5e6, 40)[0], "safe_to_park")
+        self.assertEqual(m.lend_label(0.5, 5e6, 40)[0], "no_warning_found")
 
     def test_aave_risk_params_and_kink(self):
         def w(x): return hex(x)[2:].rjust(64, "0")
@@ -609,9 +613,9 @@ class MorphoTests(unittest.TestCase):
     def test_morpho_label(self):
         self.assertEqual(m.morpho_label(0.99, None)[0], "withdrawal_risk")
         self.assertEqual(m.morpho_label(0.95, 5_000_000)[0], "caution")
-        self.assertEqual(m.morpho_label(0.90, 5_000_000)[0], "safe_to_park")
+        self.assertEqual(m.morpho_label(0.90, 5_000_000)[0], "no_warning_found")
         self.assertEqual(m.morpho_label(0.5, 100_000)[0], "caution")
-        self.assertEqual(m.morpho_label(0.5, None)[0], "safe_to_park")
+        self.assertEqual(m.morpho_label(0.5, None)[0], "no_warning_found")
 
     def test_build_morpho_safety(self):
         def w(x): return hex(x)[2:].rjust(64, "0")
@@ -639,7 +643,7 @@ class MorphoTests(unittest.TestCase):
         self.assertAlmostEqual(e["utilization_pct"], 90.0)
         self.assertAlmostEqual(e["lltv_pct"], 86.0)
         self.assertEqual(e["available_usd"], 10_000_000)
-        self.assertEqual(r["answer"]["label"], "safe_to_park")
+        self.assertEqual(r["answer"]["label"], "no_warning_found")
         self.assertAlmostEqual(r["answer"]["supply_apy_pct"], 4.614, places=2)
         self.assertEqual(e["contracts"]["morpho_blue"], m.MORPHO_BLUE["base"])
 
@@ -753,7 +757,7 @@ class AaveAllMarketsTests(unittest.TestCase):
         self.assertEqual((e["asset"], e["price_usd"], e["available_usd"]), ("WETH", 3000.0, 1_200_000))
         self.assertAlmostEqual(e["utilization_pct"], 60.0)
         self.assertAlmostEqual(e["borrow_apr_pct"], 3.0)
-        self.assertEqual(r["answer"]["label"], "safe_to_park")
+        self.assertEqual(r["answer"]["label"], "no_warning_found")
         self.assertEqual(r["query"]["asset"], "WETH")
         self.assertEqual(self._reserve(1 << 57)["answer"]["label"], "caution")
         self.assertEqual(self._reserve(1 << 60)["answer"]["label"], "withdrawal_risk")
@@ -773,8 +777,8 @@ class BestPlaceTests(unittest.TestCase):
         self.assertIn(("compound", "base"), mk)
 
     def test_ranking(self):
-        data = {("aave", "ethereum"): (4.0, 5.0, 50e6, "safe_to_park"), ("aave", "base"): (6.0, 7.5, 20e6, "caution"),
-                ("aave", "bnb"): (5.0, 4.5, 5e6, "safe_to_park"), ("compound", "base"): (9.0, None, 0.5e6, "safe_to_park")}
+        data = {("aave", "ethereum"): (4.0, 5.0, 50e6, "no_warning_found"), ("aave", "base"): (6.0, 7.5, 20e6, "caution"),
+                ("aave", "bnb"): (5.0, 4.5, 5e6, "no_warning_found"), ("compound", "base"): (9.0, None, 0.5e6, "no_warning_found")}
 
         def fake(protocol, chain, asset):
             apy, bor, av, lab = data[(protocol, chain)]
@@ -834,7 +838,7 @@ class ParkUsdTests(unittest.TestCase):
         m.vault_hlp = lambda: {"kind": "mm_vault", "name": "Hyperliquid HLP", "chain": "hyperliquid", "asset": "USDC",
                                "risk_tier": "high", "exit": "e", "apy_pct": None, "risk": {}}
         m.build_best_place = lambda asset, side: {"markets": [
-            {"protocol": "aave-v3", "chain": "base", "asset": "USDC", "supply_apy_pct": 4.0, "label": "safe_to_park",
+            {"protocol": "aave-v3", "chain": "base", "asset": "USDC", "supply_apy_pct": 4.0, "label": "no_warning_found",
              "available_usd": 5e6, "util_after_10pct_outflow_pct": 70.0},
             {"protocol": "aave-v3", "chain": "bnb", "asset": "USDC", "supply_apy_pct": 8.0, "label": "caution",
              "available_usd": 5e6}]}
@@ -1139,7 +1143,7 @@ class PoolFeeTests(unittest.TestCase):
         self.assertIn("range_il_7d_1sigma_pct", d)
         self.assertIn("on-chain", d["sources"])
         self.assertNotIn("DefiLlama", d["sources"])
-        self.assertIn(d["answer"]["label"], ("enter_ok", "caution", "avoid"))
+        self.assertIn(d["answer"]["label"], ("fees_above_loss", "caution", "avoid"))
 
     def test_factories_verified_shape(self):
         for ch, a in m.UNI_V3_FACTORY.items():
@@ -1171,7 +1175,7 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(out["loop_leverage"], 2.78)
         lev = 1 / 0.36
         self.assertAlmostEqual(out["loop_net_apy_pct"], 2.0 * lev - 1.0 * (lev - 1), places=2)
-        self.assertEqual(out["answer"]["label"], "viable")
+        self.assertEqual(out["answer"]["label"], "gain_above_cost")
         self.assertAlmostEqual(out["health_factor_at_start"], 83 / 64, places=2)
 
     def test_not_worth_it(self):
