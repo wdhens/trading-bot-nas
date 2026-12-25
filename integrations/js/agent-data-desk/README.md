@@ -6,7 +6,7 @@ You pay per call, and the first answers are free.
 ## Try it free first
 
 - **In a browser:** paste a token address into the [free token check](https://strawberryking.synology.me/check?src=a). It
-  covers Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
+  covers BNB Chain, Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
 - **In an MCP client:** add `https://strawberryking.synology.me/mcp` and use the free tool `check_token_or_pool`.
 
 The answer names the red flags it found, such as an owner who can pause or upgrade the contract, or thin liquidity. It is
@@ -37,7 +37,7 @@ browser, because the wallet key must stay private.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `token_check` | Are there red flags before I buy this token? | $0.005 |
+| `token_check` | Are there red flags before I buy this token? | Free on BNB Chain, Base and more. The paid check is temporarily unavailable on BNB Chain |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
 The package also has tools for other data: energy prices, package vulnerabilities, crypto markets, events and pools, and
@@ -60,4 +60,5 @@ one client object, so it starts again when your program restarts. With a prepaid
 Failed answers are not charged. The data is not investment advice.
 
 To change the limits: `dataDeskTools({ maxPriceUsd: 0.02, budgetUsd: 0.25 })`. To call a feed yourself, use
-`new DataDeskClient().get("/v1/token-check", { token: "0x...", chain: "base" })`.
+`new DataDeskClient().get("/v1/token-risk", { token: "0x...", chain: "base" })`. The free token check is
+`new DataDeskClient().freeCheck("0x...", "base")`. It is limited to about 6 new checks per hour for each IP address.

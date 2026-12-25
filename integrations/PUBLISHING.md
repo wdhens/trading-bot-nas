@@ -15,6 +15,11 @@
 
    No token is needed.
 
+### nl-income-tax-2026 (free data package)
+
+One more pending publisher: project `nl-income-tax-2026`, owner `wdhens`, repository `trading-bot-nas`, workflow `publish-nl-tax.yml`,
+environment `pypi-nltax`. Then run the workflow "Publish nl-income-tax-2026" by hand on main.
+
 ## npm
 
 1. Create an account on npmjs.com and turn on two-factor sign-in.
@@ -31,3 +36,8 @@
   `elizaos-plugins/registry` is archived. For the curated list, follow the current registry guide in `elizaOS/eliza`.
   Unscoped community plugins are named `elizaos-plugin-*`. The logo and banner are in the package's `images` folder.
 - CrewAI: no list to join. People find tools on PyPI by the `crewai-` prefix.
+
+## nl-income-tax-2026 on npm (PARKED, NOT PUBLISHED)
+Status 24 Dec 2026: npm refused the first publish with E403 "Package name triggered spam detection". Do not retry or use other names to get around it. Restart only if the PyPI package shows real users on 7 Jan 2027: then ask npm support (npmjs.com/support) to allow the name. The package is NOT on npm.
+
+Package `integrations/js/nl-income-tax-2026`, workflow `publish-nl-tax-npm.yml`. A new npm package needs a first publish by a signed-in person (`npm login`, then `npm publish --access public` in the package folder); after that add a trusted publisher on the package's npm settings (GitHub, owner wdhens, repository trading-bot-nas, workflow publish-nl-tax-npm.yml, environment npm-nltax) and later versions go out through the workflow without a token.

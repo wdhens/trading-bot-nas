@@ -16695,13 +16695,11 @@ _BRIDGE: Dict[str, Any] = {"by_day": {}, "by_path": {}}
 
 
 # 3.92.0: paid-gateway access (Autonomo, RapidAPI). The gateway charges the buyer; it calls us with a secret header.
-# Off unless the secret env var is set. RapidAPI pays out in fiat, so it only gets the non-trading feeds (owner rule).
+# Off unless the secret env var is set. RapidAPI pays out in fiat, so it only gets non-trading feeds whose source terms allow resale (FX, security; energy/rail/weather out 25 Dec until licences are read).
 GATEWAYS = {
     "autonomo": {"header": "X-Autonomo-Secret", "secret": os.getenv("AUTONOMO_GATEWAY_SECRET", ""), "paths": None},
     "rapidapi": {"header": "X-RapidAPI-Proxy-Secret", "secret": os.getenv("RAPIDAPI_PROXY_SECRET", ""),
-                 "paths": {"/v1/nl-energy", "/v1/eu-energy", "/v1/fx", "/v1/cve-risk", "/v1/package-risk",
-                           "/v1/dependency-risk", "/v1/nl-energy-cost", "/v1/nl-today", "/v1/eu-warnings",
-                           "/v1/ns-trains", "/v1/payments", "/v1/security-changes"}},
+                 "paths": {"/v1/fx", "/v1/cve-risk", "/v1/package-risk", "/v1/dependency-risk", "/v1/security-changes"}},
 }
 GATEWAY_EXCLUDE_KEYS = ("credit", "pass", "token_track", "pool_track")
 

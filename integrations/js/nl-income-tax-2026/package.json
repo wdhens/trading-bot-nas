@@ -1,0 +1,16 @@
+{
+  "name": "nl-income-tax-2026",
+  "version": "0.1.0",
+  "description": "Exact figures from the Dutch income tax act (Wet IB 2001), tax year 2026, with article numbers. Free sample, no dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "exports": "./index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "data.json", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test test/data.test.js" },
+  "license": "MIT",
+  "keywords": ["netherlands", "tax", "inkomstenbelasting", "wet-ib-2001", "box1", "dataset", "ai-agents"],
+  "repository": { "type": "git", "url": "git+https://github.com/wdhens/trading-bot-nas.git", "directory": "integrations/js/nl-income-tax-2026" },
+  "homepage": "https://huggingface.co/datasets/agentdatadesk/nl-tax-2026"
+}

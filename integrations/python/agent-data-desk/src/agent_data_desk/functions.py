@@ -8,7 +8,7 @@ import functools
 import json
 from typing import Any, Callable, Literal, Optional
 
-from .client import DataDeskClient, DataDeskError
+from .client import DataDeskClient, DataDeskError, NotSold
 
 Ecosystem = Literal["npm", "pypi", "go", "maven", "nuget", "rubygems", "crates.io", "packagist"]
 MarketSignal = Literal["regime", "signal"]
@@ -83,13 +83,17 @@ def get_functions(client: Optional[DataDeskClient] = None) -> list[Callable[...,
 
         Returns a decision (AVOID, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED) with the reason,
         and what was not checked. A result without red flags does not mean the token is safe, and on a new token it
-        can change within minutes. Not investment advice. Costs about $0.005.
+        can change within minutes. Not investment advice. Free on BNB Chain, Base, Ethereum and more, with a
+        limit on new checks per hour. The paid check is temporarily unavailable on BNB Chain.
 
         Args:
             token: Contract address: 0x and 40 hex characters.
             chain: Chain name, such as base, ethereum, arbitrum, polygon or bnb.
         """
-        return answer("/v1/token-check", {"token": token, "chain": chain})
+        try:
+            return answer("/v1/token-check", {"token": token, "chain": chain})
+        except NotSold:
+            return {"data": desk.free_check(token, chain)}
 
     @_tool
     def token_risk(token: str, chain: str = "base"):

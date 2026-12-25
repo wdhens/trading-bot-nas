@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-data-desk"
-version = "0.1.7"
-description = "Crypto token risk check for AI agents and trading bots: contract red flags and liquidity on Base, Ethereum and more. Free checker, then pay per call with x402."
+version = "0.1.10"
+description = "Crypto token risk check for AI agents and trading bots: contract red flags, test sale and liquidity. Free check on BNB Chain, Base, Ethereum and more."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "honeypot", "token-scanner", "trading-bot", "defi", "base", "ethereum", "openai-agents", "pydantic-ai", "crypto"]
+keywords = ["ai-agents", "agent-tools", "x402", "token-check", "token-risk", "rug-check", "honeypot", "token-scanner", "trading-bot", "defi", "bnb-chain", "bsc", "base", "ethereum", "openai-agents", "pydantic-ai", "crypto"]
 classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Intended Audience :: Financial and Insurance Industry", "Topic :: Office/Business :: Financial :: Investment", "Topic :: Security", "Programming Language :: Python :: 3"]
 dependencies = ["requests>=2.31"]
 
