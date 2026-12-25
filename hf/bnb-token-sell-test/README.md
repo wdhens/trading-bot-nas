@@ -144,7 +144,7 @@ We had planned to split the result by year. Adding 2025 and 2026 together was ou
 
 Our free check runs a similar test on BNB Chain. It also reads what the owner can still do, how long the money has been in the pool, and whether earlier buyers can sell. You don't need an account or a key.
 
-**Known fault, 24 December 2026:** for tokens traded against dollars on BNB Chain, this check can wrongly report a problem, because the test purchase itself sometimes fails. We are fixing it. Until then, don't rely on a warning from it for such a token. The script in part 1 and the numbers in part 2 don't use that step: they pay with BNB.
+**Known fault, 24 December 2026:** for tokens traded against dollars on BNB Chain, this check can wrongly report a problem or miss one, because the test purchase itself sometimes fails. We are fixing it. Until then, don't rely on its answer for such a token. The script in part 1 and the numbers in part 2 don't use that step: they pay with BNB.
 
 ```python
 """Ask the free token check of Agent Data Desk. No account, no key, no wallet."""
