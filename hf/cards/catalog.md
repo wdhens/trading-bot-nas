@@ -25,7 +25,7 @@ A machine-readable catalog of the pay-per-call data feeds served at `https://str
 
 Columns (`feeds.jsonl`, `feeds.csv`): `path`, `url`, `title`, `description`, `price_usd`, `network`, `cache_ttl_sec`, `optional_params`, `sources`.
 
-Topics: DeFi read from the blockchain (token checks, lending rates, stablecoin supply and peg), security (CVE and package risk), FX.
+Topics: DeFi read from the blockchain (token contract risk, pools, lending rates, stablecoin supply and peg), security (CVE and package risk), FX.
 
 ## How an agent uses it
 
