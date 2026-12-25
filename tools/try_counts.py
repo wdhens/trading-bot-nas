@@ -2,15 +2,18 @@
 """Keep the quick-try visit and vote counts (tags t2*, t3*, t4*, v1-v10 in /v1/stats src_hits) across server restarts.
 Usage: try_counts.py FILE [STATS_URL]. FILE is JSON {"last","total","exclude","log"}. A counter that went DOWN since the
 last read means the server restarted: the new value is added in full. "exclude" = our own test hits counted once at start,
-subtracted in the report. Only humans [0] and bots [1] of route /health are kept."""
+subtracted in the report. Only humans [0] and bots [1] are kept: route /check for the tags in CHECK_TAGS, else /health."""
 import json, os, sys, time, urllib.request
 TAGS = ["t2o","t2s","t2a","t3o","t3s","t3a","t4o","t4s","t4a","t5o","t5s","t5a","t6o","t6s","t6a","t14o","t14s","t14a","e1"] + ["c-"+x for x in ("bright","overstappen","solarmag","mijnbatterij","homey","ha","radar","tweakers","eigenhuis","x","devto","linkedin")] + ["v%d" % i for i in range(1, 11)]
+# links to the free token check: a = guides and packages, art/bnb = our two Hugging Face articles, brain = Brain Board
+CHECK_TAGS = ["a", "art", "bnb", "brain"]
+TAGS += CHECK_TAGS
 path = sys.argv[1]
 url = sys.argv[2] if len(sys.argv) > 2 else "https://strawberryking.synology.me/v1/stats"
 with urllib.request.urlopen(url, timeout=30) as r:
     stats = json.load(r)
 hits = stats.get("src_hits") or {}
-now = {t: list((hits.get(t) or {}).get("/health", [0, 0])) for t in TAGS}
+now = {t: list((hits.get(t) or {}).get("/check" if t in CHECK_TAGS else "/health", [0, 0])) for t in TAGS}
 try:
     data = json.load(open(path))
 except FileNotFoundError:
