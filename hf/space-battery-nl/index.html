@@ -32,6 +32,7 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <label>Rendement heen en terug<small>Meestal 0,85 tot 0,92</small><input id="eff" type="number" step="0.01" value="0.85"></label>
 <label>Dagen per jaar met zonne-overschot<small>Meestal 150 tot 250</small><input id="days" type="number" value="220"></label>
 <label>Prijs batterij inclusief installatie (EUR)<input id="price" type="number" value="1500"></label>
+<label>Heb je al een batterij? Je werkelijke opbrengst per jaar (EUR, optioneel)<small>Wordt alleen in je browser naast de schatting gezet; er wordt niets verstuurd of opgeslagen.</small><input id="actual" type="number" value="" placeholder="bijvoorbeeld 180"></label>
 <label>Levensduur die je meeneemt (jaren)<small>Alleen voor het overzicht over de levensduur; slijtage is niet meegenomen</small><input id="life" type="number" value="15"></label>
 <label>Scenario (ontwerp, geen voorspelling): tijdsafhankelijke nettarieven vanaf 2029<small>Het ontwerp van de ACM (zie onder) noemt nog geen bedragen. Deze voorbeelden zeggen alleen: stel dat de nieuwe tarieven je batterij vanaf 2029 per jaar zoveel meer of minder waard maken. Het effect is nog onbekend. Standaard uit.</small><select id="chg"><option value="0">Uit (huidige regels)</option><option value="-50">Voorbeeld: 50 euro per jaar minder</option><option value="50">Voorbeeld: 50 euro per jaar extra</option><option value="100">Voorbeeld: 100 euro per jaar extra</option></select></label>
 <label>Heeft je leverancier een vaste teruglever&shy;vergoeding per dag die stijgt met de teruglevering?
@@ -105,9 +106,14 @@ function calc(p){
   return {val:val,self:self,fee:feeYear(p.exp,p.on)};
 }
 function read(){var g=function(i){return parseFloat(document.getElementById(i).value)||0};
-  return {imp:g('imp'),exp:g('exp'),buy:g('buy'),fi:g('fi'),cap:g('cap'),eff:g('eff'),days:g('days'),price:g('price'),life:g('life')||15,chg:g('chg'),on:document.getElementById('tiered').value==='1'}}
+  return {imp:g('imp'),exp:g('exp'),buy:g('buy'),fi:g('fi'),cap:g('cap'),eff:g('eff'),days:g('days'),price:g('price'),life:g('life')||15,actual:g('actual'),chg:g('chg'),on:document.getElementById('tiered').value==='1'}}
 function eur(x){return '€'+Math.round(x).toLocaleString('nl-NL')}
 function pay(price,v){return v>0?(price/v).toFixed(1).replace('.',',')+' jaar':'nooit'}
+function cmp(p,lo,b,hi){
+  if(!(p.actual>0))return '';
+  var d=p.actual-b,pc=Math.round(Math.abs(d)/b*100);
+  var where=p.actual<lo?'onder de lage schatting':p.actual>hi?'boven de hoge schatting':'binnen het bereik van de schatting';
+  return '<p><b>Jouw werkelijke resultaat:</b> '+eur(p.actual)+' per jaar, '+(b>0?pc+'% '+(d<0?'onder':'boven')+' de basisschatting van '+eur(b)+' ('+where+'). ':'')+'Dit blijft in je browser; wij zien en bewaren dit getal niet.</p>'}
 function life(p,v){
   var n=Math.max(1,Math.round(p.life)),tot=0,yr=null,cum=0;
   for(var y=1;y<=n;y++){var val=v+(y>=3?p.chg:0);tot+=val;cum+=val;if(yr===null&&cum>=p.price)yr=y}
@@ -125,7 +131,7 @@ function run(){
    '<tr><td>Terugverdientijd</td><td>'+pay(p.price,lo.val)+'</td><td><b>'+pay(p.price,b.val)+'</b></td><td>'+pay(p.price,hi.val)+'</td></tr></table></div>'+
    '<p>Elke kWh die je zelf gebruikt in plaats van teruglevert is ongeveer <b>€'+b.self.toFixed(2).replace('.',',')+'</b> waard.'+
    (p.on?' Je teruglever&shy;kosten zijn nu ongeveer '+eur(b.fee)+' per jaar; een batterij kan je naar een lagere staffel brengen.':'')+'</p>'+
-   life(p,b.val)+
+   cmp(p,lo.val,b.val,hi.val)+life(p,b.val)+
    '<h3>Wat zou dit antwoord veranderen?</h3><ul><li>Je werkelijke teruglevering en aantal zonnige dagen (meet het, gok het niet).</li>'+
    '<li>Of je leverancier de dubbele belasting op batterijen toepast.</li><li>Een dynamisch contract: de batterij verdient dan ook aan prijsverschillen.</li>'+
    '<li>Het werkelijke rendement en de slijtage van jouw batterij.</li></ul>'+
