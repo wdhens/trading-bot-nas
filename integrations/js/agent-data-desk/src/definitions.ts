@@ -113,19 +113,6 @@ export const toolDefinitions: ToolDefinition[] = [
     (client, { pool, chain, range_pct }) => answer(client, "/v1/pool-check", { pool, chain, range: range_pct }),
   ),
   define(
-    "electricity_prices_europe",
-    "Get European day-ahead wholesale electricity prices, to plan charging, heating or compute. Returns the price " +
-      "now, today's average, lowest and highest, and the cheapest 3-hour block ahead. Prices exclude taxes. Costs " +
-      "about $0.005.",
-    {
-      zone: z
-        .string()
-        .optional()
-        .describe("Bidding zone, such as NL, DE-LU, FR or NO2, to include every price slot ahead. Leave out for all zones."),
-    },
-    (client, { zone }) => answer(client, "/v1/eu-energy", { zone }),
-  ),
-  define(
     "package_vulnerability_check",
     "Check one exact package version for known vulnerabilities before installing or upgrading it. Returns patch_now, " +
       "patch_soon, monitor or clean, with the advisories and fixed versions. Costs about $0.01.",
@@ -141,7 +128,7 @@ export const toolDefinitions: ToolDefinition[] = [
   define(
     "ask_data_question",
     'Get one fact in a fixed question format: "fx USD JPY 100", "tvl aave", "chain Base", "cve CVE-2021-44228", ' +
-      '"price ETH", "energy DE-LU", "weather NL" or "fear-greed". Free text outside these formats is ' +
+      '"price ETH", "weather NL" or "fear-greed". Free text outside these formats is ' +
       "refused, at no cost. Costs about $0.01.",
     { question: z.string().describe("The question, in one of the listed formats.") },
     (client, { question }) => answer(client, "/v1/ask", { q: question }),

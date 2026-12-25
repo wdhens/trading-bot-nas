@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 import requests
 
-__version__ = "0.1.10"
+__version__ = "0.1.11"
 
 BASE_URL = "https://strawberryking.synology.me"
 NETWORK = "eip155:8453"
