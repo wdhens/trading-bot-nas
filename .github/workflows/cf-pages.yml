@@ -37,10 +37,12 @@ jobs:
             echo "$host unknown path: $c404"
             [ "$c404" = 404 ] || { echo "FAIL: unknown path on $host answers $c404, not 404"; return 1; }
             echo "CHECKS OK for $host: 200, canonical, both verification tags, real 404"
-            python3 - "$host" "$key" <<'PY'
+            python3 - "$host" "$key" "$dir" <<'PY'
           import json,sys,urllib.request
-          host,key=sys.argv[1],sys.argv[2]
-          body=json.dumps({"host":host,"key":key,"keyLocation":f"https://{host}/{key}.txt","urlList":[f"https://{host}/"]}).encode()
+          host,key,d=sys.argv[1],sys.argv[2],sys.argv[3]
+          import re
+          urls=re.findall(r"<loc>([^<]+)</loc>",open(d+"/sitemap.xml").read()) or [f"https://{host}/"]
+          body=json.dumps({"host":host,"key":key,"keyLocation":f"https://{host}/{key}.txt","urlList":urls}).encode()
           try:
               r=urllib.request.urlopen(urllib.request.Request("https://api.indexnow.org/indexnow",body,{"Content-Type":"application/json"}),timeout=30);print("indexnow",host,r.status)
           except Exception as e: print("indexnow failed",host,e)
