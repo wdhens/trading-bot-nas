@@ -33,13 +33,14 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <label>Dagen per jaar met zonne-overschot<small>Meestal 150 tot 250</small><input id="days" type="number" value="220"></label>
 <label>Prijs batterij inclusief installatie (EUR)<input id="price" type="number" value="1500"></label>
 <label>Levensduur die je meeneemt (jaren)<small>Alleen voor het overzicht over de levensduur; slijtage is niet meegenomen</small><input id="life" type="number" value="15"></label>
-<label>Scenario (ontwerp, geen voorspelling): tijdsafhankelijke nettarieven vanaf 2029<small>Het ontwerp van de ACM (zie onder) noemt nog geen bedragen. Deze voorbeelden zeggen alleen: stel dat een batterij die in de avond levert vanaf 2029 per jaar zoveel extra waard wordt. Standaard uit.</small><select id="chg"><option value="0">Uit (huidige regels)</option><option value="50">Voorbeeld: 50 euro per jaar extra</option><option value="100">Voorbeeld: 100 euro per jaar extra</option></select></label>
+<label>Scenario (ontwerp, geen voorspelling): tijdsafhankelijke nettarieven vanaf 2029<small>Het ontwerp van de ACM (zie onder) noemt nog geen bedragen. Deze voorbeelden zeggen alleen: stel dat de nieuwe tarieven je batterij vanaf 2029 per jaar zoveel meer of minder waard maken. Het effect is nog onbekend. Standaard uit.</small><select id="chg"><option value="0">Uit (huidige regels)</option><option value="-50">Voorbeeld: 50 euro per jaar minder</option><option value="50">Voorbeeld: 50 euro per jaar extra</option><option value="100">Voorbeeld: 100 euro per jaar extra</option></select></label>
 <label>Heeft je leverancier een vaste teruglever&shy;vergoeding per dag die stijgt met de teruglevering?
 <small>Sommige leveranciers rekenen een vast bedrag per dag, gestaffeld op jaarlijkse teruglevering. Zo niet, kies 'nee'.</small>
 <select id="tiered"><option value="1">Ja, gestaffeld (sommige leveranciers doen dit)</option><option value="0">Nee</option></select></label>
 <button id="go">Bereken</button>
 </form>
 
+<p class="note"><b>Heb je al een thuisbatterij?</b> Mail ons je werkelijke resultaat: <a href="mailto:agentdatadesk-alias@agentmail.to?subject=Mijn%20thuisbatterij%20resultaat&amp;body=Batterij%20(kWh)%3A%0AZonnepanelen%20(kWp)%3A%0AContract%20(dynamisch%2Fvast)%3A%0AOpbrengst%20of%20besparing%20per%20maand%20of%20jaar%20(EUR)%3A">agentdatadesk-alias@agentmail.to</a>. Wij zien dan je e-mailadres, noteren alleen de batterijcijfers (geen naam of adres nodig) en verwijderen je mail daarna. Cijfers worden alleen als groepscijfer getoond zodra er genoeg inzendingen zijn; nu zijn dat er nog 0. Er is geen beloning en geen verplichting.</p>
 <p class="note">Heb je zelf een website over zonnepanelen of energie? <a href="/voor-sites">Zet deze rekenhulp gratis op je pagina</a> (één regel code).</p>
 <h2>Welke leveranciers passen de correctie toe? (stand 25 december 2026)</h2>
 <p class="note">Alleen wat de leverancier zelf of de pers meldt; niets is nagebeld. Elke leverancier kiest zelf of en wanneer; er is geen officiële lijst. Deze tabel wordt bijgewerkt zodra er iets te melden is.</p>
