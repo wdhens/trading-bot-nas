@@ -1,0 +1,192 @@
+[
+ {
+  "symbol": "AERO",
+  "token": "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Aerodrome; buying and selling back costs 0.6%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 0.6% together",
+    "7 of 7 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 0.1%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "create new tokens"
+   ]
+  },
+  "checked_at": 1798284824
+ },
+ {
+  "symbol": "UNI",
+  "token": "0xc3de830ea07524a0761646a6a4e4be0e114a3c83",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Uniswap v3; buying and selling back costs 2.0%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 2.0% together",
+    "10 of 10 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 0.0%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "create new tokens"
+   ]
+  },
+  "checked_at": 1798284862
+ },
+ {
+  "symbol": "USDT",
+  "token": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Uniswap v3; buying and selling back costs 0.0%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 0.0% together",
+    "15 of 15 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 0.0%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "create new tokens"
+   ]
+  },
+  "checked_at": 1798284870
+ },
+ {
+  "symbol": "DOLA",
+  "token": "0x4621b7a9c75199271f773ebd9a499dbd165c3191",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Aerodrome; buying and selling back costs 0.6%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 0.6% together",
+    "buying for $1,000 moves the price about 0.1%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "create new tokens"
+   ]
+  },
+  "checked_at": 1798284878
+ },
+ {
+  "symbol": "VIRTUAL",
+  "token": "0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Uniswap v2; buying and selling back costs 0.6%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 0.6% together",
+    "7 of 7 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 1.0%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "create new tokens"
+   ]
+  },
+  "checked_at": 1798284886
+ },
+ {
+  "symbol": "BRETT",
+  "token": "0x532f27101965dd16442e59d40670faf5ebb142e4",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Uniswap v3; buying and selling back costs 2.0%.",
+  "evidence": {
+   "kind": "owner_powers",
+   "label": "Owner keeps control",
+   "meaning": "Trading works today. The owner has powers in the code that could be used against holders; we did not see them used.",
+   "measured": [
+    "a test purchase and sale worked and cost 2.0% together",
+    "13 of 13 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 2.1%"
+   ],
+   "owner_could": [
+    "switch trading on or off"
+   ],
+   "usual_for_established": []
+  },
+  "checked_at": 1798284893
+ },
+ {
+  "symbol": "SPX",
+  "token": "0x50da645f148798f68ef2d7db7c1cb22a6819bb2c",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Aerodrome; buying and selling back costs 2.0%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 2.0% together",
+    "5 of 5 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 0.7%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "replace the token's code"
+   ]
+  },
+  "checked_at": 1798284900
+ },
+ {
+  "symbol": "AIXBT",
+  "token": "0x4f9fd6be4a90f2620860d680c0d4d5fb53d1a825",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Uniswap v3; buying and selling back costs 0.6%.",
+  "evidence": {
+   "kind": "owner_powers",
+   "label": "Owner keeps control",
+   "meaning": "Trading works today. The owner has powers in the code that could be used against holders; we did not see them used.",
+   "measured": [
+    "a test purchase and sale worked and cost 0.6% together",
+    "17 of 17 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 4.6%"
+   ],
+   "owner_could": [
+    "replace the token's code"
+   ],
+   "usual_for_established": []
+  },
+  "checked_at": 1798284909
+ },
+ {
+  "symbol": "WELL",
+  "token": "0xa88594d404727625a9437c3f886c7643872296ae",
+  "decision": "CAUTION",
+  "trade": "Trade test: bought and sold in simulation on Aerodrome; buying and selling back costs 2.0%.",
+  "evidence": {
+   "kind": "usual_powers",
+   "label": "Powers that are usual",
+   "meaning": "The code allows changes such as minting or upgrades, as in many established tokens, and the market is deep.",
+   "measured": [
+    "a test purchase and sale worked and cost 2.0% together",
+    "9 of 9 earlier buyers we tested can still sell",
+    "buying for $1,000 moves the price about 4.1%"
+   ],
+   "owner_could": [],
+   "usual_for_established": [
+    "replace the token's code",
+    "create new tokens",
+    "pause transfers"
+   ]
+  },
+  "checked_at": 1798284916
+ }
+]

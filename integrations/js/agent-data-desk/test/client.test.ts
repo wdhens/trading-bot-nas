@@ -124,6 +124,33 @@ test("tools return errors as data", async () => {
   assert.equal(JSON.stringify(await run("list_data_feeds", {})).includes("/v1/pass"), false);
 });
 
+const mcp = (answer: unknown, change: object = {}) =>
+  Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(answer) }], ...change } });
+
+test("token_check uses the free checker where nothing is sold", async () => {
+  const notSold = Response.json({ error: "Not for sale on base", free_check: "https://example.test/check" }, { status: 422 });
+  const { client, calls } = setup({ privateKey: KEY }, notSold, mcp({ decision: "CAUTION" }));
+  const tool = toolDefinitions.find((d) => d.name === "token_check");
+  assert.deepEqual(await tool?.run(client, { token: "0xabc" }), { data: { decision: "CAUTION" } });
+  assert.equal(calls[1]?.url.pathname, "/mcp");
+  assert.equal(calls.some(signed), false);
+  assert.equal(client.signedUsd, 0);
+});
+
+test("a free check sends no prepaid token, and a failed one throws", async () => {
+  const { client, calls } = setup(
+    { token: "adt_test" },
+    mcp({ decision: "CAUTION" }),
+    Response.json({ error: { message: "bad token" } }),
+    mcp({}, { isError: true }),
+    mcp("text"),
+    Response.json({ error: "Too many checks" }, { status: 429 }),
+  );
+  await client.freeCheck("0xabc");
+  assert.equal(calls[0]?.headers.has("Authorization"), false);
+  for (let i = 0; i < 4; i++) await assert.rejects(client.freeCheck("0xabc"), { name: "DataDeskError" });
+});
+
 test("the change check is always free", async () => {
   for (const options of [{}, { privateKey: KEY }, { token: "adt_test" }]) {
     const { client, calls } = setup(

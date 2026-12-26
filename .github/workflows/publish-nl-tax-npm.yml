@@ -1,0 +1,43 @@
+# Tests the free npm package nl-income-tax-2026 and (by hand, on main) publishes it with npm trusted publishing (no token).
+# First publish of a new package is done once by the person (npm login + npm publish); then add this workflow as trusted publisher
+# on the package's npmjs.com settings (owner wdhens, repository trading-bot-nas, workflow publish-nl-tax-npm.yml, environment npm-nltax).
+name: Publish nl-income-tax-2026 (npm)
+on:
+  pull_request:
+    paths: [integrations/js/nl-income-tax-2026/**, .github/workflows/publish-nl-tax-npm.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: integrations/js/nl-income-tax-2026
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: integrations/js/nl-income-tax-2026}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: npm test
+      - run: npm pack --dry-run
+  publish:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-nltax
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: integrations/js/nl-income-tax-2026
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: integrations/js/nl-income-tax-2026}
+      - uses: actions/setup-node@v4
+        with: {node-version: "24", registry-url: "https://registry.npmjs.org"}
+      - run: npm install -g npm@latest
+      - run: npm publish --access public

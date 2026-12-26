@@ -1,5 +1,8 @@
 # Cheapest-time energy agent (EU / NL)
 
+**Stopped in December 2026.** The power price feeds behind this example are no longer for sale: it is not clear that we may sell
+the power exchange prices. The code stays as an example of an x402 buyer.
+
 A small agent you can copy: "when should I charge the EV or run the washing machine?" It reads live
 day-ahead electricity prices and tells you to start now or wait, when to start, and roughly what you save.
 

@@ -1,0 +1,52 @@
+# Deploy the two free static sites to Cloudflare Pages (neutral *.pages.dev names):
+#   hf/space-battery-nl -> thuisbatterij-na-saldering.pages.dev
+#   hf/space-nl         -> nl-gratis-tools.pages.dev
+# Needs repo secrets CF_API_TOKEN (Cloudflare Pages: Edit) and CF_ACCOUNT_ID. Skips when they are missing.
+name: Cloudflare Pages deploy
+on:
+  push:
+    branches: [main]
+    paths: ["hf/space-battery-nl/**", "hf/space-nl/**", ".github/workflows/cf-pages.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: {group: cf-pages, cancel-in-progress: false}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: hf}
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "Cloudflare secrets not set, skipping"; exit 0; fi
+          deploy() { dir="$1"; proj="$2"; key="$3"
+            npx --yes wrangler@4 pages project create "$proj" --production-branch main || echo "project exists or create failed, continuing"
+            npx --yes wrangler@4 pages deploy "$dir" --project-name "$proj" --branch main --commit-dirty=true
+            host="$proj.pages.dev"
+            ok=""; for i in 1 2 3 4 5 6; do c=$(curl -sL -o /dev/null -w "%{http_code}" "https://$host/"); echo "$host try $i: $c"; [ "$c" = 200 ] && ok=1 && break; sleep 20; done
+            [ -n "$ok" ] || { echo "FAIL: https://$host/ did not answer 200 (name taken? canonical tags assume this name)"; return 1; }
+            curl -sL "https://$host/" | grep -q "canonical\" href=\"https://$host/" || { echo "FAIL: canonical tag does not name $host"; return 1; }
+            # the new deployment can take a minute to reach the production address: wait until the new tags and the real 404 show
+            for i in 1 2 3 4 5 6 7 8; do page=$(curl -sL "https://$host/"); c404=$(curl -s -o /dev/null -w "%{http_code}" "https://$host/zz-no-such-page-$RANDOM"); if echo "$page" | grep -q "mUn4DC6RSWleCiaID4Mk5Dwh5Pj0Iyt_XHPa1oV8Ipo" && [ "$c404" = 404 ]; then break; fi; echo "$host waiting for new deployment ($i): unknown path $c404"; sleep 15; done
+            echo "$page" | grep -q "2g9BRaZaJbZt1ovuUV0Wf_ixu5IZZ_meEV2T35Wo6jg" || { echo "FAIL: first google-site-verification tag missing on $host"; return 1; }
+            echo "$page" | grep -q "mUn4DC6RSWleCiaID4Mk5Dwh5Pj0Iyt_XHPa1oV8Ipo" || { echo "FAIL: second google-site-verification tag missing on $host"; return 1; }
+            echo "$host unknown path: $c404"
+            [ "$c404" = 404 ] || { echo "FAIL: unknown path on $host answers $c404, not 404"; return 1; }
+            echo "CHECKS OK for $host: 200, canonical, both verification tags, real 404"
+            python3 - "$host" "$key" "$dir" <<'PY'
+          import json,sys,urllib.request
+          host,key,d=sys.argv[1],sys.argv[2],sys.argv[3]
+          import re
+          urls=re.findall(r"<loc>([^<]+)</loc>",open(d+"/sitemap.xml").read()) or [f"https://{host}/"]
+          body=json.dumps({"host":host,"key":key,"keyLocation":f"https://{host}/{key}.txt","urlList":urls}).encode()
+          try:
+              r=urllib.request.urlopen(urllib.request.Request("https://api.indexnow.org/indexnow",body,{"Content-Type":"application/json"}),timeout=30);print("indexnow",host,r.status)
+          except Exception as e: print("indexnow failed",host,e)
+          PY
+          }
+          deploy hf/space-battery-nl thuisbatterij-na-saldering d9b7b409d5434072ba3e54a2c8dd287b
+          deploy hf/space-nl nl-gratis-tools 488ffff4bc5c5bf9e01ade69712f79b0

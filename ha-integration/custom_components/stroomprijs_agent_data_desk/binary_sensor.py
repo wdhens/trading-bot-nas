@@ -25,6 +25,6 @@ class InWindow(CoordinatorEntity, BinarySensorEntity):
         w = self.coordinator.data.get("cheapest_3h_window") or {}
         s = w.get("start_utc")
         if not s:
-            return None
+            return False
         start = dt_util.parse_datetime(s.replace("Z", "+00:00"))
         return start <= dt_util.utcnow() < start + timedelta(hours=w.get("hours", 3))

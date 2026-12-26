@@ -1,9 +1,9 @@
-# Publish the article and code in hf/token-sell-test as the public dataset agentdatadesk/token-sell-test. Needs HF_TOKEN.
+# Publish the articles and code in hf/*-sell-test as public datasets of agentdatadesk. Needs HF_TOKEN.
 name: Hugging Face article deploy
 on:
   push:
     branches: [main]
-    paths: ["hf/token-sell-test/**", "hf/deploy_dataset.py"]
+    paths: ["hf/token-sell-test/**", "hf/bnb-token-sell-test/**", "hf/nl-tax-2026/**", "hf/nl-tax-qa-2026/**", "hf/deploy_dataset.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,15 +12,18 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      matrix:
+        article: [token-sell-test, bnb-token-sell-test, nl-tax-2026, nl-tax-qa-2026]
     steps:
       - uses: actions/checkout@v4
         with: {sparse-checkout: hf}
       - env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          DATASET_REPO: agentdatadesk/token-sell-test
-          DATASET_DIR: token-sell-test
+          DATASET_REPO: agentdatadesk/${{ matrix.article }}
+          DATASET_DIR: ${{ matrix.article }}
         run: |
           python3 -m pip install -q huggingface_hub
           python3 hf/deploy_dataset.py
           code=$(curl -s -o /tmp/page.html -w "%{http_code}" "https://huggingface.co/datasets/$DATASET_REPO")
-          echo "page: $code"; grep -o "<title>[^<]*</title>" /tmp/page.html; grep -c "sale was refused" /tmp/page.html
+          echo "page: $code"; grep -o "<title>[^<]*</title>" /tmp/page.html; grep -c "sale was refused" /tmp/page.html || [ "${{ matrix.article }}" = nl-tax-2026 ] || [ "${{ matrix.article }}" = nl-tax-qa-2026 ]

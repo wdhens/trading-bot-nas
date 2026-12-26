@@ -30,12 +30,16 @@ class SrcTags(unittest.TestCase):
         self.assertEqual(m._SRC_HITS, {})
 
     def test_caps(self):
-        for i in range(60):
-            m.count_src("/check?src=x%d" % i, BROWSER)
-        self.assertEqual(len(m._SRC_HITS), 40)
+        for i in range(100):
+            for w in ("x", "hf", "gh"):
+                m.count_src("/check?src=%s%d" % (w, i), BROWSER)
+        self.assertEqual(len(m._SRC_HITS), m.SRC_TAG_CAP)
         m._SRC_HITS.clear()
         for i in range(60):
-            m.count_src("/p%d?src=x" % i, BROWSER)
+            m.count_src("/p%d?src=x" % i, BROWSER)          # pages that we don't have: one row together
+        self.assertEqual(m._SRC_HITS["x"], {"other-page": [60, 0]})
+        for f in m.FEEDS:
+            m.count_src(f["path"] + "?src=x", BROWSER)
         self.assertEqual(len(m._SRC_HITS["x"]), 40)
 
 

@@ -11,16 +11,16 @@ CATALOG_REPO = "agentdatadesk/x402-feed-catalog"
 SAMPLES_REPO = "agentdatadesk/agent-data-samples"
 SAMPLE_FEEDS = ["fx", "security-changes"]  # ECB, CISA KEV/EPSS/GHSA; "eu-energy" is paused until its source terms are confirmed
 KEEP_DAYS = 30
-# Since 2026-12-23 the catalogue is only published when the workflow is started by hand, because the feed list is being
-# cleaned up after reading the terms of our data sources. Once the list is final, set this to True for daily copies.
-DAILY_CATALOG = False
-# Not published in the catalogue: feeds that use data of exchanges, CoinGecko or DefiLlama, directly or partly.
-# Last two lines: feeds whose source terms are not confirmed yet, and token-track until its alerts are proven live.
+# Paused from 2026-12-23 to 2026-12-25, while the feed list was cleaned up after reading the terms of our data sources.
+DAILY_CATALOG = True
+# Not published in the catalogue: feeds that use exchange data or data whose source terms are not confirmed yet,
+# pool-track and token-track until 2026-12-28, and the paid token checks while they are off sale on BNB Chain, because
+# their texts still use that chain as the example. pool-verdict waits for the new wording of its result.
 NOT_LISTED = {"/v1/" + f for f in (
     "funding funding-arb funding-history crowding positioning liquidation-levels liquidations "
     "lighter-markets lighter-funding lighter-depth lighter-pool park-usd regime brief as-of ask "
-    "verdict pool-verdict pool-check pool-track impermanent-loss aerodrome-pool "
-    "signal global trending defi yields stablecoins dex-volume fees event-risk "
+    "verdict pool-verdict token-check token-verdict pool-track "
+    "signal global trending defi dex-volume fees event-risk "
     "gas-pulse btc-network nl-today fear-greed eu-warnings ns-trains nl-energy nl-energy-cost eu-energy "
     "opportunity/cross-market battery-report payments token-track").split()}
 

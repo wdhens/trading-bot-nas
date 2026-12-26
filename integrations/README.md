@@ -5,7 +5,7 @@ Ready-made tools that let an AI agent check a token for red flags before it buys
 ## Try it free first
 
 - **In a browser:** paste a token address into the [free token check](https://strawberryking.synology.me/check?src=a). It
-  covers Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
+  covers BNB Chain, Base, Ethereum, Solana and more. There is no account, and you don't connect a wallet.
 - **In an MCP client:** add `https://strawberryking.synology.me/mcp` and use the free tool `check_token_or_pool`.
 
 The answer names the red flags it found, such as an owner who can pause or upgrade the contract, or thin liquidity. It is
@@ -29,7 +29,7 @@ Each package names its framework in the User-Agent header (`add-langchain`, `add
 
 Guide: [make an OpenAI agent check a token before it buys](guides/openai-agents-token-check.md).
 
-Article: [how to check if a token can be sold before your trading bot buys it](https://huggingface.co/datasets/agentdatadesk/token-sell-test).
+Article: [how to check if a token can be sold before your trading bot buys it](https://huggingface.co/datasets/agentdatadesk/token-sell-test), and [the same for BNB Chain](https://huggingface.co/datasets/agentdatadesk/bnb-token-sell-test).
 
 ## Install
 

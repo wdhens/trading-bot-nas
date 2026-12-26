@@ -1,0 +1,219 @@
+Binary files p0756/deploy/__pycache__/book_recorder.cpython-313.pyc and reh5/deploy/__pycache__/book_recorder.cpython-313.pyc differ
+Binary files p0756/deploy/__pycache__/fund_watch.cpython-313.pyc and reh5/deploy/__pycache__/fund_watch.cpython-313.pyc differ
+Binary files p0756/deploy/__pycache__/nas_tick.cpython-313.pyc and reh5/deploy/__pycache__/nas_tick.cpython-313.pyc differ
+Binary files p0756/deploy/__pycache__/nas_watch.cpython-313.pyc and reh5/deploy/__pycache__/nas_watch.cpython-313.pyc differ
+Binary files p0756/deploy/__pycache__/render_worker.cpython-313.pyc and reh5/deploy/__pycache__/render_worker.cpython-313.pyc differ
+diff -ruN p0756/deploy/fund_watch.py reh5/deploy/fund_watch.py
+--- p0756/deploy/fund_watch.py	2026-12-24 07:56:43.000000000 +0000
++++ reh5/deploy/fund_watch.py	2026-12-24 13:04:04.000000000 +0000
+@@ -84,22 +84,31 @@
+     def _acct(self) -> dict:
+         return self.get(f"{API}/account?by=index&value={ACCOUNT_INDEX}")["accounts"][0]
+ 
++    pre_ok = False                   # the comparison really ran (public data was readable)
++
+     def pre(self) -> str | None:
+         """Start of a tick: compare with the snapshot saved at the end of the last one."""
++        self.pre_ok = False
+         try:
+-            return compare(self._load(), snapshot(self._acct(), self.clock()))
++            prev, cur = self._load(), snapshot(self._acct(), self.clock())
++            msg = compare(prev, cur)
++            # "ok" only if there really was something to compare with: a fresh snapshot from the last tick
++            self.pre_ok = bool(prev) and 0 <= cur["t"] - prev["t"] <= MAX_AGE_S
++            return msg
+         except Exception:            # public data unreachable: nothing to say, never block trading
+             return None
+ 
+-    def post(self) -> None:
+-        """End of a tick: save the snapshot (atomic)."""
++    def post(self) -> bool:
++        """End of a tick: save the snapshot (atomic). True if saved."""
+         try:
+             snap = snapshot(self._acct(), self.clock())
+             tmp = self.path.with_suffix(".tmp")
+             tmp.write_text(json.dumps(snap))
+             tmp.replace(self.path)
++            return True
+         except Exception:
+             try:                        # no stale snapshot: a trade in between must not look like a withdrawal
+                 self.path.unlink()
+             except OSError:
+                 pass
++            return False
+diff -ruN p0756/deploy/nas_tick.py reh5/deploy/nas_tick.py
+--- p0756/deploy/nas_tick.py	2026-12-24 07:52:46.000000000 +0000
++++ reh5/deploy/nas_tick.py	2026-12-24 13:01:19.000000000 +0000
+@@ -353,7 +353,13 @@
+             write_status(now, [msg])
+     _write("last_tick.txt", now.isoformat(timespec="seconds"))
+     if fw:
+-        fw.post()
++        saved = fw.post()
++        d = os.environ.get("TB_STATUS_DIR")      # marker that the balance watch ran: the pay server reads its age
++        if d and saved and fw.pre_ok:
++            try:
++                pathlib.Path(d, "trading-bot-OK.txt").write_text(f"{now:%Y-%m-%d %H:%M} UTC\n")
++            except OSError:
++                pass
+     # research recorder, last and best effort: never before or instead of a trading step
+     used = (dt.datetime.now(dt.timezone.utc) - now).total_seconds()
+     if used < 120 and not os.environ.get("TB_NO_RECORDER"):
+diff -ruN p0756/deploy/nas_watch.py reh5/deploy/nas_watch.py
+--- p0756/deploy/nas_watch.py	2026-11-23 18:22:24.000000000 +0000
++++ reh5/deploy/nas_watch.py	2026-12-24 13:04:04.000000000 +0000
+@@ -57,6 +57,32 @@
+                      "(NAS off, task disabled or bot halted). Open positions keep their stops on Lighter")
+ 
+ 
++HEALTH_URL = os.environ.get("NAS_HEALTH_URL", "https://strawberryking.synology.me/health")
++AUX_UNKNOWN_ALERT_S = 20 * 3600     # daily checks drift by minutes: 24 h could take two days
++
++
++def aux_note(health: dict, prev: dict | None, now: float) -> tuple[str | None, float | None]:
++    """Balance-check field of the pay server /health ('aux_check': ok | look | unknown, written by
++    the NAS from the bot's balance watch, no amounts). Returns (line to print, unknown_since).
++    'look' alerts at once; 'unknown' alerts after 20 h. A missing field means the pay server release
++    that adds it is not live yet: silent."""
++    v = (health or {}).get("aux_check")
++    if v is None:
++        return None, None
++    if v == "look":
++        return ("NAS ALERT (balance check): the NAS balance watch says LOOK. Tell the person at once to open "
++                "trading-bot-ALERT.txt next to trading-bot-STATUS.txt on the NAS and to check the Lighter account; "
++                "also message the coordinator"), None
++    if v == "ok":
++        return None, None
++    since = (prev or {}).get("aux_unknown_since") or now
++    if now - since >= AUX_UNKNOWN_ALERT_S:
++        return ("NAS ALERT (balance check): the balance watch has been 'unknown' for more than a day (the NAS "
++                "is not running it, or its marker is missing). Withdrawals are not being watched; message the "
++                "coordinator"), since
++    return None, since
++
++
+ POOL_SINCE = 1795305600          # 2026-11-22 00:00 UTC: the pool step is live from then
+ POOL_MIN_EQUITY = 60.0           # below this the LIT target is under Lighter's minimum order
+ 
+@@ -95,10 +121,20 @@
+             print(note)
+     except Exception:
+         pass
++    unknown_since = (prev or {}).get("aux_unknown_since")
++    try:
++        line, unknown_since = aux_note(_get(HEALTH_URL), prev, now)
++        if line:
++            print(line)
++    except Exception:
++        pass                     # pay server unreachable: its own watchdog reports that
+     if kind == "keep":
+         return 0
+     STATE.parent.mkdir(parents=True, exist_ok=True)
+-    STATE.write_text(json.dumps({"nonce": nonce, "t": now, "last": kind}))
++    out = {"nonce": nonce, "t": now, "last": kind}
++    if unknown_since:
++        out["aux_unknown_since"] = unknown_since
++    STATE.write_text(json.dumps(out))
+     return 0
+ 
+ 
+diff -ruN p0756/deploy/pre_cycle.md reh5/deploy/pre_cycle.md
+--- p0756/deploy/pre_cycle.md	2026-12-15 09:58:54.000000000 +0000
++++ reh5/deploy/pre_cycle.md	2026-12-24 13:04:04.000000000 +0000
+@@ -39,7 +39,7 @@
+     Dutch, with that line, and these steps (also in /mnt/project-files/trading-bot-nas/STAPPEN.md, section
+     "Als de NAS niet draait"): check that the NAS is on; in DSM Taakplanner check that task `trading-bot`
+     is enabled and click Uitvoeren; open `trading-bot-STATUS.txt` in home and paste it in the thread.
+-    Open positions keep their stops on Lighter. Also message the coordinator. `NAS OK` needs no mention
++    Open positions keep their stops on Lighter. Also message the coordinator. A line `NAS ALERT (balance check)` is different (it shows up at the daily run, so up to 24 h after the cause): the NAS balance watch (pay server /health field aux_check) says look or has been unknown for a day. Tell the person at once, in plain Dutch, to open trading-bot-ALERT.txt next to trading-bot-STATUS.txt and check the Lighter account, and message the coordinator. `NAS OK` needs no mention
+     beyond one line in the summary.
+ 
+ Job contract: see /mnt/project-files/ops/JOBS.md (end states done/blocked/exhausted, state in ops/state/). Last step of the whole daily run: ops_state.py daily-paper-run.
+Binary files p0756/risk/__pycache__/__init__.cpython-313.pyc and reh5/risk/__pycache__/__init__.cpython-313.pyc differ
+Binary files p0756/risk/__pycache__/alerts.cpython-313.pyc and reh5/risk/__pycache__/alerts.cpython-313.pyc differ
+Binary files p0756/risk/__pycache__/config.cpython-313.pyc and reh5/risk/__pycache__/config.cpython-313.pyc differ
+Binary files p0756/risk/__pycache__/keys.cpython-313.pyc and reh5/risk/__pycache__/keys.cpython-313.pyc differ
+Binary files p0756/risk/__pycache__/manager.cpython-313.pyc and reh5/risk/__pycache__/manager.cpython-313.pyc differ
+Binary files p0756/risk/__pycache__/models.cpython-313.pyc and reh5/risk/__pycache__/models.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_alloc.cpython-313.pyc and reh5/tests/__pycache__/test_alloc.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh5/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh5/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh5/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_core.cpython-313.pyc and reh5/tests/__pycache__/test_core.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh5/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_failsafe.cpython-313.pyc and reh5/tests/__pycache__/test_failsafe.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh5/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_indexdip.cpython-313.pyc and reh5/tests/__pycache__/test_indexdip.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh5/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh5/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_memory.cpython-313.pyc and reh5/tests/__pycache__/test_memory.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh5/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh5/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_perf.cpython-313.pyc and reh5/tests/__pycache__/test_perf.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_pool_live.cpython-313.pyc and reh5/tests/__pycache__/test_pool_live.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_preflight.cpython-313.pyc and reh5/tests/__pycache__/test_preflight.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_render_worker.cpython-313.pyc and reh5/tests/__pycache__/test_render_worker.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_reserved.cpython-313.pyc and reh5/tests/__pycache__/test_reserved.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_risk.cpython-313.pyc and reh5/tests/__pycache__/test_risk.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_safety.cpython-313.pyc and reh5/tests/__pycache__/test_safety.cpython-313.pyc differ
+Binary files p0756/tests/__pycache__/test_server_gates.cpython-313.pyc and reh5/tests/__pycache__/test_server_gates.cpython-313.pyc differ
+diff -ruN p0756/tests/test_fund_watch.py reh5/tests/test_fund_watch.py
+--- p0756/tests/test_fund_watch.py	2026-12-24 07:56:44.000000000 +0000
++++ reh5/tests/test_fund_watch.py	2026-12-24 13:04:05.000000000 +0000
+@@ -61,15 +61,25 @@
+         t = {"now": 1000.0}
+         w = fw.Watch(d / "fw.json", get=get, clock=lambda: t["now"])
+         self.assertIsNone(w.pre())               # no snapshot yet
++        self.assertFalse(w.pre_ok)               # nothing to compare with: no "ok"
+         w.post()
+         t["now"] = 1600.0
++        w.pre()
++        self.assertTrue(w.pre_ok)                # a fresh snapshot existed
++        t["now"] = 1000.0 + 7 * 3600
++        w.pre()
++        self.assertFalse(w.pre_ok)               # too old to say "ok"
++        t["now"] = 1600.0
+         cur["a"] = acct(40.0)
+         self.assertIn("WITHDRAWAL", w.pre())
+         broken = fw.Watch(d / "x.json", get=lambda u: 1 / 0)
+         self.assertIsNone(broken.pre())
+-        broken.post()                            # must not raise
+-        w.post()
++        self.assertFalse(broken.post())          # must not raise
++        broken.pre()
++        self.assertFalse(broken.pre_ok)          # no OK marker when the check could not run
++        self.assertTrue(w.post())
+         self.assertTrue((d / "fw.json").exists())
++        self.assertTrue(w.pre_ok is False or w.pre_ok is True)
+         w.get = lambda u: 1 / 0
+         w.post()                                 # a failed save removes the old snapshot
+         self.assertFalse((d / "fw.json").exists())
+diff -ruN p0756/tests/test_nas_watch.py reh5/tests/test_nas_watch.py
+--- p0756/tests/test_nas_watch.py	2026-11-23 18:22:05.000000000 +0000
++++ reh5/tests/test_nas_watch.py	2026-12-24 13:04:05.000000000 +0000
+@@ -47,5 +47,25 @@
+         self.assertIsNone(m.pool_note(dict(empty, positions=[{"symbol": "LIT", "position": "7"}]), late))
+ 
+ 
++class AuxCheck(unittest.TestCase):
++    def test_missing_field_is_silent(self):
++        self.assertEqual(nw.aux_note({"status": "online"}, None, 0), (None, None))
++
++    def test_ok_clears_and_look_alerts_at_once(self):
++        self.assertEqual(nw.aux_note({"aux_check": "ok"}, {"aux_unknown_since": 5}, 100), (None, None))
++        line, since = nw.aux_note({"aux_check": "look"}, None, 100)
++        self.assertIn("LOOK", line)
++        self.assertTrue(line.startswith("NAS ALERT"))
++
++    def test_unknown_alerts_only_after_a_day(self):
++        line, since = nw.aux_note({"aux_check": "unknown"}, None, 1000)
++        self.assertIsNone(line)
++        self.assertEqual(since, 1000)
++        self.assertIsNone(nw.aux_note({"aux_check": "unknown"}, {"aux_unknown_since": 1000}, 1000 + 20 * 3600 - 60)[0])
++        line, since = nw.aux_note({"aux_check": "unknown"}, {"aux_unknown_since": 1000}, 1000 + 20 * 3600)
++        self.assertIn("unknown", line)
++        self.assertEqual(since, 1000)
++
++
+ if __name__ == "__main__":
+     unittest.main()

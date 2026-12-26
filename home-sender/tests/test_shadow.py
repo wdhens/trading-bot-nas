@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -52,6 +53,34 @@ class ShadowTests(unittest.TestCase):
         self.assertTrue(lines[1].endswith(",hold,shadow-only") or "shadow-only" in lines[1])
         self.assertIn(",64,300,950,4.2,", lines[1])
         self.assertEqual(open(sh.__file__).read().count("method=\"GET\""), 1)
+
+    def test_meter_is_kept_while_there_is_no_price(self):
+        d, kwh, prices = tempfile.mkdtemp(), [1000.0], [False]
+
+        def fake(url, timeout=6):
+            if "energy-charts" in url:
+                if not prices[0]:
+                    raise OSError("503")
+                t = int(time.time()) // 3600 * 3600
+                return {"unix_seconds": [t + 3600 * i for i in range(-1, 24)], "price": [100.0] * 25}
+            if "/api/v1/data" in url:
+                kwh[0] += 0.25
+                return {"active_power_w": 100, "total_power_import_kwh": kwh[0], "total_power_export_kwh": 500.0}
+            raise OSError("off")
+        env = {"HOME_SENDER_DIR": d, "HOME_P1_HOST": "10.0.0.2", "ZENDURE_HOST": "10.0.0.3", "BOILER_HOST": "off", "QUATT_HOST": "10.0.0.5"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(sh, "DIR", d), mock.patch.object(sh, "CSV", os.path.join(d, "shadow.csv")), \
+                mock.patch.object(sh, "STATE", os.path.join(d, "s.json")), mock.patch.object(sh, "get_json", fake):
+            sh.main()
+            sh.main()
+            prices[0] = True
+            sh.main()
+            state = json.load(open(os.path.join(d, "s.json")))
+        cols = sh.HEADER.strip().split(",")
+        first, no_price, priced = [dict(zip(cols, x.split(","))) for x in open(os.path.join(d, "shadow.csv")).read().splitlines()[1:]]
+        self.assertEqual(first["imp_kwh"], "")                    # nothing to compare with yet
+        self.assertEqual([no_price[c] for c in ("price_eur_kwh", "imp_kwh", "exp_kwh", "fixed_eur", "dyn_eur")], ["", "0.25", "0.0", "", ""])
+        self.assertEqual((priced["imp_kwh"], priced["fixed_eur"] != ""), ("0.25", True))       # only its own hour, not the one before
+        self.assertEqual(sum(len(x) for x in state["hours"].values()), 1)                       # the cost comparison skips the hour without a price
 
 
 class ContractTests(unittest.TestCase):

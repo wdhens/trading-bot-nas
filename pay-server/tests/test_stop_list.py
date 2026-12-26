@@ -20,7 +20,8 @@ m = load("nps_stop", os.path.join(REL, "nas_pay_server.py"))
 # Written out here on purpose: a later release that forgets one of these must fail, whatever its own list says.
 # Take a route off this list only after /mnt/project-files/ops/SOURCE_TERMS.md says that its new source may be sold.
 NEVER = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning", "/v1/liquidation-levels",
-         "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi", "/v1/dex-volume", "/v1/fees"}
+         "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi", "/v1/dex-volume", "/v1/fees",
+         "/v1/nl-energy", "/v1/nl-energy-cost", "/v1/eu-energy", "/v1/opportunity/cross-market"}      # power exchange prices, 25 Dec 2026
 GONE = sorted(NEVER)      # plain yields and stablecoins are read on-chain since 3.124.0
 
 
@@ -67,7 +68,8 @@ class StopList(unittest.TestCase):
                 for h in ({"X-Trial": "1"}, {"Authorization": "Bearer adt_x"}, {"X-Bridge-Token": "x"}, {"PAYMENT-SIGNATURE": "e30="}, {"X-PAYMENT": "e30="}):
                     self.refused(p, want, headers=h)
             for p in ("/v1/defi?protocol=aave", "/v1/signal?coin=ETH", "/v1/as-of?source=feedtape&at=2026-12-20",
-                      "/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=FeedTape&at=2026-12-20&trial=1"):
+                      "/v1/as-of?source=FEEDTAPE&at=2026-12-20", "/v1/as-of?source=FeedTape&at=2026-12-20&trial=1",
+                      "/v1/as-of?source=energy-charts-nl-price&at=2026-12-20", "/v1/as-of?source=NL-Price-Forecast&at=2026-12-20&trial=1"):
                 self.assertIn(self.get(p)[0], (410, 503), p)
 
     def test_second_door_after_the_question_is_read(self):
@@ -82,7 +84,7 @@ class StopList(unittest.TestCase):
         for f, params in [(m.FEEDS_BY_PATH.get(p, {"path": p}), None) for p in GONE + sorted(m.PAUSED)] + [
                 ({"path": "/v1/defi"}, {"protocol": "aave"}), (m.FEEDS_BY_PATH["/v1/as-of"], {"source": "feedtape", "at": "2026-12-20"})]:
             self.assertRaises(m.StoppedFeed, m.build_feed_answer, f, params)
-        for q in ("tvl aave", "chain Base", "price ETH", "funding BTC"):
+        for q in ("tvl aave", "chain Base", "price ETH", "funding BTC", "energy nl", "power DE-LU"):
             self.assertIsNone(m.ask_parse(q)[0], q)
         self.assertEqual(m.ask_parse("fear-greed")[0]["path"], "/v1/fear-greed")
         with mock.patch.object(m, "_cached", side_effect=AssertionError("a source was asked")):

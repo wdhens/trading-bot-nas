@@ -68,7 +68,7 @@ a{color:var(--g)}
 <label>Teruglever&shy;kosten dynamisch (EUR/kWh)<input id="dfee" type="number" step="0.005" value="0"></label>
 </div>
 <div class="kpi" id="cout"></div><div id="ctable"></div><div id="dynexp"><h3>Dynamisch met teruglevering tegen beursprijs per kwartier <span class="tag">9 maanden, 7 mrt tot 9 dec 2026</span></h3>
-<p class="note">Op een dynamisch contract is ook je teruglevering dynamisch: elk kwartier tegen de beursprijs van dat kwartier, minus kosten van de leverancier. De &euro;0,005 geldt alleen voor je huidige vaste contract. Hieronder is elk teruggeleverd kwartier zo geprijsd (3.321 kWh, gemiddeld &euro;0,048 per kWh).</p>
+<p class="note">Op een dynamisch contract is ook je teruglevering dynamisch: elk kwartier tegen de beursprijs van dat kwartier, minus kosten van de leverancier. De &euro;0,005 geldt alleen voor je huidige vaste contract. Hieronder is elk teruggeleverd kwartier zo geprijsd (3.321 kWh).</p>
 <table><tr><th>Scenario</th><th>Dynamisch min vast, &euro;</th></tr>
 <tr><td>Teruglevering tegen beursprijs, geen leveranciers&shy;kosten, negatieve prijzen genegeerd</td><td>+133</td></tr>
 <tr><td>Idem, negatieve kwartieren tellen mee (887 kWh teruglevering in 1.617 kwartieren met negatieve prijs)</td><td>+158</td></tr>
@@ -128,13 +128,11 @@ function runBattery(){var p={exp:N('exp'),cap:N('bcap'),days:N('days'),eff:N('ef
  var b=battery(p),lo=battery(Object.assign({},p,{buy:p.buy-.03,days:Math.max(0,p.days-60)})),hi=battery(Object.assign({},p,{buy:p.buy+.03,days:p.days+60}));
  var pb=function(v){return v>0?(N('bprice')/v).toFixed(1).replace('.',',')+' jaar':'nooit'};
  $('bout').innerHTML=kpi('Waarde per jaar',eur(b.val),b.val>0?'good':'bad','bandbreedte '+eur(lo.val)+' tot '+eur(hi.val))+kpi('Terugverdientijd',pb(b.val),'','laag '+pb(lo.val)+' / hoog '+pb(hi.val))+kpi('Waarde zelf gebruikte kWh','€'+b.self.toFixed(2).replace('.',','),'','in plaats van terugleveren');}
-var M=[['2026-03',365.8,287.5,93.95,.2914,.0488],['2026-04',242.2,606.2,60.14,.2982,.0314],['2026-05',207.6,598.4,50.97,.3022,.0383],['2026-06',185.6,514.7,46.0,.3274,.0593],['2026-07',119.0,646.9,27.65,.3128,.0709],['2026-08',191.3,404.0,48.14,.3395,.0626],['2026-09',202.6,220.7,52.7,.3766,.0827],['2026-10',251.6,33.6,66.43,.3806,.1597],['2026-11',759.7,8.1,201.39,.4397,.2405],['2026-12',213.0,.6,56.98,.5147,.3497]];
-function runContract(){var mk=N('mk'),ffi=N('ffi'),dfee=N('dfee'),rows='',F=0,D=0,I=0,E=0;
- M.forEach(function(m){var imp=m[1],exp=m[2],fixImp=m[3]+exp*.005,spot=m[4]/1.21-.1088-.02,fix=fixImp-exp*ffi,dyn=imp*((spot+mk+.1088)*1.21)-exp*(m[5]-dfee);
-  F+=fix;D+=dyn;I+=imp;E+=exp;rows+='<tr><td>'+m[0]+'</td><td>'+Math.round(imp)+'</td><td>'+Math.round(exp)+'</td><td>'+eur(fix)+'</td><td>'+eur(dyn)+'</td><td class="'+(dyn-fix>0?'bad':'good')+'">'+eur(dyn-fix)+'</td></tr>'});
+var T={imp:2738.4,exp:3320.7,fix:720.95,dyn:953.95,back:183.44}; // totalen over 9 maanden van dit voorbeeldhuishouden, euro
+function runContract(){var mk=N('mk'),ffi=N('ffi'),dfee=N('dfee'),F=T.fix-T.exp*ffi,D=T.dyn+T.imp*mk*1.21-T.back+T.exp*dfee;
  var fee=feeY(N('exp'),true)*277/365,d0=D-F,d1=D-(F+fee);
  $('cout').innerHTML=kpi('Dynamisch, 9 maanden',eur(D))+kpi('Dynamisch min vast, zonder staffelkosten',eur(d0),d0>0?'bad':'good',d0>0?'dynamisch duurder':'dynamisch goedkoper')+kpi('Dynamisch min vast, met staffelkosten',eur(d1),d1>0?'bad':'good','staffelkosten '+eur(fee)+'; '+(d1>0?'dynamisch duurder':'dynamisch goedkoper'))+'<div class="warn">Voor dit voorbeeldhuishouden is de terugleververgoeding van 0,005 al netto (na terugleverkosten), dus geldt de middelste uitkomst. In het algemeen: hangt af van je contract. Staat er in je vaste contract een terugleververgoeding per dag die stijgt met je teruglevering, kijk dan naar de rechter uitkomst; anders naar de middelste.</div>';
- $('ctable').innerHTML='<table><tr><th>Maand</th><th>Afname kWh</th><th>Teruglevering kWh</th><th>Vast</th><th>Dynamisch</th><th>Verschil</th></tr>'+rows+'</table><p class="note">Zonder staffelkosten op het vaste contract komt dynamisch duurder uit; mét staffelkosten (rond €260 over deze periode) draait het om. Beurs&shy;prijzen: Energy-Charts NL day-ahead; energiebelasting 2026 en btw zijn gebruikt, de tarieven van 2027 niet.</p>'}
+ $('ctable').innerHTML='<p class="note">Zonder staffelkosten op het vaste contract komt dynamisch duurder uit; mét staffelkosten (rond €260 over deze periode) draait het om. Berekend per kwartier; energiebelasting 2026 en btw zijn gebruikt, de tarieven van 2027 niet.</p>'}
 function yearly(km,o){var ci=o.l100*km/100*o.fuel+o.rt+o.mt+o.ins+(o.vnow-o.vend)/o.yrs,kwh=km*o.evk/100,pr=o.home*o.hp+(1-o.home)*o.pp;
  return {d:ci,e:kwh*pr+o.evo[0]+o.evo[1]+o.evo[2]+(o.evp-o.evr+o.chg)/o.yrs}}
 function runEV(){var evo=$('evo').value.split('/').map(function(x){return parseFloat(x)||0});while(evo.length<3)evo.push(0);

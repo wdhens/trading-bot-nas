@@ -1034,8 +1034,8 @@ def profile_costs(rows: List[Dict], now_ts: int, tax: float, markup: float, vat:
 # 3.46.0: free "Nordic flex signal" sample page (demand test, Energinet DK1, CC BY 4.0). Static snapshot of
 # 2026-12-09: Energinet rate-limits (HTTP 429), so no auto-refresh yet. Non-bot visits counted in
 # /v1/stats free_page_hits["/flex-sample"]. Park 2027-01-09 if fewer than 50 outside visits.
-FLEX_SAMPLE_MD = '# Nordic flex signal: free sample (9 Dec 2026)\n\n*For home battery and EV owners and installers. Informational only, not advice.*\n\nWindow: 8 Dec 2026 18:05 UTC to 9 Dec 2026 18:04 UTC, West Denmark (DK1).\n\n## What the data says\n\n- **CO2 intensity:** 75.9 to 146.8 g/kWh, mean 112.8, latest 114.0.\n- **Offshore wind:** 329 to 2,758 MW, mean 1,634, latest 2,221.\n- **Onshore wind:** mean 842 MW.\n- **DK1-NL exchange (Denmark-Netherlands interconnector):** 323 to 701 MW, mean 659, latest 700. Sign as published by Energinet: positive is import into Denmark.\n- **aFRR activation (DK1):** non-trivial in 93% of minutes. One reading of 14,139 MW is almost certainly a data error; Energinet warns real-time data may contain errors.\n- **Day-ahead price DK1 (EUR/MWh):**\n\n| Day | Mean | Min | Max |\n|---|---|---|---|\n| 8 Dec | 253 | 143 | 359 |\n| 9 Dec | 193 | 156 | 224 |\n| 10 Dec | 184 | 139 | 231 |\n\n## What it could mean for flexible loads\n\nA hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on both carbon and price, and the spread inside each day (for example 156 to 224 EUR/MWh on 9 Dec) is what a battery or smart charger works with. This sample does not show why prices moved between days, and it covers Denmark only.\n\n## Dutch context (no live Dutch grid data in this sample)\n\n- The Dutch regulator ACM published a draft decision on time-dependent grid tariffs for small connections on 8 October 2026. A final decision is expected by year-end, with introduction from 2029 at the earliest.\n- Dutch distribution-grid open data (Liander, Stedin) was checked, but no current machine-readable congestion feed could be confirmed, so none is included here.\n\n## Caveats\n\n- Real-time data can contain errors (see the aFRR outlier). Check your own system and grid codes before acting.\n- DK1 numbers do not describe the Dutch grid.\n- Informational use only.\n\n## Sources and licence\n\nData: Energinet, Energi Data Service (www.energidataservice.dk), licensed CC BY 4.0. Values aggregated and summarised; changes: min/max/mean calculations. Draft text by a local model, checked and edited by Claude.\n'
-FLEX_SAMPLE_DATA = {'window_utc': ['2026-12-08T18:05:00', '2026-12-09T18:04:00'], 'co2_g_per_kwh': {'min': 75.9, 'max': 146.8, 'mean': 112.8, 'last': 114.0}, 'wind_offshore_mw': {'min': 328.5, 'max': 2757.7, 'mean': 1633.5, 'last': 2220.6}, 'wind_onshore_mw': {'min': 123.2, 'max': 1177.4, 'mean': 841.6, 'last': 857.3}, 'exchange_dk1_nl_mw_positive_is_import_to_dk': {'min': 323.2, 'max': 701.1, 'mean': 658.7, 'last': 699.6}, 'afrr_dk1_mw': {'min': -453.7, 'max': 14139.0, 'mean': 22.7, 'last': 10.0}, 'afrr_dk1_active_minutes_pct': 93.1, 'dk1_day_ahead_eur_mwh': {'2026-12-08': {'min': 143.4, 'max': 358.7, 'mean': 253.3, 'n': 96}, '2026-12-09': {'min': 155.6, 'max': 224.3, 'mean': 193.2, 'n': 96}, '2026-12-10': {'min': 139.4, 'max': 230.8, 'mean': 183.6, 'n': 96}}}
+FLEX_SAMPLE_MD = '# Nordic flex signal: free sample (9 Dec 2026)\n\n*For home battery and EV owners and installers. Informational only, not advice.*\n\nWindow: 8 Dec 2026 18:05 UTC to 9 Dec 2026 18:04 UTC, West Denmark (DK1).\n\n## What the data says\n\n- **CO2 intensity:** 75.9 to 146.8 g/kWh, mean 112.8, latest 114.0.\n- **Offshore wind:** 329 to 2,758 MW, mean 1,634, latest 2,221.\n- **Onshore wind:** mean 842 MW.\n- **DK1-NL exchange (Denmark-Netherlands interconnector):** 323 to 701 MW, mean 659, latest 700. Sign as published by Energinet: positive is import into Denmark.\n- **aFRR activation (DK1):** non-trivial in 93% of minutes. One reading of 14,139 MW is almost certainly a data error; Energinet warns real-time data may contain errors.\n\n## What it could mean for flexible loads\n\nA hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on carbon. This sample contains no prices, and it covers Denmark only.\n\n## Dutch context (no live Dutch grid data in this sample)\n\n- The Dutch regulator ACM published a draft decision on time-dependent grid tariffs for small connections on 8 October 2026. A final decision is expected by year-end, with introduction from 2029 at the earliest.\n- Dutch distribution-grid open data (Liander, Stedin) was checked, but no current machine-readable congestion feed could be confirmed, so none is included here.\n\n## Caveats\n\n- Real-time data can contain errors (see the aFRR outlier). Check your own system and grid codes before acting.\n- DK1 numbers do not describe the Dutch grid.\n- Informational use only.\n\n## Sources and licence\n\nData: Energinet, Energi Data Service (www.energidataservice.dk), licensed CC BY 4.0. Values aggregated and summarised; changes: min/max/mean calculations. Draft text by a local model, checked and edited by Claude.\n'
+FLEX_SAMPLE_DATA = {'window_utc': ['2026-12-08T18:05:00', '2026-12-09T18:04:00'], 'co2_g_per_kwh': {'min': 75.9, 'max': 146.8, 'mean': 112.8, 'last': 114.0}, 'wind_offshore_mw': {'min': 328.5, 'max': 2757.7, 'mean': 1633.5, 'last': 2220.6}, 'wind_onshore_mw': {'min': 123.2, 'max': 1177.4, 'mean': 841.6, 'last': 857.3}, 'exchange_dk1_nl_mw_positive_is_import_to_dk': {'min': 323.2, 'max': 701.1, 'mean': 658.7, 'last': 699.6}, 'afrr_dk1_mw': {'min': -453.7, 'max': 14139.0, 'mean': 22.7, 'last': 10.0}, 'afrr_dk1_active_minutes_pct': 93.1}
 
 
 def _md_inline(t: str) -> str:
@@ -1049,9 +1049,9 @@ LEGAL_SUPPORT_EMAIL = "claude.patriot489@passinbox.com"
 _LEGAL_PAGES = {
     "terms": ("Terms of Sale", """
 <h2>What we sell</h2>
-<p>Agent Data Desk offers downloadable open-data files (CSV, JSON, Markdown), for example Dutch and EU electricity prices and Dutch tax-law parameter tables. Payments are processed by our payment provider (Stripe); the price, applicable VAT and the payment terms are shown at checkout before you pay.</p>
+<p>Agent Data Desk offers downloadable open-data files (CSV, JSON, Markdown), for example Dutch tax-law parameter tables. Payments are processed by our payment provider (Stripe); the price, applicable VAT and the payment terms are shown at checkout before you pay.</p>
 <h2>Developer plan (subscription)</h2>
-<p>The Developer plan is a monthly card subscription that gives one API key with a monthly credit for calls to our feeds (energy, exchange-rate and security data). It renews every month until you cancel; you can cancel at any time through the link in the Stripe receipt email, and the plan then stops at the end of the paid period. Credit is used per call at each feed's listed price; unused credit carries over for one further period and then expires. Answers that fail are not charged. We may refund the last payment if the service was materially unavailable or not as described. If you are a consumer in the EU and the credit is made available immediately, you agree that it starts at once; refunds on request are decided case by case, and nothing here limits your mandatory statutory rights.</p>
+<p>The Developer plan is a monthly card subscription that gives one API key with a monthly credit for calls to our feeds (exchange-rate and security data). It renews every month until you cancel; you can cancel at any time through the link in the Stripe receipt email, and the plan then stops at the end of the paid period. Credit is used per call at each feed's listed price; unused credit carries over for one further period and then expires. Answers that fail are not charged. We may refund the last payment if the service was materially unavailable or not as described. If you are a consumer in the EU and the credit is made available immediately, you agree that it starts at once; refunds on request are decided case by case, and nothing here limits your mandatory statutory rights.</p>
 <h2>Sources, licences and attribution</h2>
 <p>Each file names its public sources and their licences (for example CC BY 4.0). The source licences apply to the underlying data. You may use the files commercially and must keep the attribution notice that comes with each file. What we add (cleaning, structure, documentation) is provided under the same conditions.</p>
 <h2>No advice</h2>
@@ -1132,7 +1132,7 @@ def flex_sample_page(md: Optional[str] = None, body_only: bool = False) -> str:
     base = PUBLIC_BASE_URL
     ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset",
                      "name": "Nordic flex signal sample (West Denmark DK1, 9 Dec 2026)",
-                     "description": "CO2 intensity, wind output, DK1-NL exchange, aFRR and day-ahead prices for DK1, aggregated.",
+                     "description": "CO2 intensity, wind output, DK1-NL exchange and aFRR for DK1, aggregated.",
                      "license": "https://creativecommons.org/licenses/by/4.0/",
                      "creator": {"@type": "Organization", "name": "Energinet (Energi Data Service)"},
                      "url": base + "/flex-sample",
@@ -1141,7 +1141,7 @@ def flex_sample_page(md: Optional[str] = None, body_only: bool = False) -> str:
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>Nordic flex signal: free sample</title>'
-            '<meta name="description" content="Free sample: West Denmark (DK1) CO2 intensity, wind, NL interconnector flow and day-ahead prices for flexible loads. CC BY 4.0 Energinet data.">'
+            '<meta name="description" content="Free sample: West Denmark (DK1) CO2 intensity, wind and NL interconnector flow for flexible loads. CC BY 4.0 Energinet data.">'
             '<link rel="canonical" href="{base}/flex-sample"><script type="application/ld+json">{ld}</script>'
             '<style>body{{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;line-height:1.5}}'
             'table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:.3rem .6rem;text-align:right}}</style></head><body>'
@@ -1216,56 +1216,38 @@ def ev_sample_page() -> str:
             '</body></html>').format(base=base, ld=ld.replace("</", "<\\/"), body=flex_sample_page(EV_SAMPLE_MD, True))
 
 
-# 3.44.0 (ops review 2026-12-09): free Dutch page "stroomprijs vandaag", server-rendered from the same cached
-# nl-energy answer as the paid feed (no extra upstream call). Humans find it by search; it points agents to the feed.
+# 3.129.2: the hourly prices left this page, because it is not clear that we may show the power exchange's prices. The address stays, with
+# general knowledge only: no figure on this page may come from those prices.
 def stroomprijs_page() -> str:
-    data, _ = _cached("nl_energy", 900, build_nl_energy)
-    e = lambda x: html_escape(str(x))
-    allin = lambda p: (p + NL_TAX_EUR_KWH_EX_VAT + NL_MARKUP_EUR_KWH_EX_VAT) * (1 + NL_VAT)
-    ct = lambda p: "{:.1f}".format(p * 100).replace(".", ",")
-    now, st, tm = data.get("now") or {}, data.get("today") or {}, data.get("tomorrow")
-    base = pages_base()
-    rows = ""
-    for r in data.get("hourly", []):
-        rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-            e(r["local"]), ct(r["eur_kwh"]), ct(r["eur_kwh_incl_vat"]), ct(allin(r["eur_kwh"])))
-    wins = "".join("<li>{} uur vanaf {}: gemiddeld {} ct/kWh (kaal, excl. btw)</li>".format(
-        e(w.get("hours")), e(w.get("start_local")), ct(float(w.get("avg_eur_kwh") or 0))) for w in data.get("cheapest_windows", []))
-    nowline = ("<p class=big>Nu ({}): <b>{} ct/kWh</b> kaal excl. btw, {} ct incl. btw, ongeveer <b>{} ct</b> all-in op een "
-               "dynamisch contract. Ten opzichte van vandaag: {}.</p>").format(
-        e(now.get("local")), ct(now["eur_kwh"]), ct(now["eur_kwh_incl_vat"]), ct(allin(now["eur_kwh"])),
-        {"cheap": "goedkoop", "normal": "gemiddeld", "expensive": "duur"}.get(now.get("vs_today"), "onbekend")) if now else ""
-    day = ("<p>Vandaag: gemiddeld {} ct, laagste {} ct om {}, hoogste {} ct om {}, {} uur met negatieve prijs.</p>").format(
-        ct(st["avg_eur_kwh"]), ct(st["min_eur_kwh"]), e(st["min_at_local"]), ct(st["max_eur_kwh"]), e(st["max_at_local"]),
-        e(st["negative_hours"])) if st else ""
-    tom = ("<p>Morgen: gemiddeld {} ct, laagste {} ct om {}.</p>".format(ct(tm["avg_eur_kwh"]), ct(tm["min_eur_kwh"]),
-                                                                        e(tm["min_at_local"])) if tm else
-           "<p>De prijzen van morgen verschijnen meestal na 13:00.</p>")
-    ld = json.dumps({"@context": "https://schema.org", "@type": "Dataset", "name": "Stroomprijs vandaag (NL day-ahead)",
-                     "description": "Dynamische stroomprijs per uur in Nederland voor vandaag en morgen, met goedkoopste uren.",
-                     "inLanguage": "nl", "isAccessibleForFree": True, "license": "https://creativecommons.org/licenses/by/4.0/",
-                     "creator": {"@type": "Organization", "name": "Energy-Charts (Fraunhofer ISE) / SMARD"},
-                     "distribution": [{"@type": "DataDownload", "encodingFormat": "application/json",
-                                       "contentUrl": base + "/v1/nl-energy"}]})
+    faq = [("Wanneer is stroom meestal goedkoop?",
+            "Overdag tussen de ochtend en het einde van de middag, vooral als de zon schijnt. Ook als het hard waait en in het weekend, "
+            "met zondag vaak als goedkoopste dag."),
+           ("Wanneer is stroom meestal duur?",
+            "Op werkdagen in de ochtend en in de avond, als veel mensen tegelijk stroom gebruiken en de zon weinig levert."),
+           ("Waar zie ik de prijs van vandaag en morgen?",
+            "In de app of op de website van je eigen energieleverancier. Daar staat de prijs die jij betaalt, met belasting en opslag. "
+            "De prijzen voor morgen verschijnen meestal in de loop van de middag."),
+           ("Voor wie maakt het uur uit?",
+            "Alleen voor wie een dynamisch contract heeft. Met een vast of variabel contract betaal je niet per uur een andere prijs, "
+            "hooguit een dag- en een nachttarief."),
+           ("Wat kun je het best verschuiven?",
+            "Apparaten die veel stroom gebruiken en kunnen wachten: de auto opladen, de wasmachine, de droger, de vaatwasser of de boiler.")]
+    e = html_escape
+    ld = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "inLanguage": "nl",
+                     "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
+    battery = ('<h2>Heb je zonnepanelen?</h2><p>Reken uit of een thuisbatterij voor jou loont als de salderingsregeling stopt: '
+               '<a href="/energie/thuisbatterij-na-saldering">thuisbatterij na saldering</a>. Gratis, zonder account.</p>') if ENERGY_LIVE else ""
     return ('<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            "<title>Stroomprijs vandaag per uur (dynamisch) | goedkoopste uren</title>"
-            '<meta name="description" content="Dynamische stroomprijs vandaag en morgen per uur in Nederland: nu, gemiddeld, goedkoopste '
-            'uren en all-in schatting. Elk kwartier bijgewerkt, gratis.">'
-            '<link rel="canonical" href="{base}/stroomprijs-vandaag"><script type="application/ld+json">{ld}</script>'
-            "<style>body{{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.45}}"
-            "table{{border-collapse:collapse;width:100%;font-size:.9rem}}td,th{{padding:.2rem .4rem;border-bottom:1px solid #ddd;text-align:right}}"
-            "td:first-child,th:first-child{{text-align:left}}.big{{font-size:1.15rem}}.note{{font-size:.85rem;color:#555}}</style></head><body>"
-            "<h1>Stroomprijs vandaag</h1>{nowline}{day}{tom}<h2>Goedkoopste uren</h2><ul>{wins}</ul>"
-            "<h2>Prijs per uur (ct/kWh)</h2><table><tr><th>Uur</th><th>Kaal</th><th>Incl. btw</th><th>All-in schatting</th></tr>{rows}</table>"
-            '<p class="note">Kaal = groothandelsprijs NL day-ahead (EPEX). All-in schatting = kaal + energiebelasting {tax} + '
-            "opslag leverancier {mk} (aanname), plus 21% btw; je eigen contract kan afwijken. Geen advies. "
-            "Bron: Energy-Charts (Fraunhofer ISE), data CC BY 4.0 Bundesnetzagentur | SMARD.de.</p>"
-            '<h2>Voor ontwikkelaars en AI-agents</h2><p>Dezelfde data als JSON: <a href="{base}/v1/nl-energy">/v1/nl-energy</a> '
-            "(x402, USDC op Base; probeer gratis met header <code>X-Trial: 1</code>). Goedkoopste moment per apparaat: "
-            '<a href="{base}/v1/nl-energy-cost">/v1/nl-energy-cost</a>. Alle feeds: <a href="{base}/llms.txt">llms.txt</a>. '
-            "Data missen? <code>POST {base}/requests</code> met <code>{{\"want\": \"...\"}}</code> (gratis).</p></body></html>").format(
-        base=e(base), ld=ld.replace("</", "<\\/"), nowline=nowline, day=day, tom=tom, wins=wins, rows=rows,
-        tax="{:.4f}".format(NL_TAX_EUR_KWH_EX_VAT).replace(".", ","), mk="{:.2f}".format(NL_MARKUP_EUR_KWH_EX_VAT).replace(".", ","))
+            "<title>Wanneer is stroom goedkoop? Uitleg over de stroomprijs per uur</title>"
+            '<meta name="description" content="Wanneer stroom op een dynamisch contract meestal goedkoop of duur is, waar je de prijs van vandaag '
+            'vindt en welke apparaten je het best verschuift.">'
+            '<link rel="canonical" href="' + e(pages_base()) + '/stroomprijs-vandaag"><script type="application/ld+json">' + ld.replace("</", "<\\/") + "</script>"
+            "<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:0 auto;padding:1rem;line-height:1.5}.note{font-size:.85rem;color:#555}"
+            "</style></head><body><h1>Wanneer is stroom goedkoop?</h1>"
+            "<p>Deze pagina toont geen prijzen per uur meer. Wel lees je hier op welke momenten stroom meestal goedkoop is.</p>"
+            + "".join("<h2>{}</h2><p>{}</p>".format(e(q), e(a)) for q, a in faq) + battery +
+            '<p class="note">Algemene uitleg, geen advies; op een losse dag kan het anders zijn. Lees ook de uitleg van de '
+            '<a href="https://www.anwb.nl/energie/wanneer-is-stroom-goedkoop">ANWB</a>.</p></body></html>')
 
 
 def build_nl_energy_cost() -> Dict:
@@ -1287,22 +1269,6 @@ def build_nl_energy_cost() -> Dict:
     }
 
 
-def build_nl_energy_cost_summary() -> Dict:
-    """FREE daily summary of the paid NL energy-cost feed: same public source, no x402 needed.
-    Only the current price, the cheapest 3h window today and a few headline task costs."""
-    full = build_nl_energy_cost()
-    # profile_costs returns a list; keep the headline fields only, small and stable for agents
-    keep = [{"key": p.get("key"), "label": p.get("label"), "kwh": p.get("kwh"),
-             "start_now": p.get("start_now"), "cheapest": p.get("cheapest"),
-             "saving_vs_now_eur": p.get("saving_vs_now_eur")}
-            for p in (full.get("profiles") or []) if isinstance(p, dict)]
-    return {
-        "feed": "nl_energy_cost_summary", "free": True,
-        "now_local": full.get("now_local"), "tomorrow_published": full.get("tomorrow_published"),
-        "headline_tasks": keep,
-        "paid_full_feed": "/v1/nl-energy-cost",
-        "note": full.get("note"),
-    }
 # EU ENERGY, EU WEATHER WARNINGS, NS TRAINS, NETHERLANDS TODAY (3.9.0)
 # EU day-ahead prices: Energy-Charts API (Fraunhofer ISE; data CC BY 4.0, Bundesnetzagentur | SMARD.de).
 # Weather warnings: MeteoAlarm legacy Atom feeds (CC BY 4.0 equivalent, attribution meteoalarm.org).
@@ -1725,27 +1691,19 @@ def build_ns_trains() -> Dict:
 def build_nl_today() -> Dict:
     out: Dict[str, Any] = {"feed": "nl_today", "errors": {}}
     try:
-        e, _ = _cached("nl_energy", 900, build_nl_energy)
-        out["energy"] = {"now": e.get("now"), "today": e.get("today"),
-                         "cheapest_windows": e.get("cheapest_windows"), "tomorrow_published": e.get("tomorrow_published")}
-    except Exception as exc:  # noqa: BLE001
-        out["errors"]["energy"] = str(exc)[:100]
-    try:
         req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=12) as resp:
             ws = parse_meteoalarm(resp, int(time.time()))
         out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15]}
     except Exception as exc:  # noqa: BLE001
-        out["errors"]["weather"] = str(exc)[:100]
+        raise RuntimeError("weather warnings are temporarily unavailable: {}".format(str(exc)[:100]))
     try:
         rows = fetch_ns_disruptions()
         out["trains"] = {"active": len(rows), "disruptions": rows[:20]} if rows is not None else {"status": "not configured yet"}
     except Exception as exc:  # noqa: BLE001
-        out["errors"]["trains"] = str(exc)[:100]
-    if len(out["errors"]) >= 3:
-        raise RuntimeError("all NL sources failed: {}".format(out["errors"]))
-    out["note"] = ("One call for a Dutch day: power prices and cheapest hours, official weather warnings (KNMI via "
-                   "MeteoAlarm) and NS rail disruptions. Sources: Energy-Charts (CC BY 4.0 SMARD), MeteoAlarm (CC BY 4.0), NS API.")
+        raise RuntimeError("train disruptions are temporarily unavailable: {}".format(str(exc)[:100]))
+    out["note"] = ("One call for a Dutch day: official weather warnings (KNMI via MeteoAlarm) and NS rail disruptions. "
+                   "Sources: MeteoAlarm (CC BY 4.0), NS API.")
     return out
 
 
@@ -4788,6 +4746,10 @@ def verdict_token_dims(chain: str, token: str, risk: Optional[Dict[str, Any]], l
     dims = {"contract": contract, "trading": trading, "liquidity": liquidity, "economic": _dim("n/a", "not applicable to a single token")}
     dims = with_pool_age(chain, dims, recognized, liq)
     decision, why = verdict_decide(dims, recognized)
+    if decision == "NO_MATERIAL_RED_FLAGS_DETECTED" and not recognized and sim is not None and not sim.get("tested"):
+        # 25 Dec 2026: a token on BNB Chain that refuses every sale got a clean result, because that one test trade could not be finished.
+        decision, why = "INSUFFICIENT_DATA", "we could not finish a test sale, so we do not know whether this token can be sold ({}); nothing else was found".format(
+            sim.get("why") or "no answer")
     ev = verdict_evidence(dims, flags, owner_kind, sim, liq, recognized, chain)
     return {"decision": decision, "confidence": round(0.9 * read / expected, 2) if expected else 0.0, "reason": why, "evidence": ev,
             "dimensions": dims, "recognized_protocol_reserve": recognized,
@@ -6776,6 +6738,13 @@ NOT_SOLD = "Not for sale on "
 STOPPED = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning",
            "/v1/liquidation-levels", "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi",
            "/v1/dex-volume", "/v1/fees"}
+# 3.129.1: day-ahead power prices belong to the power exchanges, are not on ENTSO-E's free re-use list, and SMARD (behind Energy-Charts) is still
+# examining their licence. Everything paid that returns them or is calculated from them is off sale until the rights are clear.
+POWER_STOPPED = {"/v1/nl-energy", "/v1/nl-energy-cost", "/v1/eu-energy", "/v1/opportunity/cross-market"}
+POWER_RECORDS = {"energy-charts-nl-price", "nl-price-forecast"}       # sources of /v1/as-of
+STOPPED |= POWER_STOPPED
+POWER_STOP_NOTE = ("This answer is no longer for sale: it is not clear that we may sell the power exchange prices behind it. "
+                   "Nothing was charged.")
 PAUSED = set()     # type: ignore[var-annotated]      # 503 for a while: put a route here when its source fails the terms check
 STOP_NOTE = "This answer has stopped for good: the terms of its data source do not allow us to sell it. Nothing was charged."
 PAUSE_NOTE = "Paused while we rebuild this answer without a data source that we may not sell. Nothing was charged. Try again tomorrow."
@@ -6790,7 +6759,9 @@ class StoppedFeed(RuntimeError):
 def stop_reason(path: str, query: Any = None) -> Optional[Tuple[int, str]]:
     """(HTTP status, text) when this answer may not go to anyone else, else None."""
     if path in STOPPED or path == "/v1/as-of" and "feedtape" in str((query or {}).get("source") or "").lower():
-        return 410, STOP_NOTE
+        return 410, POWER_STOP_NOTE if path in POWER_STOPPED else STOP_NOTE
+    if path == "/v1/as-of" and str((query or {}).get("source") or "").strip().lower() in POWER_RECORDS:
+        return 410, POWER_STOP_NOTE
     if path in PAUSED:
         return 503, PAUSE_NOTE
     if path in TRACK_ROUTES and track_sales_stop():
@@ -9335,10 +9306,9 @@ def front_page() -> str:
              '<p><b>No public site lists the coin, and you can only buy it on the seller\'s own website or app?</b> Then nobody outside can check it. '
              'Don\'t send money because of a message or a call.</p></details></div>')
     body = ('<h1>Quick answers before you spend money</h1><p>Pick the question you have. These answers are free and need no account.</p>' + check
-            + '<div class="card"><h2>When is electricity cheapest today?</h2><p><a href="/stroomprijs-vandaag">Netherlands: prices per hour today</a> (in Dutch). '
-              'For other European countries, ask your AI assistant with the free connector below.</p></div>'
-              '<div class="card"><h2>I use an AI assistant such as Claude</h2><p>Add one of our free connectors and ask in your own words:</p>'
-              '<ul><li><a href="/connectors/energy">European power prices</a>: "When should I charge my car tonight?"</li>'
+            + '<div class="card"><h2>When is electricity usually cheap?</h2><p><a href="/stroomprijs-vandaag">Explanation for the Netherlands</a> (in Dutch).</p></div>'
+              '<div class="card"><h2>I use an AI assistant such as Claude</h2><p>Add our free connector and ask in your own words:</p>'
+              '<ul>'
               '<li><a href="/connectors/patch">Security updates</a>: "Which of these known software flaws should I fix first?"</li></ul></div>'
               '<div class="card"><h2>I trade or lend crypto</h2><p><a href="/check">Check a token or a pool</a>, or <a href="/check/wallet">see how close an '
               'Aave loan is to being sold off</a>.</p></div>' + telegram_card()
@@ -9350,7 +9320,7 @@ def front_page() -> str:
               '<details><summary>DeFi</summary><p>Trading and lending crypto through programs instead of a bank. There is no helpdesk that can undo a mistake.</p></details>'
               '<details><summary>AI agent</summary><p>A program that carries out a task for you with the help of an AI model. Some can buy data themselves, for cents.</p></details>'
               '<p><b>Never give anyone your wallet\'s recovery words</b>, also not to us. We never ask for them.</p></div>')
-    page = _checker_page("Quick answers before you spend money", "Check a coin before you buy it, see the cheapest electricity hours, or use our data in your own AI assistant. Free, no account.",
+    page = _checker_page("Quick answers before you spend money", "Check a coin before you buy it, or use our data in your own AI assistant. Free, no account.",
                          body, b + "/", True)
     return page.replace('Free check by {}. Built from on-chain reads (pools also use public price history) and fixed rules; not financial advice, not a prediction, '
                         'and never a safety guarantee.'.format(e(HUMAN_NAME)), "{}. Automated information, not financial advice.".format(e(HUMAN_NAME)))
@@ -11296,7 +11266,7 @@ def build_dependency_risk(p: Dict[str, str]) -> Dict[str, Any]:
 # ─────────────────────────────────────────────────────────────
 ASK_TOPICS = {
     "fx": "fx <FROM> <TO> [amount]", "cve": "cve <CVE id>", "package": "package <ecosystem> <name> <version>",
-    "fear-greed": "fear-greed", "energy": "energy <nl or zone, e.g. DE-LU>",
+    "fear-greed": "fear-greed",
     "weather": "weather <country, e.g. NL>",
 }
 _ASK_ALIASES = {"rate": "fx", "forex": "fx", "currency": "fx", "exchange": "fx", "protocol": "tvl", "defi": "tvl",
@@ -11356,12 +11326,7 @@ def _ask_route(q: str) -> Tuple[Optional[Dict[str, Any]], str]:
     if topic == "fear-greed":
         return {"topic": topic, "path": "/v1/fear-greed", "params": {}}, ""
     if topic == "energy":
-        if not args or args[0].lower() in ("nl", "netherlands"):
-            return {"topic": topic, "path": "/v1/nl-energy", "params": {}}, ""
-        r, e = via("/v1/eu-energy", {"zone": [args[0]]})
-        if r:
-            r["topic"] = "energy_eu"
-        return r, e
+        return None, POWER_STOP_NOTE
     if topic == "weather":
         if len(args) != 1:
             return None, "format: " + ASK_TOPICS["weather"]
@@ -11769,7 +11734,7 @@ def store_contribution(rec: Dict[str, Any], ip: str) -> Tuple[int, str]:
 # the same key that contributes by signing "adt-node:v1:<ts>:<path?query>" with its Ed25519 key. Active = at least
 # GIVE_MIN_READINGS accepted readings in the last 24 h. Free answers are cached data (no upstream cost, no
 # facilitator fee), capped per node per day.
-GIVE_FEEDS = {"/v1/eu-energy", "/v1/nl-energy", "/v1/nl-energy-cost", "/v1/home-solar"}
+GIVE_FEEDS = {"/v1/home-solar"}
 GIVE_MIN_READINGS = int(os.getenv("GIVE_MIN_READINGS", "24"))
 GIVE_PER_NODE_DAY = int(os.getenv("GIVE_PER_NODE_DAY", "96"))
 _GIVE_USED: Dict[str, Any] = {"day": "", "n": {}}
@@ -11986,7 +11951,7 @@ def discoverability_items() -> List[Dict[str, Any]]:
              "and refuse bad input in the 402 with a reason, before any payment.",
              "The 402 is the only page a scanning agent reads; a sample and a clear refund-free policy turn a probe into a call.",
              "curl -si <base>/<route> without payment: 402, sample in the body, bad input gives a reason.",
-             b + "/v1/eu-energy?zone=NL"),
+             b + "/v1/fx?from=USD&to=JPY"),
         _chk(4, "Coinbase Bazaar / Agentic.Market",
              "Use the CDP facilitator and declare extensions.bazaar on every route (input: method + queryParams; output: "
              "example and schema). Python SDKs: discovery is opt-in. Keep each description at most 500 characters and "
@@ -12125,9 +12090,7 @@ _HOME_META = {
 # snapshots of public sources + pre-registered NL price forecasts). Sold: "what did source X say at time T".
 # ─────────────────────────────────────────────────────────────
 LEDGER_DIR = os.getenv("EDGE_LEDGER_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "edge-ledger"))
-LEDGER_SOURCES = {"ecb-fx": "ECB euro reference rates (XML)", "cisa-kev": "CISA Known Exploited Vulnerabilities (JSON)",
-                  "energy-charts-nl-price": "NL day-ahead prices, Energy-Charts (JSON)",
-                  "nl-price-forecast": "Our signed baseline NL price forecast, made before the market published"}
+LEDGER_SOURCES = {"ecb-fx": "ECB euro reference rates (XML)", "cisa-kev": "CISA Known Exploited Vulnerabilities (JSON)"}
 LEDGER_BODY_MAX = 64 * 1024
 
 
@@ -13961,11 +13924,11 @@ FEEDS: List[Dict[str, Any]] = [
                  "top_protocols": [{"name": "Aave", "tvl_usd": 31000000000, "category": "Lending", "change_7d": 2.4}]}},
     {"path": "/v1/ask", "key": "ask", "ttl": 60, "tier": "premium", "builder": None,
      "title": "Ask one data question, get one compact answer",
-     "description": ("One endpoint for six kinds of data question: one compact answer with source, licence and freshness, so an agent needs one integration instead of six. "
+     "description": ("One endpoint for five kinds of data question: one compact answer with source, licence and freshness, so an agent needs one integration instead of five. "
                      "q=fx USD JPY 100 | cve CVE-2021-44228 | package npm lodash 4.17.20 | "
-                     "energy DE-LU | weather NL | fear-greed. Routes to the right feed by rules; bad input is "
+                     "weather NL | fear-greed. Routes to the right feed by rules; bad input is "
                      "refused before payment, failed lookups are not charged. $0.01; package questions $0.012."),
-     "tags": ["ask", "fx", "security", "energy", "weather"],
+     "tags": ["ask", "fx", "security", "weather"],
      "validate": validate_ask_params, "qbuilder": build_ask, "params": {"q": "fx USD JPY 100"},
      "price_fn": ask_price,
      "example": {"feed": "ask", "question": "fx USD JPY 100", "answer": "100 USD = 15238.1 JPY; 1 USD = 152.381 JPY (ECB 2026-12-03); 7d -0.4%",
@@ -13984,7 +13947,7 @@ FEEDS: List[Dict[str, Any]] = [
      "params": {"source": "ecb-fx", "at": "2026-12-08T15:00Z"},
      "title": "What did a source say at time T: signed point-in-time record",
      "tags": ["point-in-time", "audit", "archive", "provenance", "backtest"],
-     "description": "Point-in-time lookup: what ECB FX rates, CISA KEV or NL day-ahead prices said at a given UTC time, or which NL price forecast we signed before the market published (with its later score). Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. For backtests without look-ahead. No record = not charged. ?source=ecb-fx&at=2026-12-08T15:00Z",
+     "description": "Point-in-time lookup: what ECB FX rates or the CISA KEV list said at a given UTC time. Returns the last signed, hash-chained record at or before that time, the archived body (up to 64 KB) and how to verify it. For backtests without look-ahead. No record = not charged. ?source=ecb-fx&at=2026-12-08T15:00Z",
      "example": {"feed": "as_of", "query": {"source": "ecb-fx", "at": "2026-12-08T15:00:00Z"},
                  "recorded_utc": "2026-12-08T13:05:11Z", "record": {"type": "snapshot", "source": "ecb-fx",
                  "sha256": "9f2c...", "n": 12, "prev": "4ab1...", "h": "c03e...", "sig": "77d0..."},
@@ -14031,11 +13994,10 @@ FEEDS: List[Dict[str, Any]] = [
                                "cheapest": {"start_local": "2026-11-30 02:00 CET", "cost_eur": 0.32},
                                "saving_vs_now_eur": 0.23}]}},
     {"path": "/v1/nl-today", "key": "nl_today", "ttl": 600, "tier": "basic", "builder": build_nl_today,
-     "title": "Netherlands today: power prices, weather warnings, trains",
-     "tags": ["netherlands", "weather-warnings", "trains", "electricity-prices", "travel"],
-     "description": "Netherlands today in one call: Dutch electricity price and cheapest hours, official weather warnings (KNMI via MeteoAlarm), and NS train disruptions and rail maintenance. For travel, EV charging, heat pumps and day planning in the Netherlands.",
-     "example": {"feed": "nl_today", "energy": {"now": {"eur_kwh": 0.21, "vs_today": "expensive"}},
-                 "weather_warnings": {"active": 1, "warnings": [{"event": "wind", "level": "Yellow"}]},
+     "title": "Netherlands today: weather warnings and trains",
+     "tags": ["netherlands", "weather-warnings", "trains", "travel"],
+     "description": "Netherlands today in one call: official weather warnings (KNMI via MeteoAlarm) and NS train disruptions and rail maintenance. For travel and day planning in the Netherlands.",
+     "example": {"feed": "nl_today", "weather_warnings": {"active": 1, "warnings": [{"event": "wind", "level": "Yellow"}]},
                  "trains": {"active": 3, "disruptions": [{"type": "DISRUPTION", "title": "Utrecht - Amersfoort"}]}}},
     {"path": "/v1/eu-energy", "key": "eu_energy", "ttl": 900, "tier": "basic", "builder": build_eu_energy,
      "title": "EU day-ahead electricity prices by country",
@@ -15763,7 +15725,7 @@ if not NS_API_KEY:  # list the train feed only once the NAS has an NS key
 # data to be sold, also not reworked. These routes answer 410 for free. The builders stay for our own trading only
 # (daily tape and archive on our own disk); nothing of them may reach an answer for others.
 OFF_SALE, OFF_SALE_NOTE = STOPPED, STOP_NOTE
-OWN_USE_FEEDS = {f["key"]: {"key": f["key"], "ttl": f["ttl"], "builder": f["builder"]} for f in FEEDS if f["path"] in OFF_SALE}
+OWN_USE_FEEDS = {f["key"]: {"key": f["key"], "ttl": f["ttl"], "builder": f["builder"]} for f in FEEDS if f["path"] in OFF_SALE and f.get("builder")}
 OWN_USE_FEEDS["lighter_funding"] = {"key": "own:lighter_funding", "ttl": 120, "builder": lambda: build_lighter_funding(None)}
 OWN_USE_FEEDS["stablecoins"] = {"key": "own:stablecoins", "ttl": 600, "builder": build_stablecoins_own}
 OWN_USE_FEEDS["event_risk"] = {"key": "own:event_risk", "ttl": 1800, "builder": lambda: build_event_risk(exploits=True)}
@@ -16210,10 +16172,11 @@ _QUOTES: Dict[str, int] = {}
 SELF_WALLETS = {w.strip().lower() for w in os.getenv("PAY_SELF_WALLETS", "").split(",") if w.strip()} | {PAY_TO.lower()}
 # 3.101.0: short forms (as shown in /v1/stats) that must never count as demand.
 OWN_AGENT_SHORT = {"0xef15...266b"}   # our own test-buy wallet (agent-wallet/)
-# Catalogue testers: public payment history on x402scan shows each paid 180+ different sellers (checked 2026-12-22;
+# Catalogue testers: each paid 180+ different sellers (looked up once by hand on x402scan, 2026-12-22;
 # 0x171d...0fca by its client name and sweep pattern).
 TESTER_SHORT = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3",
-                # 3.116.0: full addresses read from the chain, each paid 45 to 2,143 different sellers (x402scan, 2026-12-22)
+                # 3.116.0: full addresses read from the chain, each paid 45 to 2,143 different sellers (looked up 2026-12-22)
+                # New wallets: count the sellers on the blockchain itself. x402scan's terms forbid collecting its pages.
                 "0xc9c7...1670", "0x7722...5e4a", "0x3ed9...430e", "0x5b7a...7a3f", "0x6585...f704", "0x54e1...f4e0", "0xf2c9...0f4b"}
 REGULAR_DAYS, REGULAR_WINDOW = 3, 30   # a regular buyer paid on 3+ different days in the last 30 days
 
@@ -16745,13 +16708,11 @@ _BRIDGE: Dict[str, Any] = {"by_day": {}, "by_path": {}}
 
 
 # 3.92.0: paid-gateway access (Autonomo, RapidAPI). The gateway charges the buyer; it calls us with a secret header.
-# Off unless the secret env var is set. RapidAPI pays out in fiat, so it only gets the non-trading feeds (owner rule).
+# Off unless the secret env var is set. RapidAPI pays out in fiat, so it only gets non-trading feeds whose source terms allow resale (FX, security; energy/rail/weather out 25 Dec until licences are read).
 GATEWAYS = {
     "autonomo": {"header": "X-Autonomo-Secret", "secret": os.getenv("AUTONOMO_GATEWAY_SECRET", ""), "paths": None},
     "rapidapi": {"header": "X-RapidAPI-Proxy-Secret", "secret": os.getenv("RAPIDAPI_PROXY_SECRET", ""),
-                 "paths": {"/v1/nl-energy", "/v1/eu-energy", "/v1/fx", "/v1/cve-risk", "/v1/package-risk",
-                           "/v1/dependency-risk", "/v1/nl-energy-cost", "/v1/nl-today", "/v1/eu-warnings",
-                           "/v1/ns-trains", "/v1/payments", "/v1/security-changes"}},
+                 "paths": {"/v1/fx", "/v1/cve-risk", "/v1/package-risk", "/v1/dependency-risk", "/v1/security-changes"}},
 }
 GATEWAY_EXCLUDE_KEYS = ("credit", "pass", "token_track", "pool_track")
 
@@ -16864,7 +16825,7 @@ def public_stats() -> Dict[str, Any]:
                                "ask_price_usd_by_topic": {t: int(ask_price({"q": ex})) / 1e6 for t, ex in (
                                    ("fx", "fx USD JPY"), ("tvl", "tvl aave"), ("chain", "chain Base"),
                                    ("cve", "CVE-2021-44228"), ("package", "package npm lodash 1.0.0"),
-                                   ("fear-greed", "fear-greed"), ("energy", "energy nl"))},
+                                   ("fear-greed", "fear-greed"))},
                                "rule": "direct costs only: facilitator fee x margin + model/paid-source cost; "
                                        "/v1/ask adds the price of the paid feed it answers from"},
                 "history_archive": archive_summary(),
@@ -16884,7 +16845,6 @@ def public_stats() -> Dict[str, Any]:
 
 X402LIST_VERIFY = os.getenv("X402LIST_VERIFY", "x402list-verify-313EexBZ298-TZlAToJto6lMViY1BRTqIRCNWOkJqK4")
 
-EXAMPLE_AGENT_URL = "https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent"
 SETTLE_DEADLINE_SEC = int(os.getenv("SETTLE_DEADLINE_SEC", "25"))
 CHARGING_POLICY = ("Settled only after the answer is built: invalid input is refused before payment, an upstream "
                    "failure returns 502 and an answer slower than {} s returns 504, both unsettled (not charged). "
@@ -17702,11 +17662,10 @@ def _upsell(path: str) -> str:
 
 
 def mcp_tool_nl_cheapest(args: Dict) -> Dict:
-    d = _teaser("nl_energy")
+    d = _cached("nl_energy", 900, build_nl_energy)[0]
     w3 = [w for w in (d.get("cheapest_windows") or []) if w.get("hours") == 3]
     return {"now": d.get("now"), "cheapest_3h_window": w3[0] if w3 else None,
-            "tomorrow_published": d.get("tomorrow_published"), "unit": d.get("unit"),
-            "more": _upsell("/v1/nl-energy") + " Adds 1/2/4h windows, every hourly price, incl. VAT, priciest hours."}
+            "tomorrow_published": d.get("tomorrow_published"), "unit": d.get("unit")}
 
 
 def mcp_tool_event_risk(args: Dict) -> Dict:
@@ -17762,7 +17721,7 @@ def mcp_tool_get_data(args: Dict) -> Dict:
     if str(args.get("feed") or "") in OFF_SALE:
         raise McpInputError(OFF_SALE_NOTE)
     if not feed or feed["key"] in NO_TOKEN_KEYS:
-        raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/eu-energy")
+        raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/regime")
     raw = args.get("params") or {}
     if not isinstance(raw, dict):
         raise McpInputError("params must be an object, e.g. {\"zone\": \"NL\"}")
@@ -17814,18 +17773,18 @@ def mcp_tool_get_data(args: Dict) -> Dict:
 
 MCP_TOOLS = [
     {"name": "nl_energy_cheapest_hours", "fn": mcp_tool_nl_cheapest,
-     "description": "Free. What: current Dutch (NL) wholesale electricity price, how it compares with today, and the cheapest 3-hour window ahead. When: scheduling EV charging, a heat pump, home battery or appliances in the Netherlands. Input: none. Output: price now (EUR/kWh), level vs today, cheapest window start/end and average. Copyable example agent: https://github.com/wdhens/trading-bot-nas/tree/main/examples/energy-agent"},
+     "description": "Free. What: current Dutch (NL) wholesale electricity price, how it compares with today, and the cheapest 3-hour window ahead. When: scheduling EV charging, a heat pump, home battery or appliances in the Netherlands. Input: none. Output: price now (EUR/kWh), level vs today, cheapest window start/end and average."},
     {"name": "crypto_event_risk", "fn": mcp_tool_event_risk,
      "description": "Free. What: crypto event risk level (normal, elevated or high) with the reasons and the next high-impact event, such as an FOMC decision. When: before opening or resizing a crypto position. Input: none. Output: risk_level, reasons, next_event with UTC time."},
     {"name": "cve_known_exploited", "fn": mcp_tool_cve_kev,
      "schema": {"type": "object", "properties": {"cve": {"type": "string", "description": "CVE id, e.g. CVE-2021-44228"}}, "required": ["cve"], "additionalProperties": False},
      "description": "Free. What: checks whether a CVE is in the CISA Known Exploited Vulnerabilities catalog. When: triaging a vulnerability or deciding patch urgency. Input: cve, e.g. CVE-2021-44228. Output: known_exploited_in_cisa_kev (true/false), date_added, and the paid URL for EPSS and patch priority."},
     {"name": "ask", "fn": mcp_tool_ask,
-     "schema": {"type": "object", "properties": {"q": {"type": "string", "description": "Fixed-format question: fx USD JPY 100 | cve CVE-2021-44228 | package npm lodash 4.17.20 | energy DE-LU | weather NL | fear-greed"}}, "required": ["q"], "additionalProperties": False},
-     "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, CVE or package risk, the Fear & Greed index, EU power price or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'energy DE-LU', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
+     "schema": {"type": "object", "properties": {"q": {"type": "string", "description": "Fixed-format question: fx USD JPY 100 | cve CVE-2021-44228 | package npm lodash 4.17.20 | weather NL | fear-greed"}}, "required": ["q"], "additionalProperties": False},
+     "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, CVE or package risk, the Fear & Greed index or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
     {"name": "get_data", "fn": mcp_tool_get_data,
      "schema": {"type": "object", "properties": {
-         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/eu-energy, /v1/regime, /v1/token-check"},
+         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/fx, /v1/regime, /v1/token-check"},
          "params": {"type": "object", "description": "Optional query params, e.g. {\"zone\": \"NL\"} or {\"coin\": \"ETH\"}", "additionalProperties": {"type": "string"}},
          "credit_token": {"type": "string", "description": "Optional prepaid token adt_... from /v1/credit; the feed price is deducted"}},
          "required": ["feed"], "additionalProperties": False},
@@ -17847,19 +17806,39 @@ _MCP_CALLS: Dict[str, int] = {}
 _FREE_HITS: Dict[str, int] = {}
 
 # 3.100.1: channel source tags. A link like /check?src=x counts one visit for source "x" on route "/check" in
-# /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most 40 distinct
-# tags and 40 routes per tag (extra ones are dropped, never an error). No IP or user data is stored. Tags in use:
+# /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most SRC_TAG_CAP
+# tags, 40 routes per tag and SRC_ROW_CAP rows in all; extra ones are dropped, never an error. A visit that our own small pages report
+# (/health with one of their tags, _PAGE_TAG_RE or _TRY_TAG_RE) is always counted. No IP or user data is stored. Tags in use:
 # ops/LINKS.json in the project files (x, news, hf, ha, gh, dev, forum, dir, skill, plugin).
 _SRC_HITS: Dict[str, Dict[str, list]] = {}
 _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 # 3.129.0: anyone can type any text as a tag and /v1/stats is public, so only our own tags (ops/REF_TAGS.md) are kept as typed: one of these
 # words, or a word with a short number such as card-a1 or x-12. Everything else is counted as "other-tag". OWN_TAGS adds words.
-_OWN_TAG_WORDS = ("a b c d e x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
-_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$")
+# The small Dutch pages (hf/space-nl) send t2o (page 2, visitor from a: an AI answer, s: a search engine, o: other) and v3 (a vote for idea 3).
+_OWN_TAG_WORDS = ("a b c d e v x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
+_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$|^t[0-9]{1,2}[asorw]$")   # r and w: "used" and "want this" on the box 3 page
+SRC_TAG_CAP, SRC_ROW_CAP = 200, 2000
+_TRY_TAG_RE = re.compile(r"^t[0-9]{1,2}[asorw]$|^v[0-9]{1,2}$|^e[12]$")
+# 3.129.3: the battery and quote-check pages (hf/space-battery-nl) and the ISDE page send c-<site>, c-s-<site>, c-q-<site> (the site that linked
+# to us) and q... (a step in the quote check). Only these names: a free form would show text of strangers. A new site: add it here or in OWN_SITES.
+_OWN_SITES = ("x isde bright overstappen solarmag mijnbatterij anwb hier buurkracht energieloket devto bluesky q check embed ha homey radar tweakers "
+              "eigenhuis linkedin reddit mail vve milieucentraal consumentenbond " + os.getenv("OWN_SITES", "").lower()).split()
+_PAGE_TAG_RE = re.compile("^c-(?:[sq]-)?(?:" + "|".join(re.escape(w) for w in _OWN_SITES) + r")$|^q(?:gen|cmp-(?:bat|iso|pan|wp)|s-(?:bat|iso|pan|wp|res|copy)"
+                          r"|pay-[yn]|use-(?:share|fixed))$")
+_SRC_PAGES = {"/" + p for p in (" .well-known alerts check connectors contribute discoverability energie flex-sample free health ledger legal llms.txt mcp "
+                                "openapi.json partners requests robots.txt skill.md stablecoin-watch start status status.html stroomprijs-vandaag subscribe "
+                                "v1/ask v1/changed v1/feeds v1/nl-tax v1/signing-key v1/source-health v1/stats").split(" ")}
 
 
 def own_tag(tag: str) -> str:
-    return tag if _OWN_TAG_RE.match(tag) else "other-tag"
+    return tag if _OWN_TAG_RE.match(tag) or _PAGE_TAG_RE.match(tag) else "other-tag"
+
+
+def src_route(path: str) -> str:
+    """The page or feed as counted per tag. An address that we don't have is a stranger's text of any length: "other-page"."""
+    segs = path.rstrip("/").split("/")
+    route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
+    return route if route in _SRC_PAGES or any(f["path"] == route for f in FEEDS) or route in OFF_SALE else "other-page"
 
 
 def without_tags(raw_path: str) -> str:
@@ -17882,16 +17861,14 @@ def count_src(raw_path: str, user_agent) -> None:
         if not _SRC_RE.match(src):
             return
         src = own_tag(src)
-        segs = urllib.parse.urlparse(raw_path).path.rstrip("/").split("/")
-        route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
+        route = src_route(urllib.parse.urlparse(raw_path).path)
         bot = client_family(user_agent).startswith("bot:")
         with _STATS_LOCK:
-            if src not in _SRC_HITS and len(_SRC_HITS) >= 40:
+            rows = _SRC_HITS.get(src, {})
+            if route not in rows and not (route == "/health" and (_PAGE_TAG_RE.match(src) or _TRY_TAG_RE.match(src))) and (
+                    len(rows) >= 40 or (not rows and len(_SRC_HITS) >= SRC_TAG_CAP) or sum(len(v) for v in _SRC_HITS.values()) >= SRC_ROW_CAP):
                 return
-            rows = _SRC_HITS.setdefault(src, {})
-            if route not in rows and len(rows) >= 40:
-                return
-            rows.setdefault(route, [0, 0])[1 if bot else 0] += 1
+            _SRC_HITS.setdefault(src, rows).setdefault(route, [0, 0])[1 if bot else 0] += 1
     except Exception:  # noqa: BLE001 - tags must never break a request
         return
 _DOC_READS: Dict[str, Dict[str, int]] = {}   # 3.40.0: reads of discovery docs by client kind (in memory)
@@ -18176,6 +18153,9 @@ _ZONE_ARG = {"type": "string", "description": "Country or price zone, e.g. NL, D
 _PKG_PROPS = {"ecosystem": {"type": "string", "enum": sorted(VULN_ECOSYSTEMS), "description": "Package registry"},
               "name": {"type": "string", "description": "Package name, e.g. lodash or org.apache.logging.log4j:log4j-core"},
               "version": {"type": "string", "description": "Exact version, e.g. 4.17.20"}}
+# 3.129.2: stopped connectors keep their code; every call and the page say why.
+CONNECTOR_STOPPED = {"energy": "This connector has stopped. It gave power exchange prices, and it is not clear that we may pass those on. "
+                               "Your energy supplier's app shows today's and tomorrow's prices. You can remove this connector."}
 CONNECTORS: Dict[str, Dict[str, Any]] = {
     "energy": {
         "name": "eu-power-prices", "title": "European Power Prices",
@@ -18240,6 +18220,11 @@ CONNECTORS: Dict[str, Dict[str, Any]] = {
 def connector_page(slug: str) -> str:
     """Documentation, privacy and support page for one connector (directories ask for all three)."""
     c, e = CONNECTORS[slug], html_escape
+    if slug in CONNECTOR_STOPPED:
+        return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<meta name="robots" content="noindex"><title>' + e(c["title"]) + " connector: stopped</title></head><body><h1>" + e(c["title"])
+                + "</h1><p>" + e(CONNECTOR_STOPPED[slug]) + '</p><h2 id="support">Support</h2><p><a href="mailto:' + e(LEGAL_SUPPORT_EMAIL) + '">'
+                + e(LEGAL_SUPPORT_EMAIL) + "</a></p></body></html>")
     url = (PUBLIC_BASE_URL or "") + "/mcp/" + slug
     li = "".join
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -18270,6 +18255,7 @@ def connector_page(slug: str) -> str:
 def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
     """One JSON-RPC message in, one response out (None for notifications). `connector` = one of CONNECTORS, else /mcp."""
     prof = CONNECTORS[connector] if connector else None
+    gone = CONNECTOR_STOPPED.get(connector or "")
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     mid, method = msg.get("id"), msg.get("method")
@@ -18280,7 +18266,7 @@ def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
             "protocolVersion": MCP_PROTOCOL, "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": prof["name"], "title": prof["title"], "version": VERSION} if prof else
                           {"name": SERVICE_NAME, "version": VERSION},
-            "instructions": prof["instructions"] if prof else "Free teaser tools plus get_data: the full answer of any feed (5 free per client, then a prepaid credit_token or pay per request over x402). Start with paid_data_catalog."}}
+            "instructions": gone or prof["instructions"] if prof else "Free teaser tools plus get_data: the full answer of any feed (5 free per client, then a prepaid credit_token or pay per request over x402). Start with paid_data_catalog."}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
@@ -18289,7 +18275,9 @@ def mcp_handle(msg: Any, connector: Optional[str] = None) -> Optional[Dict]:
              "inputSchema": t.get("schema") or {"type": "object", "properties": {}, "additionalProperties": False},
              "annotations": {"title": t.get("title") or t["name"].replace("_", " ").capitalize(), "readOnlyHint": True,
                              "destructiveHint": False, "openWorldHint": True}}
-            for t in (prof["tools"] if prof else MCP_TOOLS)]}}
+            for t in ([] if gone else prof["tools"] if prof else MCP_TOOLS)]}}
+    if method == "tools/call" and gone:
+        return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": gone}], "isError": True}}
     if method == "tools/call":
         name = (msg.get("params") or {}).get("name")
         tool = next((t for t in prof["tools"] if t["name"] == name), None) if prof else MCP_BY_NAME.get(name)
@@ -18545,7 +18533,7 @@ def llms_txt() -> str:
     lines = [
         "# {}".format(SERVICE_NAME),
         "",
-        "> Pay-per-request data for AI agents: EU and Dutch electricity prices, crypto market and DeFi, "
+        "> Pay-per-request data for AI agents: crypto market and DeFi, "
         "security (CVE and package risk), FX, signed point-in-time records. "
         "Payment: x402 v2, USDC on Base ({}), payTo {}. No API key or account.".format(NETWORK, PAY_TO),
         "",
@@ -18592,13 +18580,8 @@ def llms_txt() -> str:
         "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now " + sold_chain_names() + ", elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
         "dimension: /v1/token-verdict ($0.02). Before providing liquidity: /v1/pool-verdict?pool=ETH-USDC ($0.05)." +
         (" Free short grade: MCP tool check_token_or_pool, or the page {}/check.".format(PUBLIC_BASE_URL) if CHECKER_ENABLED else ""),
-        "- Cheapest hours to run a load in Europe: /v1/eu-energy?zone=NL (hourly slots ahead), /v1/nl-energy-cost.",
         "- One-off data question without picking a feed: /v1/ask?q=... ($0.01).",
         "- Dependency or CVE check in a CI/agent pipeline: /v1/package-risk, /v1/cve-risk.",
-        "- Is mining or a rented GPU job worth it at NL/BE/DE power prices? /v1/opportunity/cross-market "
-        "(GET query or POST JSON; mode=benchmark $0.02, mining or gpu_compute $0.05; break-even EUR/MWh and a "
-        "price sensitivity; wholesale day-ahead is never shown as an all-in tariff; 422 bad input, 503 stale data, "
-        "both unpaid).",
         "",
         "## Endpoints",
         "",
@@ -18612,8 +18595,8 @@ def llms_txt() -> str:
               "- [x402 discovery]({}/.well-known/x402)".format(PUBLIC_BASE_URL),
               "- [Free MCP endpoint, Streamable HTTP]({}/mcp)".format(PUBLIC_BASE_URL) + ": tool get_data returns full answers (5 free per client, then credit_token)",
               "- [A2A agent card]({}/.well-known/agent-card.json)".format(PUBLIC_BASE_URL),
-              "- [Stroomprijs vandaag (free Dutch page, hourly NL prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
-              "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector, day-ahead; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
+              "- [When power is usually cheap in the Netherlands (free Dutch explanation, no prices)]({}/stroomprijs-vandaag)".format(PUBLIC_BASE_URL),
+              "- [Nordic flex signal, free sample (DK1 CO2, wind, NL interconnector; CC BY Energinet)]({}/flex-sample)".format(PUBLIC_BASE_URL),
               "- [Stablecoin Watch: free depeg and MiCA status page]({}/stablecoin-watch)".format(PUBLIC_BASE_URL),
               *(["- [Free token and pool risk check: short grade per token or pool, one shareable page each]({}/check)".format(PUBLIC_BASE_URL)]
                 if CHECKER_ENABLED else []),
@@ -18627,7 +18610,6 @@ def llms_txt() -> str:
                  "- [Installer partners, paid listings labelled 'Aanbevolen partner (betaald)', human-approved]({}/partners)".format(PUBLIC_BASE_URL)]
                 if ENERGY_LIVE else []),
               "- [Install as an agent skill]({}/skill.md)".format(PUBLIC_BASE_URL),
-              "- [Example agent: cheapest time to charge an EV or run appliances (EU/NL, x402, copyable)]({})".format(EXAMPLE_AGENT_URL),
               "- Charging: " + CHARGING_POLICY,
               "- [Agent requests, free: GET/POST {}/requests]({}/requests)".format(PUBLIC_BASE_URL, PUBLIC_BASE_URL),
               "- Feedback and requests (free, 50/day): POST JSON {{\"type\": \"bug|missing_field|new_feed|quality_issue\", \"feed\": \"<feed key>\", \"want\": \"...\", \"why\": \"...\"}} to {}/requests; follow one with GET {}/requests/<id>".format(PUBLIC_BASE_URL, PUBLIC_BASE_URL),
@@ -18640,14 +18622,13 @@ def skill_md() -> str:
     b = PUBLIC_BASE_URL
     return "\n".join([
         "---", "name: agent-data-desk",
-        "description: Pay-per-call data for agents: crypto market regime, DeFi TVL, EU day-ahead power "
-        "prices, CVE and package risk, point-in-time records. Use when a task needs one of these facts now.",
+        "description: Pay-per-call data for agents: crypto market regime, DeFi yields, "
+        "CVE and package risk, point-in-time records. Use when a task needs one of these facts now.",
         "---", "", "# Agent Data Desk", "",
         "Base URL: {}. No account or API key. Each answer has `refresh_after_sec` (when to call again) and `related` feeds.".format(b),
         "", "## Pick a feed", "",
         "- Catalog (free): GET {}/v1/feeds".format(b),
         "- Crypto trading loop: /v1/regime?coin=ETH, /v1/lighter-funding?coin=BTC",
-        "- EU power: /v1/eu-energy?zone=NL (cheapest hours ahead)",
         "- Security: /v1/cve-risk?cve=CVE-2021-44228, /v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20",
         "- Any one fact: /v1/ask?q=fx USD JPY 100", "",
         "## Call it", "",
@@ -19264,7 +19245,7 @@ def subscribe_page() -> str:
         cta = "<p>Subscriptions open soon. Meanwhile every feed answers per call over x402 and with prepaid credit at <a href='/v1/credit'>/v1/credit</a>.</p>"
     return ("<!doctype html><meta charset=utf-8><title>Developer plan: Agent Data Desk</title><meta name=viewport content='width=device-width,initial-scale=1'>"
             "<body style='font-family:system-ui;max-width:42rem;margin:3rem auto;padding:0 1rem'><h1>Developer plan</h1>"
-            "<p>One API key for our energy, exchange-rate and security feeds: Dutch and EU electricity prices, ECB rates, exploited CVEs and package checks. "
+            "<p>One API key for our exchange-rate and security feeds: ECB rates, exploited CVEs and package checks. "
             "Small JSON answers with source, licence and freshness. Pay by card, no wallet needed.</p>" + cta +
             "<h2>How it works</h2><ol><li>Subscribe; the success page shows your key.</li>"
             "<li>Send <code>Authorization: Bearer &lt;key&gt;</code> on any /v1 call.</li>"
@@ -19345,7 +19326,7 @@ def alert_validate(body: Any) -> Tuple[Optional[Dict[str, Any]], str]:
                     preset=str(body.get("preset")))
     feed = FEEDS_BY_PATH.get(str(body.get("feed") or ""))
     if not feed or feed["key"] in ("credit", "pass", "ask"):
-        return None, "feed must be a /v1 data feed path, e.g. /v1/eu-energy"
+        return None, "feed must be a /v1 data feed path, e.g. /v1/regime"
     raw = body.get("params") or {}
     if not isinstance(raw, dict):
         return None, "params must be an object, e.g. {\"zone\": \"NL\"}"
@@ -19516,8 +19497,6 @@ ALERT_PRESETS: Dict[str, Dict[str, Any]] = {
                          "what": "USDC, USDT, DAI, USDe or USDS is more than 1% off its peg on Chainlink."},
     "eth_gas_below": {"feed": "/v1/gas-pulse", "field": "evm.gas_price_gwei", "op": "<", "value": 0.5, "watch": {},
                       "what": "Ethereum gas price drops below value gwei (good moment to batch transactions)."},
-    "nl_power_negative": {"feed": "/v1/nl-today", "field": "energy.now.eur_kwh", "op": "<=", "value": 0, "watch": {},
-                          "what": "Dutch day-ahead power price is at or below value EUR/kWh (default 0 = negative price)."},
 }
 ALERT_WATCH_PATH = os.path.join(DATA_DIR, "alert-watch.json")
 ALERT_WATCH_DAYS = 7
@@ -19617,7 +19596,7 @@ def change_check(query: Dict[str, List[str]], now: Optional[int] = None) -> Tupl
     path = (query.get("feed") or ["/v1/regime"])[0].strip()
     path = path if path.startswith("/") else "/v1/" + path
     if path in OFF_SALE:        # older packages still ask for these; unknown (null) would read as "try again later"
-        return 410, {"feed": path, "stopped": True, "error": "This feed has stopped for good. " + OFF_SALE_NOTE,
+        return 410, {"feed": path, "stopped": True, "error": stop_reason(path)[1],
                      "still_watched": list(CHANGE_FEEDS)}
     if path not in CHANGE_FEEDS:
         return 400, {"error": "feed must be one of " + ", ".join(CHANGE_FEEDS)}
@@ -19887,7 +19866,7 @@ def a2a_agent_card() -> Dict[str, Any]:
               for f in FEEDS]
     return {"protocolVersion": "0.3.0", "name": SERVICE_NAME,
             "supportedInterfaces": [{"url": PUBLIC_BASE_URL or "/", "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"}],
-            "description": "Pay-per-call data for agents: crypto, DeFi, EU energy, security, point-in-time records. "
+            "description": "Pay-per-call data for agents: crypto, DeFi, security, point-in-time records. "
                            "x402 (USDC on Base), no account; 5 free trial answers with X-Trial: 1; prepaid credit at /v1/credit.",
             "url": PUBLIC_BASE_URL or "/", "version": VERSION, "preferredTransport": "HTTP+JSON",
             "provider": {"organization": "Agent Data Desk", "url": PUBLIC_BASE_URL or "/"},
@@ -20339,8 +20318,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = None
             spec, err = alert_validate(body)
             if err:
-                self._send_json(400, {"error": err, "example": {"feed": "/v1/eu-energy", "params": {"zone": "NL"},
-                                      "field": "zones.NL.now_eur_kwh", "op": "<", "value": 0.05, "cooldown_min": 180}})
+                self._send_json(400, {"error": err, "example": {"feed": "/v1/gas-pulse", "params": {},
+                                      "field": "evm.gas_price_gwei", "op": "<", "value": 0.5, "cooldown_min": 180}})
                 return
             code, out = alert_create(tok, spec)
             self._send_json(code, out)
@@ -20708,11 +20687,8 @@ class Handler(BaseHTTPRequestHandler):
                        {"Cache-Control": "public, max-age=3600"})
             return
         if path == "/stroomprijs-vandaag":
-            try:
-                self._send(200, with_affiliates(stroomprijs_page(), "stroomprijs", "nl").encode("utf-8"), "text/html; charset=utf-8",
-                           {"Cache-Control": "public, max-age=900"})
-            except Exception as exc:  # noqa: BLE001
-                self._send_json(502, {"error": "prices unavailable right now: " + str(exc)[:120]})
+            self._send(200, with_affiliates(stroomprijs_page(), "stroomprijs", "nl").encode("utf-8"), "text/html; charset=utf-8",
+                       {"Cache-Control": "public, max-age=3600"})
             return
         if path in ENERGY_PAGES or path in ("/partners", "/partners/pending", "/v1/battery-report", "/v1/partner-apply"):
             if not ENERGY_LIVE:   # 3.43.0: dark until the person's go-live OK
@@ -20754,11 +20730,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, ("User-agent: *\nAllow: /\n" + ("Sitemap: " + pages_base() + "/check/sitemap.xml\n" if CHECKER_ENABLED else "")).encode(), "text/plain")
             return
         if path == "/free/nl-energy-cost-summary":
-            try:
-                data, _ = _cached("nl_energy_cost_summary", 900, build_nl_energy_cost_summary)
-                self._send_json(200, data, {"Cache-Control": "public, max-age=900"})
-            except Exception as exc:
-                self._send_json(502, {"error": str(exc)[:200]})
+            self._send_json(410, {"error": "This free summary has stopped: it is not clear that we may pass on the power exchange prices behind it."})
             return
         if path == "/v1/source-health":
             try:
@@ -21192,9 +21164,6 @@ RELATED_ROUTES: Dict[str, List[Any]] = {
     "/v1/regime": [("/v1/lighter-markets", "momentum and breadth behind the label"), ("/v1/lighter-funding", "funding on Lighter and Hyperliquid")],
     "/v1/yields": [("/v1/stablecoins", "stablecoin supply and depegs")],
     "/v1/stablecoins": [("/v1/regime", "decision label with evidence")],
-    "/v1/eu-energy": [("/v1/opportunity/cross-market", "mining or GPU break-even at this power price"), ("/v1/nl-energy-cost", "cheapest hours for a load")],
-    "/v1/nl-energy": [("/v1/nl-energy-cost", "cheapest hours for a load"), ("/v1/opportunity/cross-market", "mining or GPU break-even at this power price")],
-    "/v1/opportunity/cross-market": [("/v1/eu-energy", "day-ahead power prices by zone"), ("/v1/regime", "crypto market regime")],
     "/v1/event-risk": [("/v1/regime", "decision label with evidence")],
 }
 

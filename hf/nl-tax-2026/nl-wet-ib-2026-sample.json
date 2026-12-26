@@ -1,0 +1,324 @@
+{
+ "meta": {
+  "dataset": "NL Income Tax Parameter Table 2026 (Wet IB 2001)",
+  "law": "Wet inkomstenbelasting 2001 (BWBR0011353)",
+  "law_version": "2026-02-21",
+  "tax_year": 2026,
+  "source": "https://wetten.overheid.nl/BWBR0011353",
+  "language": "nl",
+  "produced_by": "Agent Data Desk",
+  "parameter_count": 129,
+  "table_count": 10,
+  "licence_note": "Dutch legislation is open data (wetten.overheid.nl). Keep this attribution: Source: wetten.overheid.nl.",
+  "disclaimer": "Informational only, not tax advice. Check the current law and the Belastingdienst for decisions.",
+  "sample": "Free sample: the first 40 of 129 parameters and the bracket tables of articles 2.10 and 2.12 (of 10 tables)."
+ },
+ "parameters": [
+  {
+   "article": "2.10",
+   "parameter": "bovengrens tweede schijf belastbaar inkomen uit werk en woning (grens tot de derde schijf)",
+   "value": "€ 78.426",
+   "condition": ""
+  },
+  {
+   "article": "2.10",
+   "parameter": "extra belastingtarief bij grondslagverminderende posten",
+   "value": "11,94%",
+   "condition": "bij aftrek ondernemersaftrek, MKB-winstvrijstelling, etc."
+  },
+  {
+   "article": "2.10a",
+   "parameter": "maximum heffing bij grondslagverminderende posten",
+   "value": "11,94%",
+   "condition": "van de in aftrek gebrachte bedragen"
+  },
+  {
+   "article": "2.12",
+   "parameter": "tarief tweede schijf belastbaar inkomen aanmerkelijk belang",
+   "value": "31%",
+   "condition": "voor het gedeelte van het belastbaar inkomen boven € 68.843"
+  },
+  {
+   "article": "3.15",
+   "parameter": "maximum niet-aftrekbare algemene kosten",
+   "value": "€ 5.700",
+   "condition": ""
+  },
+  {
+   "article": "3.16",
+   "parameter": "grensbedrag reizen en verblijf cursussen/opleidingen",
+   "value": "€ 1500",
+   "condition": "voor cursussen, opleidingen, congressen, seminars, symposia, excursies en studiereizen"
+  },
+  {
+   "article": "3.16",
+   "parameter": "grensbedrag vergoeding arbeid door partner",
+   "value": "€ 5000",
+   "condition": "voor aftrekbaarheid van vergoeding van arbeid door de partner"
+  },
+  {
+   "article": "3.17",
+   "parameter": "verhuiskosten inboedelvervoer toevoeging",
+   "value": "€ 7750",
+   "condition": "bij verhuizing naar een andere woonruimte"
+  },
+  {
+   "article": "3.19",
+   "parameter": "bijtelling vast bedrag boven €1.350.000",
+   "value": "€14.850",
+   "condition": "voor woningwaarde boven €1.350.000 (vast toevoegsel)"
+  },
+  {
+   "article": "3.20",
+   "parameter": "bijtelling percentage auto ≤ 16 jaar oud",
+   "value": "22%",
+   "condition": "auto niet meer dan 16 jaar geleden voor het eerst in gebruik genomen"
+  },
+  {
+   "article": "3.20",
+   "parameter": "bijtelling percentage auto > 16 jaar oud",
+   "value": "35%",
+   "condition": "auto meer dan 16 jaar geleden voor het eerst in gebruik genomen"
+  },
+  {
+   "article": "3.20",
+   "parameter": "maximale verlaging bijtelling CO₂-vrij auto",
+   "value": "€ 1.200",
+   "condition": "tenzij auto waterstofaangedreven of voorzien van geïntegreerde zonnepanelen met specifieke"
+  },
+  {
+   "article": "3.20a",
+   "parameter": "bijtellingstarief fiets privégebruik",
+   "value": "7%",
+   "condition": "voor alle fietsen die ook voor privédoeleinden ter beschikking staan"
+  },
+  {
+   "article": "3.22",
+   "parameter": "maximum percentage niet-EU/EER-schepen in tijd- of reischarter",
+   "value": "75%",
+   "condition": "voor belastingplichtigen die schepen in tijd- of reischarter houden"
+  },
+  {
+   "article": "3.23",
+   "parameter": "forfaitair bedrag per dag per 1000 nettoton (tot 1000)",
+   "value": "€ 9,08",
+   "condition": ""
+  },
+  {
+   "article": "3.23",
+   "parameter": "forfaitair bedrag per dag per 1000 nettoton (1000-10000)",
+   "value": "€ 6,81",
+   "condition": ""
+  },
+  {
+   "article": "3.23",
+   "parameter": "forfaitair bedrag per dag per 1000 nettoton (25000-50000)",
+   "value": "€ 2,27",
+   "condition": ""
+  },
+  {
+   "article": "3.23",
+   "parameter": "forfaitair bedrag per dag per 1000 nettoton (>50000)",
+   "value": "€ 0,50",
+   "condition": ""
+  },
+  {
+   "article": "3.23",
+   "parameter": "extra forfaitair bedrag per dag per 1000 nettoton (>50000)",
+   "value": "€ 1,77",
+   "condition": "niet van toepassing op schepen die na 31-12-2008 voor het eerst een vlag voeren of die 5 j"
+  },
+  {
+   "article": "3.23",
+   "parameter": "korting winst bij exploitatie als bedoeld in art. 3.22, vijfde lid, onderdeel d",
+   "value": "75%",
+   "condition": ""
+  },
+  {
+   "article": "3.41",
+   "parameter": "kleinschaligheidsinvesteringsaftrek drempel 2",
+   "value": "€ 71.683",
+   "condition": "start tariefvermindering"
+  },
+  {
+   "article": "3.41",
+   "parameter": "kleinschaligheidsinvesteringsaftrek drempel 3",
+   "value": "€ 132.746",
+   "condition": "start vermindering maximum"
+  },
+  {
+   "article": "3.41",
+   "parameter": "kleinschaligheidsinvesteringsaftrek verminderingstarief",
+   "value": "7,56%",
+   "condition": "investering > € 132.746"
+  },
+  {
+   "article": "3.42",
+   "parameter": "maximum totale energie-investering per belastingplichtige per jaar",
+   "value": "€ 153.000.000",
+   "condition": ""
+  },
+  {
+   "article": "3.45",
+   "parameter": "kleinschaligheidsinvesteringsaftrek minimumbedrag",
+   "value": "€ 450",
+   "condition": "voor kleinschaligheidsinvesteringsaftrek"
+  },
+  {
+   "article": "3.47",
+   "parameter": "drempelbedrag desinvesteringsbijtelling",
+   "value": "€ 2.900",
+   "condition": ""
+  },
+  {
+   "article": "3.58",
+   "parameter": "waardevermindering woning ondernemingsvermogen",
+   "value": "60%",
+   "condition": "woning gaat behoren tot ondernemingsvermogen van huishoudenslid bij overlijden"
+  },
+  {
+   "article": "3.76",
+   "parameter": "basis zelfstandigenaftrek (onder 67 jaar)",
+   "value": "€ 1.200",
+   "condition": "ondernemer onder pensioengerechtigde leeftijd"
+  },
+  {
+   "article": "3.76",
+   "parameter": "verhoging zelfstandigenaftrek voor starters",
+   "value": "€ 2123",
+   "condition": "ondernemer was in 5 voorafgaande jaren niet actief en kreeg max. 2x aftrek"
+  },
+  {
+   "article": "3.77",
+   "parameter": "basisaftrek S&O-werk",
+   "value": "€ 15.979",
+   "condition": "voor ondernemers die ≥ 500 uur S&O-werk verrichten"
+  },
+  {
+   "article": "3.77",
+   "parameter": "extra aftrek voor starters (2 jaar)",
+   "value": "€ 7.996",
+   "condition": "ondernemers die in voorafgaande 5 jaar niet actief waren en ≤ 2 S&O-verklaringen ontvingen"
+  },
+  {
+   "article": "3.78a",
+   "parameter": "startersaftrek arbeidsongeschiktheid (één jaar eerdere toepassing)",
+   "value": "€ 8000",
+   "condition": "indien in één van de vijf voorafgaande jaren aftrek is toegepast"
+  },
+  {
+   "article": "3.78a",
+   "parameter": "startersaftrek arbeidsongeschiktheid (twee jaar eerdere toepassing)",
+   "value": "€ 4000",
+   "condition": "indien in twee van de vijf voorafgaande jaren aftrek is toegepast"
+  },
+  {
+   "article": "3.79a",
+   "parameter": "MKB-winstvrijstelling percentage",
+   "value": "12,7%",
+   "condition": ""
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 10-15 km (4 dagen/week)",
+   "value": "€ 574",
+   "condition": "reisafstand per openbaar vervoer tussen 10 en 15 km, 4 dagen/week"
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 15-20 km (4 dagen/week)",
+   "value": "€ 762",
+   "condition": "reisafstand per openbaar vervoer tussen 15 en 20 km, 4 dagen/week"
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 20-30 km (4 dagen/week)",
+   "value": "€ 1.268",
+   "condition": "reisafstand per openbaar vervoer tussen 20 en 30 km, 4 dagen/week"
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 30-40 km (4 dagen/week)",
+   "value": "€ 1.572",
+   "condition": "reisafstand per openbaar vervoer tussen 30 en 40 km, 4 dagen/week"
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 40-50 km (4 dagen/week)",
+   "value": "€ 2.047",
+   "condition": "reisafstand per openbaar vervoer tussen 40 en 50 km, 4 dagen/week"
+  },
+  {
+   "article": "3.87",
+   "parameter": "reisaftrek 50-60 km (4 dagen/week)",
+   "value": "€ 2.279",
+   "condition": "reisafstand per openbaar vervoer tussen 50 en 60 km, 4 dagen/week"
+  }
+ ],
+ "tables": [
+  {
+   "article": "2.10",
+   "title": "Tarief belastbaar inkomen uit werk en woning",
+   "rows": [
+    [
+     "Bij een belastbaar inkomen uit werk en woning van meer dan",
+     "maar niet meer dan",
+     "bedraagt de belasting het in kolom III vermelde bedrag, vermeerderd met het bedrag dat wordt berekend door het in kolom IV vermelde percentage te nemen van het gedeelte van het belastbare inkomen uit werk en woning dat"
+    ],
+    [
+     "I",
+     "II",
+     "III",
+     "IV"
+    ],
+    [
+     "-",
+     "€ 38.883",
+     "–",
+     "8,10%"
+    ],
+    [
+     "€ 38.883",
+     "€ 78.426",
+     "€ 3.149",
+     "37,56%"
+    ],
+    [
+     "€ 78.426",
+     "–",
+     "€ 18.001",
+     "49,50%"
+    ]
+   ]
+  },
+  {
+   "article": "2.12",
+   "title": "Tarief belastbaar inkomen uit aanmerkelijk belang",
+   "rows": [
+    [
+     "Bij een belastbaar inkomen uit aanmerkelijk belang van meer dan",
+     "maar niet meer dan",
+     "bedraagt de belasting het in kolom III vermelde bedrag, vermeerderd met het bedrag dat wordt berekend door het in kolom IV vermelde percentage te nemen van het gedeelte van het belastbare inkomen uit aanmerkelijk"
+    ],
+    [
+     "I",
+     "II",
+     "III",
+     "IV"
+    ],
+    [
+     "–",
+     "€ 68.843",
+     "–",
+     "24,5%"
+    ],
+    [
+     "€ 68.843",
+     "–",
+     "€ 16.866",
+     "31%"
+    ]
+   ]
+  }
+ ]
+}

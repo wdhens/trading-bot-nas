@@ -457,7 +457,8 @@ class OwnDiscoverabilityTests(unittest.TestCase):
         self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/lighter-funding"])["serviceName"], "Funding Rates Compared")
         self.assertIn("our_numbers", m.build_discoverability())
         self.assertIn("Base URL:", m.llms_txt())
-        self.assertIn("electricity", m.llms_txt().split("\n")[2])
+        self.assertIn("security", m.llms_txt().split("\n")[2])
+        self.assertNotIn("electricity", m.llms_txt().split("\n")[2])
 
 
 class YieldsParamTests(unittest.TestCase):
@@ -1848,7 +1849,7 @@ class CrossMarketTests(unittest.TestCase):
     def test_engine_loaded_and_example(self):
         self.assertTrue(m.xm_mods())
         self.assertEqual(m.XM_FEED["example"]["feed"], "cross_market_opportunity")
-        self.assertIn("/v1/opportunity/cross-market", m.FEEDS_BY_PATH)
+        self.assertNotIn("/v1/opportunity/cross-market", m.FEEDS_BY_PATH)     # kept, but off sale: its power prices belong to the exchanges
         self.assertLessEqual(len(m.XM_FEED["description"]), 500)
 
     def test_validate_errors(self):
@@ -2510,22 +2511,10 @@ class PaymentHeaderSizeTests(unittest.TestCase):
 
 
 class StroomprijsPageTests(unittest.TestCase):
-    def test_page_renders_from_cached_feed(self):
-        import time as _t
-        now = int(_t.time()) // 3600 * 3600
-        rows = [{"readingDate": _t.strftime("%Y-%m-%dT%H:00:00Z", _t.gmtime(now + i * 3600)), "price": 0.1 + i / 100}
-                for i in range(-3, 20)]
-        data = m.nl_energy_summary(rows, None, now + 60)
-        orig = m._cached
-        m._cached = lambda key, ttl, builder: (data, {"age_sec": 0})
-        try:
-            page = m.stroomprijs_page()
-        finally:
-            m._cached = orig
-        self.assertIn("<h1>Stroomprijs vandaag</h1>", page)
-        self.assertIn("X-Trial: 1", page)
-        self.assertIn("CC BY 4.0", page)
-        self.assertIn("/v1/nl-energy", page)
+    def test_page_has_no_paid_links(self):
+        page = m.stroomprijs_page()
+        self.assertIn("<h1>Wanneer is stroom goedkoop?</h1>", page)
+        self.assertNotIn("/v1/", page)            # the paid feeds behind it are off sale
         self.assertIn("/stroomprijs-vandaag", m.llms_txt())
 
     def test_402_trial_hint_only_where_trial_exists(self):

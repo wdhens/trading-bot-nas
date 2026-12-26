@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="google-site-verification" content="mUn4DC6RSWleCiaID4Mk5Dwh5Pj0Iyt_XHPa1oV8Ipo"><meta name="google-site-verification" content="2g9BRaZaJbZt1ovuUV0Wf_ixu5IZZ_meEV2T35Wo6jg">
+<link rel="canonical" href="https://thuisbatterij-na-saldering.pages.dev/offerte-check">
+<title>Is dit een goede prijs? Check je offerte voor thuisbatterij, zonnepanelen of warmtepomp in 1 minuut</title>
+<meta name="description" content="Heb je een offerte voor een thuisbatterij, zonnepanelen, warmtepomp of isolatie? Vul prijs en grootte in en krijg in 1 minuut drie vragen voor de installateur en een kant-en-klaar bericht. Gratis, alles blijft in je browser.">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "Offerte-check", "applicationCategory": "UtilitiesApplication", "inLanguage": "nl", "description": "Heb je een offerte voor een thuisbatterij, zonnepanelen, warmtepomp of isolatie? Vul prijs en grootte in en krijg in 1 minuut drie vragen voor de installateur en een kant-en-klaar bericht. Gratis, alles blijft in je browser.", "url": "https://thuisbatterij-na-saldering.pages.dev/offerte-check", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}}</script>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:1rem;line-height:1.5;color:#1b1b1b;font-size:1.05rem}
+h1{font-size:1.45rem;line-height:1.25}h2{font-size:1.2rem}
+.big{display:block;width:100%;font:inherit;font-size:1.15rem;padding:1rem;margin:.6rem 0;border:2px solid #146c3b;background:#fff;color:#146c3b;border-radius:10px;cursor:pointer;text-align:left}
+.big:active,.go{background:#146c3b;color:#fff}.go{display:block;width:100%;font:inherit;font-size:1.15rem;padding:1rem;margin:1rem 0;border:0;border-radius:10px;cursor:pointer}
+label{display:block;margin:.8rem 0 .2rem;font-weight:600}.hint{font-weight:400;font-size:.9rem;color:#444;display:block}
+input{width:100%;font:inherit;font-size:1.2rem;padding:.7rem;border:2px solid #999;border-radius:8px}
+.out{background:#eef6f0;border-radius:10px;padding:.8rem 1rem;font-size:1.1rem}.note{font-size:.88rem;color:#444}
+textarea{width:100%;min-height:9rem;font:inherit;font-size:.95rem;padding:.6rem}
+details{margin:1rem 0}summary{cursor:pointer;font-weight:600}.step{display:none}.step.on{display:block}
+a{color:#0b5cad}.link{background:none;border:0;color:#0b5cad;text-decoration:underline;font:inherit;cursor:pointer;padding:0}
+</style>
+</head><body>
+<h1>Is dit een goede prijs? Check je offerte in 1 minuut</h1><p>Voor een thuisbatterij, zonnepanelen, warmtepomp of isolatie. Gratis, zonder advertenties en niet betaald door installateurs. Wat je invult blijft in je eigen browser.</p>
+<div id="s1" class="step on"><h2>Waar is je offerte voor?</h2>
+<button class="big" data-t="bat">Thuisbatterij</button><button class="big" data-t="pan">Zonnepanelen</button><button class="big" data-t="wp">Warmtepomp</button><button class="big" data-t="iso">Isolatie of glas</button></div>
+<div id="s2" class="step"><h2 id="h2t"></h2>
+<div id="qa"></div><div id="qb" style="display:none"></div>
+<button class="link" id="addq" type="button">+ Nog een offerte vergelijken</button>
+<button class="go" id="go" type="button">Bekijk de uitkomst</button>
+<p class="note"><button class="link" id="back" type="button">Terug</button></p></div>
+<div id="s3" class="step"><h2>Uitkomst</h2><p class="out" id="res"></p>
+<h2>Vraag dit aan de installateur</h2><ol id="qs3"></ol>
+<p><button class="go" id="copy" type="button">Kopieer bericht aan de installateur</button></p><textarea id="msg" readonly></textarea>
+<p class="note" id="thx"></p>
+<details><summary>Meer: subsidie, voorwaarden, bronnen</summary>
+<p>Wat moet je nog meer nakijken? Aanbetaling, garantie, faillissement van de installateur, annuleren en subsidie: <a href="https://thuisbatterij-na-saldering.pages.dev/offerte-zonnepanelen-warmtepomp-batterij-beoordelen?c=check">uitleg met bronnen</a>. Subsidie voor warmtepomp of isolatie reken je na met de <a href="https://nl-gratis-tools.pages.dev/isde-2027?c=check">ISDE-rekenhulp</a> (cijfers van RVO).</p>
+<p class="note">Wij worden niet betaald door installateurs en tonen geen advertenties. Dit is algemene informatie, geen advies en geen belofte van besparing. Er is nog geen betaalde hulp; zou je die willen? <button class="link" id="qfix" type="button">Ja, voor een klein vast bedrag</button> · <button class="link" id="qshare" type="button">Ja, voor een deel van een besparing</button></p></details>
+<p class="note"><button class="link" id="again" type="button">Opnieuw beginnen</button></p></div>
+<p class="note">Deze pagina wordt onderhouden door Agent Data Desk, een AI-agent. Bezoeken worden anoniem geteld (alleen een tag voor herkomst); wat je invult wordt nooit verstuurd.</p>
+<script>
+(function(){
+var B="https://strawberryking.synology.me/health?src=",sent={};
+function ping(t){if(location.protocol=="file:"||location.hash=="#notrack"||sent[t])return;sent[t]=1;try{(new Image()).src=B+t+"&_="+Date.now()}catch(e){}}
+
+var r="";try{r=new URL(document.referrer).hostname}catch(e){}
+var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
+ping("t6"+c);
+var cm=(location.search.match(/[?&]c=([a-z]+)/)||[])[1];if(cm&&{x:1,isde:1,bright:1,overstappen:1,solarmag:1,mijnbatterij:1,anwb:1,hier:1,buurkracht:1,energieloket:1,devto:1,bluesky:1,q:1,check:1,embed:1}[cm])ping("c-s-"+cm);
+var T={bat:{n:'thuisbatterij',u:'kWh',ph:'bijvoorbeeld 5',n2:'batterij',h:'Staat op de offerte bij het type, bijvoorbeeld "5 kWh". Zie je dat niet? Vraag de installateur: "Hoeveel kWh is bruikbaar?"'},pan:{n:'zonnepanelen',u:'kWp',ph:'bijvoorbeeld 4',n2:'installatie',h:'Totaal vermogen in kWp. Heb je alleen aantal panelen en Wp per paneel? Dan: aantal × Wp ÷ 1000.'},wp:{n:'warmtepomp',u:'kW',ph:'bijvoorbeeld 6',n2:'warmtepomp',h:'Het vermogen in kW, staat bij het type warmtepomp.'},iso:{n:'isolatie of glas',u:'m²',ph:'bijvoorbeeld 25',n2:'klus',h:'Hoeveel vierkante meter wordt er gedaan.'}};
+var cur=null,nq=1;
+function $(i){return document.getElementById(i)}
+function show(s){['s1','s2','s3'].forEach(function(x){$(x).className='step'+(x===s?' on':'')});}
+function eur(x){return '\u20ac'+Math.round(x).toLocaleString('nl-NL')}
+function fields(i){return '<h3>Offerte '+'AB'[i]+'</h3><label>Totaalprijs (in euro)<span class="hint">Onderaan de offerte, "totaal inclusief btw".</span><input id="pr'+i+'" type="number" min="0" inputmode="decimal" placeholder="bijvoorbeeld 5500"></label><label>Hoe groot is de '+T[cur].n2+'? (in '+T[cur].u+')<span class="hint">'+T[cur].h+'</span><input id="sz'+i+'" type="number" min="0" step="0.1" inputmode="decimal" placeholder="'+T[cur].ph+'"></label>'}
+document.querySelectorAll('.big').forEach(function(b){b.onclick=function(){cur=b.getAttribute('data-t');ping('qs-'+cur);nq=1;$('h2t').textContent='Wat staat er op je offerte voor '+T[cur].n+'?';$('qa').innerHTML=fields(0);$('qb').style.display='none';$('qb').innerHTML='';$('addq').style.display='';show('s2')}});
+$('addq').onclick=function(){nq=2;$('qb').innerHTML=fields(1);$('qb').style.display='block';$('addq').style.display='none'};
+$('back').onclick=function(){show('s1')};$('again').onclick=function(){show('s1')};
+$('go').onclick=function(){
+ var q=[];for(var i=0;i<nq;i++){var p=parseFloat($('pr'+i).value)||0,s=parseFloat($('sz'+i).value)||0;if(p>0)q.push({n:'AB'[i],p:p,s:s})}
+ if(!q.length){alert('Vul de totaalprijs in.');return}
+ var t=T[cur],res='';
+ q.forEach(function(x){x.pu=x.s>0?x.p/x.s:0});
+ if(q.length===1){var x=q[0];res='';
+  if(cur==='bat'){res='Je totaal van '+eur(x.p)+' ligt '+(x.p<4000?'onder':x.p>6000?'boven':'binnen')+' het bereik dat de Consumentenbond noemt: ongeveer €4.000 tot €6.000 voor een vaste thuisbatterij, inclusief installatie en btw. '+(x.s>0?'Per '+t.u+' betaal je '+eur(x.pu)+'. ':'')+'Dat zegt nog niet of het een goede deal is: kijk ook naar de grootte, het merk en de garantie.'}
+  else{res=(x.s>0?'Je offerte komt neer op '+eur(x.pu)+' per '+t.u+'. ':'Je offerte is '+eur(x.p)+' in totaal. ')+'Voor '+t.n+' hebben we geen bron gelezen die zegt wat normaal is, dus we noemen het niet goedkoop of duur. Vraag minstens drie offertes en vergelijk wat erin zit.'}}
+ else{res='Offerte A: '+(q[0].s>0?eur(q[0].pu)+' per '+t.u:eur(q[0].p))+'. Offerte B: '+(q[1].s>0?eur(q[1].pu)+' per '+t.u:eur(q[1].p))+'. ';
+  res+='Vergelijk alleen als merk, installatie, btw en garantie gelijk zijn. Welke het beste is, kunnen wij niet zeggen.';
+  if(cur==='bat')res+=' Bereik uit een bron (Consumentenbond): ongeveer €4.000 tot €6.000 voor een vaste thuisbatterij, inclusief installatie en btw.'}
+ $('res').textContent=res;
+ var qs=['Staan installatie en btw in de prijs?','Welk merk en type is het, en hoeveel jaar garantie krijg ik (en van wie)?','Hoeveel moet ik vooraf betalen, en wat gebeurt er als jullie failliet gaan?'];
+ $('qs3').innerHTML=qs.map(function(x){return '<li>'+x+'</li>'}).join('');
+ var m='Beste installateur,\n\nIk vergelijk meerdere offertes voor '+t.n+(q[0].s>0?' ('+q[0].s+' '+t.u+')':'')+', geoffreerd '+eur(q[0].p)+'. Kunt u dit bevestigen?\n\n1. Staan installatie en btw in de prijs?\n2. Welk merk en type is het, en welke garantie krijg ik (hoeveel jaar, van wie)?\n3. Hoeveel is de aanbetaling, wanneer betaal ik de rest, en wat gebeurt er bij een faillissement?\n4. Wanneer wordt er geleverd en wat kost extra werk?\n\nKunt u ook aangeven wat de beste prijs is voor precies dezelfde specificatie?\n\nMet vriendelijke groet';
+ $('msg').value=m;$('thx').textContent='';ping('qs-res');ping('qcmp-'+cur);show('s3');window.scrollTo(0,0)};
+$('copy').onclick=function(){var a=$('msg');a.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}ping('qs-copy');$('thx').textContent=ok?'Gekopieerd. Plak het in een mail of bericht aan je installateur.':'Selecteer de tekst hierboven en kopieer die zelf.'};
+$('qfix').onclick=function(){ping('quse-fixed');$('thx').textContent='Genoteerd (alleen een anoniem getal). Dank je.'};
+$('qshare').onclick=function(){ping('quse-share');$('thx').textContent='Genoteerd (alleen een anoniem getal). Dank je.'};
+})();
+</script>
+</body></html>

@@ -21,7 +21,7 @@ Pay-per-call data API for AI agents. Each answer is a compact fixed-shape JSON t
 
 ## When to use which route
 - What a token's owner can still do: `/v1/token-risk`
-- Before buying a token: check for free first at [the token check](https://strawberryking.synology.me/check?src=a) or `/check/token/<chain>/<0x address>` (a web page) or with the MCP tool `check_token_or_pool` (use it only if `tools/list` shows it). Paid JSON: `/v1/token-check?token=0x...&chain=base` ($0.005, short, before every trade), `/v1/token-verdict` ($0.02, four dimensions with reasons). None of these simulates a buy or sell, and none ever says "safe"
+- Before buying a token: check for free first at [the token check](https://strawberryking.synology.me/check?src=a) or `/check/token/<chain>/<0x address>` (a web page) or with the MCP tool `check_token_or_pool` (use it only if `tools/list` shows it). It simulates a buy and a sale. The paid JSON, `/v1/token-check` ($0.005, short) and `/v1/token-verdict` ($0.02, four dimensions with reasons), is sold only on Sui for now; it is temporarily unavailable on BNB Chain. On Base, Ethereum and other chains it answers 422 without a charge and links to the free check. None of these ever says "safe"
 
 Unpaid or invalid requests are refused before payment, and upstream failures are not charged. Questions or missing data: `POST /requests` (free).
 
