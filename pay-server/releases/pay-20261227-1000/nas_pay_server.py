@@ -16122,10 +16122,11 @@ _QUOTES: Dict[str, int] = {}
 SELF_WALLETS = {w.strip().lower() for w in os.getenv("PAY_SELF_WALLETS", "").split(",") if w.strip()} | {PAY_TO.lower()}
 # 3.101.0: short forms (as shown in /v1/stats) that must never count as demand.
 OWN_AGENT_SHORT = {"0xef15...266b"}   # our own test-buy wallet (agent-wallet/)
-# Catalogue testers: public payment history on x402scan shows each paid 180+ different sellers (checked 2026-12-22;
+# Catalogue testers: each paid 180+ different sellers (looked up once by hand on x402scan, 2026-12-22;
 # 0x171d...0fca by its client name and sweep pattern).
 TESTER_SHORT = {"0xeda6...d776", "0x171d...0fca", "0x20bb...ba1e", "0xa1d1...1978", "0xfd42...e82e", "0x6c57...40f3",
-                # 3.116.0: full addresses read from the chain, each paid 45 to 2,143 different sellers (x402scan, 2026-12-22)
+                # 3.116.0: full addresses read from the chain, each paid 45 to 2,143 different sellers (looked up 2026-12-22)
+                # New wallets: count the sellers on the blockchain itself. x402scan's terms forbid collecting its pages.
                 "0xc9c7...1670", "0x7722...5e4a", "0x3ed9...430e", "0x5b7a...7a3f", "0x6585...f704", "0x54e1...f4e0", "0xf2c9...0f4b"}
 REGULAR_DAYS, REGULAR_WINDOW = 3, 30   # a regular buyer paid on 3+ different days in the last 30 days
 
