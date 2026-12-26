@@ -17757,7 +17757,8 @@ _FREE_HITS: Dict[str, int] = {}
 
 # 3.100.1: channel source tags. A link like /check?src=x counts one visit for source "x" on route "/check" in
 # /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most SRC_TAG_CAP
-# tags (the tags of our own pages, _PAGE_TAG_RE, are always kept) and 40 routes per tag (extra ones are dropped, never an error). No IP or user data is stored. Tags in use:
+# tags, 40 routes per tag and SRC_ROW_CAP rows in all; extra ones are dropped, never an error. A visit that our own small pages report
+# (/health with one of their tags, _PAGE_TAG_RE or _TRY_TAG_RE) is always counted. No IP or user data is stored. Tags in use:
 # ops/LINKS.json in the project files (x, news, hf, ha, gh, dev, forum, dir, skill, plugin).
 _SRC_HITS: Dict[str, Dict[str, list]] = {}
 _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
@@ -17766,7 +17767,8 @@ _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 # The small Dutch pages (hf/space-nl) send t2o (page 2, visitor from a: an AI answer, s: a search engine, o: other) and v3 (a vote for idea 3).
 _OWN_TAG_WORDS = ("a b c d e v x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
 _OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$|^t[0-9]{1,2}[asorw]$")   # r and w: "used" and "want this" on the box 3 page
-SRC_TAG_CAP = 200
+SRC_TAG_CAP, SRC_ROW_CAP = 200, 2000
+_TRY_TAG_RE = re.compile(r"^t[0-9]{1,2}[asorw]$|^v[0-9]{1,2}$|^e[12]$")
 # 3.129.3: the battery and quote-check pages (hf/space-battery-nl) and the ISDE page send c-<site>, c-s-<site>, c-q-<site> (the site that linked
 # to us) and q... (a step in the quote check). Only these names: a free form would show text of strangers. A new site: add it here or in OWN_SITES.
 _OWN_SITES = ("x isde bright overstappen solarmag mijnbatterij anwb hier buurkracht energieloket devto bluesky q check embed ha homey radar tweakers "
@@ -17812,12 +17814,11 @@ def count_src(raw_path: str, user_agent) -> None:
         route = src_route(urllib.parse.urlparse(raw_path).path)
         bot = client_family(user_agent).startswith("bot:")
         with _STATS_LOCK:
-            if src not in _SRC_HITS and len(_SRC_HITS) >= SRC_TAG_CAP and not _PAGE_TAG_RE.match(src):
+            rows = _SRC_HITS.get(src, {})
+            if route not in rows and not (route == "/health" and (_PAGE_TAG_RE.match(src) or _TRY_TAG_RE.match(src))) and (
+                    len(rows) >= 40 or (not rows and len(_SRC_HITS) >= SRC_TAG_CAP) or sum(len(v) for v in _SRC_HITS.values()) >= SRC_ROW_CAP):
                 return
-            rows = _SRC_HITS.setdefault(src, {})
-            if route not in rows and len(rows) >= 40:
-                return
-            rows.setdefault(route, [0, 0])[1 if bot else 0] += 1
+            _SRC_HITS.setdefault(src, rows).setdefault(route, [0, 0])[1 if bot else 0] += 1
     except Exception:  # noqa: BLE001 - tags must never break a request
         return
 _DOC_READS: Dict[str, Dict[str, int]] = {}   # 3.40.0: reads of discovery docs by client kind (in memory)

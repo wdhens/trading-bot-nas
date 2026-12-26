@@ -248,7 +248,16 @@ class Attribution(unittest.TestCase):
             m.count_src("/v1/eu-energy?src=x-1", "Mozilla/5.0")
             self.assertEqual(m._SRC_HITS["c-s-anwb"], {"/health": [1, 0]})
             self.assertEqual(set(m._SRC_HITS["x-1"]), {"other-page", "/v1/fx", "/check", "/", "/v1/eu-energy"})
-            self.assertLess(len(json.dumps(m._SRC_HITS)), 20000)
+            for f in m.FEEDS:                                    # the worst case: real pages for every tag
+                for tag in list(m._SRC_HITS):
+                    m.count_src(f["path"] + "?src=" + tag, "Mozilla/5.0")
+            self.assertEqual(sum(len(v) for v in m._SRC_HITS.values()), m.SRC_ROW_CAP)
+            for tag in ("t2o", "v3", "t15w", "e2", "c-q-ha", "qs-res"):
+                m.count_src("/health?src=" + tag, "Mozilla/5.0")
+                self.assertEqual(m._SRC_HITS[tag], {"/health": [1, 0]})
+            m.count_src("/check?src=t9o", "Mozilla/5.0")
+            self.assertNotIn("t9o", m._SRC_HITS)
+            self.assertLess(len(json.dumps(m._SRC_HITS)), 100000)
 
     def test_text_of_strangers_is_never_shown_as_a_tag(self):
         with mock.patch.dict(m._SRC_HITS, {}, clear=True):
