@@ -37,7 +37,7 @@ def buy_token(token: str, chain: str, usd: float) -> str:
     except DataDeskError as exc:
         return f"Not bought: the check failed ({exc})"
     if answer.get("decision") != "NO_MATERIAL_RED_FLAGS_DETECTED":
-        return f"Not bought: {answer.get('decision', 'no result')}. {answer.get('reason', '')}"
+        return f"Not bought: {answer.get('finding', 'no result')}. {answer.get('reason', '')}"
     if (answer.get("trade_test") or {}).get("sell_ok") is not True:
         return "Not bought: no test sale went through"
     return swap(token, chain, usd)
@@ -55,14 +55,14 @@ if __name__ == "__main__":
 
 Set `OPENAI_API_KEY` to run it. The `swap` function only returns a text, so nothing is really bought.
 
-## What the four decisions mean
+## What the four findings mean
 
-| Decision | What the code above does |
+| Finding | What the code above does |
 |---|---|
 | `NO_MATERIAL_RED_FLAGS_DETECTED` | Buys, if a simulated sale went through |
 | `CAUTION` | Refuses. You could ask a person instead |
 | `INSUFFICIENT_DATA` | Refuses, because unknown is not good news |
-| `AVOID` (we show it as "High risk found"; the field `finding` says `HIGH_RISK_FOUND`) | Refuses |
+| `HIGH_RISK_FOUND` (the older field `decision` says `AVOID` here) | Refuses |
 
 If the check itself fails, the tool refuses too.
 
