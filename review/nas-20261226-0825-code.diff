@@ -1,0 +1,598 @@
+Binary files base/deploy/__pycache__/book_recorder.cpython-313.pyc and reh7/deploy/__pycache__/book_recorder.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/fund_watch.cpython-313.pyc and reh7/deploy/__pycache__/fund_watch.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/nas_tick.cpython-313.pyc and reh7/deploy/__pycache__/nas_tick.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/nas_watch.cpython-313.pyc and reh7/deploy/__pycache__/nas_watch.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/render_worker.cpython-313.pyc and reh7/deploy/__pycache__/render_worker.cpython-313.pyc differ
+diff -ruN base/deploy/nas_tick.py reh7/deploy/nas_tick.py
+--- base/deploy/nas_tick.py	2026-12-24 13:01:19.000000000 +0000
++++ reh7/deploy/nas_tick.py	2026-12-26 08:17:09.000000000 +0000
+@@ -94,13 +94,24 @@
+     return True, " / ".join(tail)
+ 
+ 
++def sdk_version() -> str:
++    """Version of the Lighter library that really runs (site/ dist-info), for the status file."""
++    for d in sorted((ROOT / "site").glob("lighter_sdk-*.dist-info")):
++        return d.name[len("lighter_sdk-"):-len(".dist-info")]
++    return "?"
++
++
+ def write_status(now: dt.datetime, lines: list[str]) -> None:
+     """Short status file next to the uploaded package, so the person can open it in
+     File Station without a terminal. Never contains the key."""
+     d = os.environ.get("TB_STATUS_DIR")
+     if not d:
+         return
+-    text = [f"Trading bot op de NAS, {now:%Y-%m-%d %H:%M} UTC, pakket {package_version()}", *lines]
++    text = [f"Trading bot op de NAS, {now:%Y-%m-%d %H:%M} UTC, pakket {package_version()}, lighter-sdk {sdk_version()}", *lines]
++    try:    # last library swap result (nas/site_swap.py)
++        text.append("sdk: " + (ROOT / "state" / "live" / "sdk_swap.txt").read_text().strip())
++    except OSError:
++        pass
+     try:
+         pathlib.Path(d, "trading-bot-STATUS.txt").write_text("\n".join(text) + "\n")
+     except OSError:
+@@ -252,6 +263,13 @@
+         os.chmod(ld, 0o755)
+     p = subprocess.run([str(py), "-m", "unittest", "discover", "-s", "tests"], cwd=work / "code",
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
++    if p.returncode == 0 and (work / "code" / "nas" / "sdk_probe.py").exists():
++        # loads the native signer of THIS package on this device (import lighter does not) and signs
++        # with an ECDSA and a Schnorr key; the files only go live later, through nas/site_swap.py
++        q = subprocess.run([str(py), "nas/sdk_probe.py"], cwd=work / "code",
++                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
++        if q.returncode != 0:
++            p = q
+     if p.returncode == 0:
+         q = subprocess.run([str(py), "-c", "import lighter, yaml, aiohttp"], cwd=work / "code",
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+diff -ruN base/deploy/nas_watch.py reh7/deploy/nas_watch.py
+--- base/deploy/nas_watch.py	2026-12-24 13:04:04.000000000 +0000
++++ reh7/deploy/nas_watch.py	2026-12-26 08:11:31.000000000 +0000
+@@ -21,7 +21,9 @@
+ ROOT = Path(__file__).resolve().parent.parent
+ API = "https://mainnet.zklighter.elliot.ai/api/v1"
+ ACCOUNT_INDEX = int(os.environ.get("NAS_WATCH_ACCOUNT", "768928"))
+-KEY_INDEX = int(os.environ.get("NAS_WATCH_KEY", "5"))       # the bot key on the NAS (order check 2026-11-19)
++KEY_INDEX = int(os.environ.get("NAS_WATCH_KEY", "5"))       # fallback bot key (order check 2026-11-19); see active_key()
++BOT_KEY_MIN = 5                  # slots 0-4 belong to the Lighter web app / old tests; the NAS bot key is >= 5
++SCHNORR_DEADLINE = 1799971200    # 2027-01-15 00:00 UTC: Lighter drops legacy Schnorr (key_type 0) API keys
+ PER_RUN = 10                                                  # leverage txs per live daily run
+ STATE = ROOT / "state" / "nas_watch.json"
+ 
+@@ -35,13 +37,42 @@
+     return get(f"{API}/account?by=index&value={ACCOUNT_INDEX}")["accounts"][0]
+ 
+ 
+-def read_nonce(get=_get) -> int:
+-    return int(get(f"{API}/nextNonce?account_index={ACCOUNT_INDEX}&api_key_index={KEY_INDEX}")["nonce"])
++def active_key(get=_get) -> tuple[int, int | None]:
++    """(index, key_type) of the bot's key: of the keys in slots >= BOT_KEY_MIN the one that signed
++    most recently, so the heartbeat follows the bot when its key is replaced (ECDSA switch, 2026-12).
++    Falls back to KEY_INDEX when nothing can be read (key_type None)."""
++    keys = get(f"{API}/apikeys?account_index={ACCOUNT_INDEX}&api_key_index=255").get("api_keys") or []
++    cand = [k for k in keys if int(k["api_key_index"]) >= BOT_KEY_MIN]
++    if not cand:
++        return KEY_INDEX, None
++    k = max(cand, key=lambda x: int(x.get("transaction_time") or 0))
++    return int(k["api_key_index"]), k.get("key_type")
+ 
+ 
+-def judge(prev: dict | None, nonce: int, now: float) -> tuple[str, str]:
++def key_note(key_type: int | None, now: float) -> str | None:
++    """Alert while the bot still signs with a legacy Schnorr key close to the deadline."""
++    if key_type != 0:
++        return None
++    days = (SCHNORR_DEADLINE - now) / 86400
++    if days > 30:
++        return None
++    when = f"in {days:.0f} days" if days > 0 else "already"
++    return (f"NAS ALERT (key type): the bot still signs with an old-type (Schnorr) Lighter key; Lighter switches "
++            f"these off on 15 Jan 2027 ({when}) and the bot would stop trading. Tell the person the key steps "
++            f"in the thread 'Trading: Run and watch the live bot' (new ECDSA key in the Lighter app, then the "
++            f"NAS task); message the coordinator")
++
++
++def read_nonce(get=_get, key_index: int | None = None) -> int:
++    ki = KEY_INDEX if key_index is None else key_index
++    return int(get(f"{API}/nextNonce?account_index={ACCOUNT_INDEX}&api_key_index={ki}")["nonce"])
++
++
++def judge(prev: dict | None, nonce: int, now: float, key: int | None = None) -> tuple[str, str]:
+     """('ok' | 'alert' | 'first', message)."""
+-    if not prev:
++    if not prev or (key is not None and prev.get("key") not in (None, key)):
++        if prev:
++            return "first", f"NAS watch: bot key changed to slot {key} (nonce {nonce}); judged from tomorrow"
+         return "first", f"NAS watch started (bot key nonce {nonce}); judged from tomorrow"
+     hours = (now - prev["t"]) / 3600
+     if hours < 6:      # a second look soon after the first (manual run, retry): nothing to judge yet
+@@ -103,8 +134,13 @@
+ 
+ def main() -> int:
+     now = time.time()
++    key, ktype = KEY_INDEX, None
++    try:
++        key, ktype = active_key()
++    except Exception:
++        pass                     # keep the fixed slot: the nonce read below decides
+     try:
+-        nonce = read_nonce()
++        nonce = read_nonce(key_index=key)
+     except Exception as e:
+         print(f"NAS watch skipped: Lighter not reachable ({type(e).__name__})")
+         return 0
+@@ -112,8 +148,11 @@
+         prev = json.loads(STATE.read_text())
+     except (OSError, ValueError):
+         prev = None
+-    kind, msg = judge(prev, nonce, now)
++    kind, msg = judge(prev, nonce, now, key)
+     print(msg)
++    kn = key_note(ktype, now)
++    if kn:
++        print(kn)
+     try:
+         acct = get_account()
+         note = pool_note(acct, now)
+@@ -131,7 +170,7 @@
+     if kind == "keep":
+         return 0
+     STATE.parent.mkdir(parents=True, exist_ok=True)
+-    out = {"nonce": nonce, "t": now, "last": kind}
++    out = {"nonce": nonce, "t": now, "last": kind, "key": key}
+     if unknown_since:
+         out["aux_unknown_since"] = unknown_since
+     STATE.write_text(json.dumps(out))
+Binary files base/tests/__pycache__/test_alloc.cpython-313.pyc and reh7/tests/__pycache__/test_alloc.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh7/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh7/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh7/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_core.cpython-313.pyc and reh7/tests/__pycache__/test_core.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh7/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_failsafe.cpython-313.pyc and reh7/tests/__pycache__/test_failsafe.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh7/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_indexdip.cpython-313.pyc and reh7/tests/__pycache__/test_indexdip.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh7/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh7/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_memory.cpython-313.pyc and reh7/tests/__pycache__/test_memory.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh7/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh7/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_perf.cpython-313.pyc and reh7/tests/__pycache__/test_perf.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_pool_live.cpython-313.pyc and reh7/tests/__pycache__/test_pool_live.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_preflight.cpython-313.pyc and reh7/tests/__pycache__/test_preflight.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_render_worker.cpython-313.pyc and reh7/tests/__pycache__/test_render_worker.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_reserved.cpython-313.pyc and reh7/tests/__pycache__/test_reserved.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_risk.cpython-313.pyc and reh7/tests/__pycache__/test_risk.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_safety.cpython-313.pyc and reh7/tests/__pycache__/test_safety.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_sdk_swap.cpython-313.pyc and reh7/tests/__pycache__/test_sdk_swap.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_server_gates.cpython-313.pyc and reh7/tests/__pycache__/test_server_gates.cpython-313.pyc differ
+diff -ruN base/tests/test_nas_watch.py reh7/tests/test_nas_watch.py
+--- base/tests/test_nas_watch.py	2026-12-24 13:04:05.000000000 +0000
++++ reh7/tests/test_nas_watch.py	2026-12-26 08:11:42.000000000 +0000
+@@ -67,5 +67,34 @@
+         self.assertEqual(since, 1000)
+ 
+ 
++class KeyType(unittest.TestCase):
++    KEYS = {"api_keys": [
++        {"api_key_index": 0, "key_type": 0, "transaction_time": 5},
++        {"api_key_index": 2, "key_type": 1, "transaction_time": 900},      # web app slot: never the bot key
++        {"api_key_index": 5, "key_type": 0, "transaction_time": 100},
++        {"api_key_index": 6, "key_type": 1, "transaction_time": 300}]}
++
++    def test_active_key_is_latest_signer_from_slot_5_up(self):
++        self.assertEqual(nw.active_key(get=lambda u: self.KEYS), (6, 1))
++
++    def test_active_key_falls_back(self):
++        self.assertEqual(nw.active_key(get=lambda u: {"api_keys": []}), (nw.KEY_INDEX, None))
++
++    def test_schnorr_alert_only_near_deadline(self):
++        d = nw.SCHNORR_DEADLINE
++        self.assertIsNone(nw.key_note(0, d - 40 * DAY))
++        self.assertIn("NAS ALERT (key type)", nw.key_note(0, d - 20 * DAY))
++        self.assertIn("already", nw.key_note(0, d + DAY))
++        self.assertIsNone(nw.key_note(1, d - DAY))
++        self.assertIsNone(nw.key_note(None, d - DAY))
++
++    def test_key_switch_resets_baseline(self):
++        kind, msg = nw.judge({"nonce": 8000, "t": 0, "key": 5}, 3, DAY, key=6)
++        self.assertEqual(kind, "first")
++        self.assertIn("slot 6", msg)
++        self.assertEqual(nw.judge({"nonce": 16, "t": 0, "key": 5}, 26, DAY, key=5)[0], "ok")
++        self.assertEqual(nw.judge({"nonce": 16, "t": 0}, 26, DAY, key=5)[0], "ok")    # old state file
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
+--- base/tests/test_sdk_swap.py	1970-01-01 00:00:00.000000000 +0000
++++ reh7/tests/test_sdk_swap.py	2026-12-26 08:17:56.000000000 +0000
+@@ -0,0 +1,128 @@
++import importlib
++import io
++import os
++import pathlib
++import sys
++import tarfile
++import tempfile
++import unittest
++
++ROOT = pathlib.Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(ROOT))
++from risk.keys import DANGEROUS_TX, FORBIDDEN_METHODS, SafeSigner, scan_account_activity
++
++
++class KeyChangeBlocked(unittest.TestCase):
++    def test_ecdsa_key_registration_is_dangerous(self):
++        self.assertIn(54, DANGEROUS_TX)
++        self.assertIn(55, DANGEROUS_TX)
++        self.assertEqual(len(scan_account_activity([{"type": 54}, {"type": 55}, {"type": 8}, {"type": 14}])), 3)
++        self.assertEqual(len(scan_account_activity([{"type_name": "ChangeECDSAPubKey"}])), 1)
++
++    def test_signer_proxy_blocks_key_methods(self):
++        class C:
++            def __getattr__(self, n):
++                return lambda *a, **k: "called"
++            def create_market_order(self): return "ok"
++        s = SafeSigner(C())
++        for n in ("change_api_key", "change_ecdsa_pub_key", "sign_change_ecdsa_pub_key", "set_api_key_restrictions",
++                  "sign_change_api_key", "withdraw"):
++            with self.assertRaises(PermissionError, msg=n):
++                getattr(s, n)
++        self.assertEqual(s.create_market_order(), "ok")
++        self.assertIn("set_api_key_restrictions", FORBIDDEN_METHODS)
++
++
++def _tgz(ver: str) -> bytes:
++    buf = io.BytesIO()
++    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
++        def add(name, data=b"x"):
++            ti = tarfile.TarInfo(name)
++            ti.size = len(data)
++            tf.addfile(ti, io.BytesIO(data))
++        add("./site/lighter/__init__.py", f"V='{ver}'".encode())
++        add("./site/openapi_client/__init__.py")
++        add(f"./site/lighter_sdk-{ver}.dist-info/METADATA", b"m")
++        add("./site/aiohttp/__init__.py", b"must not be touched")
++        add("./runtime/usr/bin/python3.10", b"must not be touched")
++    return buf.getvalue()
++
++
++class SiteSwap(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = pathlib.Path(self.tmp.name)
++        os.environ["TB_ROOT"] = str(self.root)
++        os.environ["PY"] = sys.executable
++        (self.root / "nas").mkdir()
++        (self.root / "site" / "lighter").mkdir(parents=True)
++        (self.root / "site" / "lighter" / "__init__.py").write_text("V='1.1.8'")
++        (self.root / "site" / "lighter_sdk-1.1.8.dist-info").mkdir()
++        (self.root / "site" / "aiohttp").mkdir()
++        (self.root / "requirements.txt").write_text("lighter-sdk==1.3.3\nPyYAML>=6.0\n")
++        (self.root / ".installed.tgz").write_bytes(_tgz("1.3.3"))
++        spec = importlib.util.spec_from_file_location("site_swap", ROOT / "nas" / "site_swap.py")
++        self.m = importlib.util.module_from_spec(spec)
++        spec.loader.exec_module(self.m)
++
++    def tearDown(self):
++        os.environ.pop("TB_ROOT", None)
++        self.tmp.cleanup()
++
++    def probe(self, ok: bool):
++        (self.root / "nas" / "sdk_probe.py").write_text(
++            "import sys\nprint('SDK_OK 1.3.3' if %s else 'SDK_FAIL: signer did not load')\nsys.exit(%d)\n" % (ok, 0 if ok else 1))
++
++    def v(self):
++        return (self.root / "site" / "lighter" / "__init__.py").read_text()
++
++    def test_swaps_and_keeps_other_libraries(self):
++        self.probe(True)
++        self.assertEqual(self.m.main(), 0)
++        self.assertEqual(self.v(), "V='1.3.3'")
++        self.assertEqual(self.m.installed(), "1.3.3")
++        self.assertTrue((self.root / "site" / "aiohttp").is_dir())
++        self.assertFalse((self.root / "site" / "aiohttp" / "__init__.py").exists())   # untouched (was empty dir)
++        self.assertFalse((self.root / "runtime").exists())
++        self.assertIn("installed", (self.root / "state" / "live" / "sdk_swap.txt").read_text())
++        self.assertFalse((self.root / ".site_old").exists())
++
++    def test_failed_probe_puts_old_library_back_and_tries_once(self):
++        self.probe(False)
++        self.assertEqual(self.m.main(), 1)
++        self.assertEqual(self.v(), "V='1.1.8'")
++        self.assertEqual(self.m.installed(), "1.1.8")
++        self.assertIn("NOT installed", (self.root / "state" / "live" / "sdk_swap.txt").read_text())
++        self.probe(True)                       # a second tick must not retry the same version
++        self.assertEqual(self.m.main(), 0)
++        self.assertEqual(self.v(), "V='1.1.8'")
++
++    def test_nothing_to_do_when_already_current(self):
++        self.probe(True)
++        (self.root / "requirements.txt").write_text("lighter-sdk==1.1.8\n")
++        self.assertEqual(self.m.main(), 0)
++        self.assertEqual(self.v(), "V='1.1.8'")
++        self.assertFalse((self.root / "state").exists())
++
++    def test_package_without_that_version_changes_nothing(self):
++        self.probe(True)
++        (self.root / "requirements.txt").write_text("lighter-sdk==9.9.9\n")
++        self.assertEqual(self.m.main(), 0)
++        self.assertEqual(self.v(), "V='1.1.8'")
++
++    def test_unsafe_member_is_refused(self):
++        self.probe(True)
++        buf = io.BytesIO()
++        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
++            ti = tarfile.TarInfo("./site/lighter/../../evil.py")
++            ti.size = 1
++            tf.addfile(ti, io.BytesIO(b"x"))
++        (self.root / ".installed.tgz").write_bytes(buf.getvalue())
++        with self.assertRaises(ValueError):
++            self.m.main()
++        self.assertFalse((self.root.parent / "evil.py").exists())
++        self.assertEqual(self.v(), "V='1.1.8'")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff -ruN base/nas/VERSION reh7/nas/VERSION
+--- base/nas/VERSION	2026-12-24 13:04:38.000000000 +0000
++++ reh7/nas/VERSION	2026-12-26 08:25:04.000000000 +0000
+@@ -1 +1 @@
+-nas-20261224-1304
++nas-20261226-0825
+Binary files base/nas/__pycache__/site_swap.cpython-313.pyc and reh7/nas/__pycache__/site_swap.cpython-313.pyc differ
+diff -ruN base/nas/sdk_probe.py reh7/nas/sdk_probe.py
+--- base/nas/sdk_probe.py	1970-01-01 00:00:00.000000000 +0000
++++ reh7/nas/sdk_probe.py	2026-12-26 08:16:52.000000000 +0000
+@@ -0,0 +1,55 @@
++"""Device check of the Lighter signer library (no network, no real key).
++
++Run with the bundled Python of the package under test. 'import lighter' does not load the native
++signer; this does: it makes throwaway ECDSA and Schnorr keys, builds a signer client with each and
++signs an auth token. Prints 'SDK_OK <version>' and exits 0, otherwise exits 1 (2026-12-26)."""
++import asyncio
++import glob
++import os
++import re
++import sys
++
++
++def _version() -> str:
++    for p in sys.path:
++        for d in glob.glob(os.path.join(p, "lighter_sdk-*.dist-info")):
++            m = re.search(r"lighter_sdk-(.+)\.dist-info", d)
++            if m:
++                return m.group(1)
++    return "?"
++
++
++async def _sign(key: str, slot: int) -> str:
++    from lighter import signer_client as sc
++    c = sc.SignerClient(url="https://mainnet.zklighter.elliot.ai", account_index=1, api_private_keys={slot: key})
++    try:
++        auth, err = c.create_auth_token_with_expiry(api_key_index=slot)
++        if err or not auth:
++            raise RuntimeError(f"auth token not signed: {err}")
++        return auth
++    finally:
++        await c.close()
++
++
++def main() -> int:
++    from lighter import signer_client as sc
++    priv, pub, err = sc.create_api_key()
++    if err or len(priv.removeprefix("0x")) != 64 or len(pub.removeprefix("0x")) != 66:
++        print(f"SDK_FAIL: ECDSA key not made ({err})")
++        return 1
++    asyncio.run(_sign(priv, 6))
++    spriv, _, err = sc.create_schnorr_api_key()      # still the key type of the live bot until it is replaced
++    if err:
++        print(f"SDK_FAIL: Schnorr key not made ({err})")
++        return 1
++    asyncio.run(_sign(spriv, 6))
++    print(f"SDK_OK {_version()}")
++    return 0
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except Exception as e:           # a library or signer that does not load must not pass
++        print(f"SDK_FAIL: {type(e).__name__}: {e}")
++        sys.exit(1)
+diff -ruN base/nas/site_swap.py reh7/nas/site_swap.py
+--- base/nas/site_swap.py	1970-01-01 00:00:00.000000000 +0000
++++ reh7/nas/site_swap.py	2026-12-26 08:16:52.000000000 +0000
+@@ -0,0 +1,130 @@
++"""Replace the Lighter library in site/ when requirements.txt asks for another version (2026-12-26).
++
++Why a separate step: the update inside the Python tick never touches site/ (it cannot replace the
++libraries it runs on). tick.sh runs this BEFORE the tick's Python starts, so nothing is in use.
++Source: .installed.tgz (the checked, installed package). The new library is probed on the device
++(nas/sdk_probe.py: loads the native signer, signs with an ECDSA and a Schnorr key); if that fails
++the old library is put back. One attempt per wanted version. Stdlib only. Result lines go to the
++tick log and to state/live/sdk_swap.txt (shown in the status file)."""
++from __future__ import annotations
++
++import glob
++import os
++import pathlib
++import re
++import shutil
++import subprocess
++import sys
++import tarfile
++import time
++
++ROOT = pathlib.Path(os.environ.get("TB_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
++SITE = ROOT / "site"
++NOTE = ROOT / "state" / "live" / "sdk_swap.txt"
++PARTS = ("lighter", "openapi_client")
++
++
++def wanted() -> str | None:
++    try:
++        for line in (ROOT / "requirements.txt").read_text().splitlines():
++            m = re.match(r"\s*lighter-sdk==([\w.]+)\s*$", line)
++            if m:
++                return m.group(1)
++    except OSError:
++        pass
++    return None
++
++
++def installed() -> str | None:
++    for d in glob.glob(str(SITE / "lighter_sdk-*.dist-info")):
++        m = re.search(r"lighter_sdk-(.+)\.dist-info$", d)
++        if m:
++            return m.group(1)
++    return None
++
++
++def _ours(name: str) -> str | None:
++    """Top-level site/ entry this member belongs to, if it is part of the Lighter library."""
++    p = pathlib.PurePosixPath(name)
++    if p.is_absolute() or ".." in p.parts:
++        raise ValueError(f"unsafe path in package: {name}")
++    parts = p.parts[1:] if p.parts[:1] == (".",) else p.parts
++    if len(parts) >= 2 and parts[0] == "site" and (parts[1] in PARTS or
++                                                    re.fullmatch(r"lighter_sdk-.+\.dist-info", parts[1])):
++        return parts[1]
++    return None
++
++
++def _note(text: str) -> None:
++    NOTE.parent.mkdir(parents=True, exist_ok=True)
++    NOTE.write_text(f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime())} UTC {text}\n")
++    print("sdk-swap:", text, flush=True)
++
++
++def probe() -> tuple[bool, str]:
++    py = os.environ.get("PY") or sys.executable
++    p = subprocess.run([py, str(ROOT / "nas" / "sdk_probe.py")], cwd=ROOT, stdout=subprocess.PIPE,
++                       stderr=subprocess.STDOUT, text=True, timeout=120)
++    tail = " / ".join(p.stdout.strip().splitlines()[-2:])
++    return p.returncode == 0 and "SDK_OK" in p.stdout, tail
++
++
++def main() -> int:
++    want, have = wanted(), installed()
++    if not want or want == have:
++        return 0
++    marker = ROOT / "state" / "live" / "sdk_swap_tried"
++    if marker.exists() and marker.read_text().strip() == want:
++        return 0                                  # tried once for this version (kept either way)
++    tgz = ROOT / ".installed.tgz"
++    if not tgz.exists():
++        return 0
++    marker.parent.mkdir(parents=True, exist_ok=True)
++    marker.write_text(want + "\n")
++    stage, old = ROOT / ".site_stage", ROOT / ".site_old"
++    shutil.rmtree(stage, ignore_errors=True)
++    shutil.rmtree(old, ignore_errors=True)
++    try:
++        with tarfile.open(tgz, "r:gz") as tf:
++            members = []
++            for m in tf.getmembers():
++                if _ours(m.name) and (m.isfile() or m.isdir()):
++                    members.append(m)
++            tf.extractall(stage, members=members)
++        new = stage / "site"
++        got = [pathlib.Path(p).name for p in glob.glob(str(new / "lighter_sdk-*.dist-info"))]
++        if not (new / "lighter" / "__init__.py").exists() or got != [f"lighter_sdk-{want}.dist-info"]:
++            _note(f"lighter-sdk {want}: package does not hold that library, nothing changed (stays {have})")
++            return 0
++        old.mkdir()
++        moved = []
++        try:
++            for entry in [SITE / n for n in PARTS] + [pathlib.Path(p) for p in glob.glob(str(SITE / "lighter_sdk-*.dist-info"))]:
++                if entry.exists():
++                    shutil.move(str(entry), str(old / entry.name))
++                    moved.append(entry.name)
++            for entry in new.iterdir():
++                shutil.move(str(entry), str(SITE / entry.name))
++            ok, tail = probe()
++        except Exception as e:
++            ok, tail = False, f"{type(e).__name__}: {e}"
++        if ok:
++            _note(f"lighter-sdk {have} -> {want} installed; signer probe passed ({tail})")
++            return 0
++        for n in PARTS + tuple(os.path.basename(p) for p in glob.glob(str(SITE / "lighter_sdk-*.dist-info"))):
++            shutil.rmtree(SITE / n, ignore_errors=True)
++        for n in moved:
++            shutil.move(str(old / n), str(SITE / n))
++        _note(f"lighter-sdk {want} NOT installed, old {have} put back: {tail}")
++        return 1
++    finally:
++        shutil.rmtree(stage, ignore_errors=True)
++        shutil.rmtree(old, ignore_errors=True)
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except Exception as e:          # never block the tick
++        print(f"sdk-swap: error {type(e).__name__}: {e}", flush=True)
++        sys.exit(0)
+diff -ruN base/nas/tick.sh reh7/nas/tick.sh
+--- base/nas/tick.sh	2026-11-19 20:09:03.000000000 +0000
++++ reh7/nas/tick.sh	2026-12-26 08:17:09.000000000 +0000
+@@ -2,6 +2,9 @@
+ # Started every 10 minutes by the Synology Task Scheduler (as root). Decides by itself,
+ # in UTC, what is due: the one-time start-up check (preflight + tiny order check),
+ # the 00:10 UTC daily run (catch-up until 02:00), or the hourly safety check at :40.
++# The whole script is one { ... } block that ends in exit: bash reads it completely before it runs,
++# so an update that replaces this file during the tick cannot make bash read half of a new version.
++{
+ D="$(cd "$(dirname "$0")/.." && pwd)"
+ cd "$D" || exit 1
+ mkdir -p logs/live state/live
+@@ -9,6 +12,7 @@
+ chmod +x "$PY" "$D"/runtime/lib/*/ld-linux-* "$D/runtime/usr/bin/python3.10" 2>/dev/null
+ exec 8>state/live/.tick.lock
+ command -v flock >/dev/null && { flock -n 8 || exit 0; }
++"$PY" nas/site_swap.py >> logs/live/nas-tick.log 2>&1   # library upgrade before the tick's Python starts
+ "$PY" -u deploy/nas_tick.py >> logs/live/nas-tick.log 2>&1
+ RC=$?
+ if [ "$RC" != 0 ] && [ -n "${TB_STATUS_DIR:-}" ]; then
+@@ -17,3 +21,5 @@
+     > "$TB_STATUS_DIR/trading-bot-STATUS.txt" 2>/dev/null
+ fi
+ tail -n 4000 logs/live/nas-tick.log > logs/live/nas-tick.log.tmp && mv logs/live/nas-tick.log.tmp logs/live/nas-tick.log
++exit $RC
++}
+Binary files base/risk/__pycache__/__init__.cpython-313.pyc and reh7/risk/__pycache__/__init__.cpython-313.pyc differ
+Binary files base/risk/__pycache__/alerts.cpython-313.pyc and reh7/risk/__pycache__/alerts.cpython-313.pyc differ
+Binary files base/risk/__pycache__/config.cpython-313.pyc and reh7/risk/__pycache__/config.cpython-313.pyc differ
+Binary files base/risk/__pycache__/keys.cpython-313.pyc and reh7/risk/__pycache__/keys.cpython-313.pyc differ
+Binary files base/risk/__pycache__/manager.cpython-313.pyc and reh7/risk/__pycache__/manager.cpython-313.pyc differ
+Binary files base/risk/__pycache__/models.cpython-313.pyc and reh7/risk/__pycache__/models.cpython-313.pyc differ
+diff -ruN base/risk/keys.py reh7/risk/keys.py
+--- base/risk/keys.py	2026-11-12 21:08:41.000000000 +0000
++++ reh7/risk/keys.py	2026-12-26 08:17:09.000000000 +0000
+@@ -25,12 +25,14 @@
+     "withdraw", "fast_withdraw", "transfer", "change_api_key", "change_pub_key",
+     "create_sub_account", "create_public_pool", "update_public_pool",
+     "mint_shares", "burn_shares", "sign_withdraw", "sign_transfer", "sign_change_pub_key",
++    "change_ecdsa_pub_key", "sign_change_ecdsa_pub_key", "set_api_key_restrictions",
+ })
+ 
+ # Lighter SignerClient TX_TYPE_* constants for non-trading txs (from the Python/TS SDKs).
+ # Matched by name as well, in case numbering changes.
+-DANGEROUS_TX = {8: "change_pub_key", 9: "create_sub_account", 12: "transfer", 13: "withdraw"}
+-_DANGEROUS_NAMES = re.compile(r"withdraw|transfer|change_?pub_?key|change_?api_?key|sub_?account",
++DANGEROUS_TX = {8: "change_pub_key", 9: "create_sub_account", 12: "transfer", 13: "withdraw",
++                54: "change_ecdsa_pub_key", 55: "change_ecdsa_pub_key_l1"}   # ECDSA key registration (Dec 2026)
++_DANGEROUS_NAMES = re.compile(r"withdraw|transfer|change_?(ecdsa_?)?pub_?key|change_?api_?key|api_?key_?restrictions|sub_?account",
+                               re.I)
+ 
+ _SECRET_ENV = re.compile(r"(ETH|L1|MAIN|MASTER|WALLET|OWNER).*(PRIVATE|PRIV|KEY|SECRET)|MNEMONIC|SEED", re.I)
+--- base/requirements.txt	2026-11-12 22:49:48.000000000 +0000
++++ reh7/requirements.txt	2026-12-26 08:12:00.000000000 +0000
+@@ -1,2 +1,2 @@
+-lighter-sdk==1.1.8
++lighter-sdk==1.3.3
+ PyYAML>=6.0
