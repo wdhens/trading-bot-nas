@@ -1,11 +1,11 @@
-Binary files base/deploy/__pycache__/book_recorder.cpython-313.pyc and reh7/deploy/__pycache__/book_recorder.cpython-313.pyc differ
-Binary files base/deploy/__pycache__/fund_watch.cpython-313.pyc and reh7/deploy/__pycache__/fund_watch.cpython-313.pyc differ
-Binary files base/deploy/__pycache__/nas_tick.cpython-313.pyc and reh7/deploy/__pycache__/nas_tick.cpython-313.pyc differ
-Binary files base/deploy/__pycache__/nas_watch.cpython-313.pyc and reh7/deploy/__pycache__/nas_watch.cpython-313.pyc differ
-Binary files base/deploy/__pycache__/render_worker.cpython-313.pyc and reh7/deploy/__pycache__/render_worker.cpython-313.pyc differ
-diff -ruN base/deploy/nas_tick.py reh7/deploy/nas_tick.py
+Binary files base/deploy/__pycache__/book_recorder.cpython-313.pyc and reh8/deploy/__pycache__/book_recorder.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/fund_watch.cpython-313.pyc and reh8/deploy/__pycache__/fund_watch.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/nas_tick.cpython-313.pyc and reh8/deploy/__pycache__/nas_tick.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/nas_watch.cpython-313.pyc and reh8/deploy/__pycache__/nas_watch.cpython-313.pyc differ
+Binary files base/deploy/__pycache__/render_worker.cpython-313.pyc and reh8/deploy/__pycache__/render_worker.cpython-313.pyc differ
+diff -ruN base/deploy/nas_tick.py reh8/deploy/nas_tick.py
 --- base/deploy/nas_tick.py	2026-12-24 13:01:19.000000000 +0000
-+++ reh7/deploy/nas_tick.py	2026-12-26 08:17:09.000000000 +0000
++++ reh8/deploy/nas_tick.py	2026-12-26 08:17:09.000000000 +0000
 @@ -94,13 +94,24 @@
      return True, " / ".join(tail)
  
@@ -46,9 +46,9 @@ diff -ruN base/deploy/nas_tick.py reh7/deploy/nas_tick.py
      if p.returncode == 0:
          q = subprocess.run([str(py), "-c", "import lighter, yaml, aiohttp"], cwd=work / "code",
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-diff -ruN base/deploy/nas_watch.py reh7/deploy/nas_watch.py
+diff -ruN base/deploy/nas_watch.py reh8/deploy/nas_watch.py
 --- base/deploy/nas_watch.py	2026-12-24 13:04:04.000000000 +0000
-+++ reh7/deploy/nas_watch.py	2026-12-26 08:11:31.000000000 +0000
++++ reh8/deploy/nas_watch.py	2026-12-26 08:11:31.000000000 +0000
 @@ -21,7 +21,9 @@
  ROOT = Path(__file__).resolve().parent.parent
  API = "https://mainnet.zklighter.elliot.ai/api/v1"
@@ -144,32 +144,32 @@ diff -ruN base/deploy/nas_watch.py reh7/deploy/nas_watch.py
      if unknown_since:
          out["aux_unknown_since"] = unknown_since
      STATE.write_text(json.dumps(out))
-Binary files base/tests/__pycache__/test_alloc.cpython-313.pyc and reh7/tests/__pycache__/test_alloc.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh7/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh7/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh7/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_core.cpython-313.pyc and reh7/tests/__pycache__/test_core.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh7/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_failsafe.cpython-313.pyc and reh7/tests/__pycache__/test_failsafe.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh7/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_indexdip.cpython-313.pyc and reh7/tests/__pycache__/test_indexdip.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh7/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh7/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_memory.cpython-313.pyc and reh7/tests/__pycache__/test_memory.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh7/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh7/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_perf.cpython-313.pyc and reh7/tests/__pycache__/test_perf.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_pool_live.cpython-313.pyc and reh7/tests/__pycache__/test_pool_live.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_preflight.cpython-313.pyc and reh7/tests/__pycache__/test_preflight.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_render_worker.cpython-313.pyc and reh7/tests/__pycache__/test_render_worker.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_reserved.cpython-313.pyc and reh7/tests/__pycache__/test_reserved.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_risk.cpython-313.pyc and reh7/tests/__pycache__/test_risk.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_safety.cpython-313.pyc and reh7/tests/__pycache__/test_safety.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_sdk_swap.cpython-313.pyc and reh7/tests/__pycache__/test_sdk_swap.cpython-313.pyc differ
-Binary files base/tests/__pycache__/test_server_gates.cpython-313.pyc and reh7/tests/__pycache__/test_server_gates.cpython-313.pyc differ
-diff -ruN base/tests/test_nas_watch.py reh7/tests/test_nas_watch.py
+Binary files base/tests/__pycache__/test_alloc.cpython-313.pyc and reh8/tests/__pycache__/test_alloc.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh8/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh8/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh8/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_core.cpython-313.pyc and reh8/tests/__pycache__/test_core.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh8/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_failsafe.cpython-313.pyc and reh8/tests/__pycache__/test_failsafe.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh8/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_indexdip.cpython-313.pyc and reh8/tests/__pycache__/test_indexdip.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh8/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh8/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_memory.cpython-313.pyc and reh8/tests/__pycache__/test_memory.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh8/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh8/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_perf.cpython-313.pyc and reh8/tests/__pycache__/test_perf.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_pool_live.cpython-313.pyc and reh8/tests/__pycache__/test_pool_live.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_preflight.cpython-313.pyc and reh8/tests/__pycache__/test_preflight.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_render_worker.cpython-313.pyc and reh8/tests/__pycache__/test_render_worker.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_reserved.cpython-313.pyc and reh8/tests/__pycache__/test_reserved.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_risk.cpython-313.pyc and reh8/tests/__pycache__/test_risk.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_safety.cpython-313.pyc and reh8/tests/__pycache__/test_safety.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_sdk_swap.cpython-313.pyc and reh8/tests/__pycache__/test_sdk_swap.cpython-313.pyc differ
+Binary files base/tests/__pycache__/test_server_gates.cpython-313.pyc and reh8/tests/__pycache__/test_server_gates.cpython-313.pyc differ
+diff -ruN base/tests/test_nas_watch.py reh8/tests/test_nas_watch.py
 --- base/tests/test_nas_watch.py	2026-12-24 13:04:05.000000000 +0000
-+++ reh7/tests/test_nas_watch.py	2026-12-26 08:11:42.000000000 +0000
++++ reh8/tests/test_nas_watch.py	2026-12-26 08:11:42.000000000 +0000
 @@ -67,5 +67,34 @@
          self.assertEqual(since, 1000)
  
@@ -205,10 +205,10 @@ diff -ruN base/tests/test_nas_watch.py reh7/tests/test_nas_watch.py
 +
  if __name__ == "__main__":
      unittest.main()
-diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
+diff -ruN base/tests/test_sdk_swap.py reh8/tests/test_sdk_swap.py
 --- base/tests/test_sdk_swap.py	1970-01-01 00:00:00.000000000 +0000
-+++ reh7/tests/test_sdk_swap.py	2026-12-26 08:17:56.000000000 +0000
-@@ -0,0 +1,128 @@
++++ reh8/tests/test_sdk_swap.py	2026-12-26 08:27:14.000000000 +0000
+@@ -0,0 +1,158 @@
 +import importlib
 +import io
 +import os
@@ -264,7 +264,8 @@ diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
 +        self.tmp = tempfile.TemporaryDirectory()
 +        self.root = pathlib.Path(self.tmp.name)
 +        os.environ["TB_ROOT"] = str(self.root)
-+        os.environ["PY"] = sys.executable
++        self._old_py = os.environ.get("PY")
++        os.environ["PY"] = os.environ.get("PY") or sys.executable   # on the NAS PY is the bundled-loader wrapper
 +        (self.root / "nas").mkdir()
 +        (self.root / "site" / "lighter").mkdir(parents=True)
 +        (self.root / "site" / "lighter" / "__init__.py").write_text("V='1.1.8'")
@@ -278,6 +279,10 @@ diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
 +
 +    def tearDown(self):
 +        os.environ.pop("TB_ROOT", None)
++        if self._old_py is None:
++            os.environ.pop("PY", None)
++        else:
++            os.environ["PY"] = self._old_py
 +        self.tmp.cleanup()
 +
 +    def probe(self, ok: bool):
@@ -321,6 +326,31 @@ diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
 +        self.assertEqual(self.m.main(), 0)
 +        self.assertEqual(self.v(), "V='1.1.8'")
 +
++    def test_power_cut_during_swap_restores_old_library(self):
++        # state after a kill: old parts in .site_old, site/lighter gone, marker already written
++        self.probe(True)
++        old = self.root / ".site_old"
++        old.mkdir()
++        os.rename(self.root / "site" / "lighter", old / "lighter")
++        os.rename(self.root / "site" / "lighter_sdk-1.1.8.dist-info", old / "lighter_sdk-1.1.8.dist-info")
++        (self.root / "site" / "openapi_client").mkdir()                      # half-copied new part
++        (self.root / "site" / "lighter_sdk-1.3.3.dist-info").mkdir()
++        (self.root / "state" / "live").mkdir(parents=True)
++        (self.root / "state" / "live" / "sdk_swap_tried").write_text("1.3.3\n")
++        self.assertEqual(self.m.main(), 0)
++        self.assertEqual(self.v(), "V='1.1.8'")
++        self.assertEqual(self.m.installed(), "1.1.8")
++        self.assertFalse(old.exists())
++
++    def test_leftover_after_complete_swap_is_just_removed(self):
++        self.probe(True)
++        self.m.main()
++        (self.root / ".site_old").mkdir()
++        (self.root / ".site_old" / "stale").write_text("x")
++        self.m.main()
++        self.assertEqual(self.v(), "V='1.3.3'")
++        self.assertFalse((self.root / ".site_old").exists())
++
 +    def test_unsafe_member_is_refused(self):
 +        self.probe(True)
 +        buf = io.BytesIO()
@@ -337,16 +367,16 @@ diff -ruN base/tests/test_sdk_swap.py reh7/tests/test_sdk_swap.py
 +
 +if __name__ == "__main__":
 +    unittest.main()
-diff -ruN base/nas/VERSION reh7/nas/VERSION
+diff -ruN base/nas/VERSION reh8/nas/VERSION
 --- base/nas/VERSION	2026-12-24 13:04:38.000000000 +0000
-+++ reh7/nas/VERSION	2026-12-26 08:25:04.000000000 +0000
++++ reh8/nas/VERSION	2026-12-26 08:27:43.000000000 +0000
 @@ -1 +1 @@
 -nas-20261224-1304
-+nas-20261226-0825
-Binary files base/nas/__pycache__/site_swap.cpython-313.pyc and reh7/nas/__pycache__/site_swap.cpython-313.pyc differ
-diff -ruN base/nas/sdk_probe.py reh7/nas/sdk_probe.py
++nas-20261226-0827
+Binary files base/nas/__pycache__/site_swap.cpython-313.pyc and reh8/nas/__pycache__/site_swap.cpython-313.pyc differ
+diff -ruN base/nas/sdk_probe.py reh8/nas/sdk_probe.py
 --- base/nas/sdk_probe.py	1970-01-01 00:00:00.000000000 +0000
-+++ reh7/nas/sdk_probe.py	2026-12-26 08:16:52.000000000 +0000
++++ reh8/nas/sdk_probe.py	2026-12-26 08:16:52.000000000 +0000
 @@ -0,0 +1,55 @@
 +"""Device check of the Lighter signer library (no network, no real key).
 +
@@ -403,10 +433,10 @@ diff -ruN base/nas/sdk_probe.py reh7/nas/sdk_probe.py
 +    except Exception as e:           # a library or signer that does not load must not pass
 +        print(f"SDK_FAIL: {type(e).__name__}: {e}")
 +        sys.exit(1)
-diff -ruN base/nas/site_swap.py reh7/nas/site_swap.py
+diff -ruN base/nas/site_swap.py reh8/nas/site_swap.py
 --- base/nas/site_swap.py	1970-01-01 00:00:00.000000000 +0000
-+++ reh7/nas/site_swap.py	2026-12-26 08:16:52.000000000 +0000
-@@ -0,0 +1,130 @@
++++ reh8/nas/site_swap.py	2026-12-26 08:27:13.000000000 +0000
+@@ -0,0 +1,152 @@
 +"""Replace the Lighter library in site/ when requirements.txt asks for another version (2026-12-26).
 +
 +Why a separate step: the update inside the Python tick never touches site/ (it cannot replace the
@@ -478,7 +508,29 @@ diff -ruN base/nas/site_swap.py reh7/nas/site_swap.py
 +    return p.returncode == 0 and "SDK_OK" in p.stdout, tail
 +
 +
++def recover() -> None:
++    """A power cut or kill during a swap leaves .site_old behind. If the library in site/ is not
++    complete, put the old one back (before anything else, also when the swap was already tried);
++    if it is complete, the leftover is just removed."""
++    old = ROOT / ".site_old"
++    if not old.exists():
++        return
++    dists = glob.glob(str(SITE / "lighter_sdk-*.dist-info"))
++    complete = (SITE / "lighter" / "__init__.py").exists() and (SITE / "openapi_client").exists() and len(dists) == 1
++    if not complete:
++        names = os.listdir(old)
++        if any(n.startswith("lighter_sdk-") for n in names):
++            for d in dists:
++                shutil.rmtree(d, ignore_errors=True)
++        for n in names:
++            shutil.rmtree(SITE / n, ignore_errors=True)
++            shutil.move(str(old / n), str(SITE / n))
++        _note("a swap was interrupted: the old lighter library was put back")
++    shutil.rmtree(old, ignore_errors=True)
++
++
 +def main() -> int:
++    recover()
 +    want, have = wanted(), installed()
 +    if not want or want == have:
 +        return 0
@@ -537,9 +589,9 @@ diff -ruN base/nas/site_swap.py reh7/nas/site_swap.py
 +    except Exception as e:          # never block the tick
 +        print(f"sdk-swap: error {type(e).__name__}: {e}", flush=True)
 +        sys.exit(0)
-diff -ruN base/nas/tick.sh reh7/nas/tick.sh
+diff -ruN base/nas/tick.sh reh8/nas/tick.sh
 --- base/nas/tick.sh	2026-11-19 20:09:03.000000000 +0000
-+++ reh7/nas/tick.sh	2026-12-26 08:17:09.000000000 +0000
++++ reh8/nas/tick.sh	2026-12-26 08:17:09.000000000 +0000
 @@ -2,6 +2,9 @@
  # Started every 10 minutes by the Synology Task Scheduler (as root). Decides by itself,
  # in UTC, what is due: the one-time start-up check (preflight + tiny order check),
@@ -564,15 +616,15 @@ diff -ruN base/nas/tick.sh reh7/nas/tick.sh
  tail -n 4000 logs/live/nas-tick.log > logs/live/nas-tick.log.tmp && mv logs/live/nas-tick.log.tmp logs/live/nas-tick.log
 +exit $RC
 +}
-Binary files base/risk/__pycache__/__init__.cpython-313.pyc and reh7/risk/__pycache__/__init__.cpython-313.pyc differ
-Binary files base/risk/__pycache__/alerts.cpython-313.pyc and reh7/risk/__pycache__/alerts.cpython-313.pyc differ
-Binary files base/risk/__pycache__/config.cpython-313.pyc and reh7/risk/__pycache__/config.cpython-313.pyc differ
-Binary files base/risk/__pycache__/keys.cpython-313.pyc and reh7/risk/__pycache__/keys.cpython-313.pyc differ
-Binary files base/risk/__pycache__/manager.cpython-313.pyc and reh7/risk/__pycache__/manager.cpython-313.pyc differ
-Binary files base/risk/__pycache__/models.cpython-313.pyc and reh7/risk/__pycache__/models.cpython-313.pyc differ
-diff -ruN base/risk/keys.py reh7/risk/keys.py
+Binary files base/risk/__pycache__/__init__.cpython-313.pyc and reh8/risk/__pycache__/__init__.cpython-313.pyc differ
+Binary files base/risk/__pycache__/alerts.cpython-313.pyc and reh8/risk/__pycache__/alerts.cpython-313.pyc differ
+Binary files base/risk/__pycache__/config.cpython-313.pyc and reh8/risk/__pycache__/config.cpython-313.pyc differ
+Binary files base/risk/__pycache__/keys.cpython-313.pyc and reh8/risk/__pycache__/keys.cpython-313.pyc differ
+Binary files base/risk/__pycache__/manager.cpython-313.pyc and reh8/risk/__pycache__/manager.cpython-313.pyc differ
+Binary files base/risk/__pycache__/models.cpython-313.pyc and reh8/risk/__pycache__/models.cpython-313.pyc differ
+diff -ruN base/risk/keys.py reh8/risk/keys.py
 --- base/risk/keys.py	2026-11-12 21:08:41.000000000 +0000
-+++ reh7/risk/keys.py	2026-12-26 08:17:09.000000000 +0000
++++ reh8/risk/keys.py	2026-12-26 08:17:09.000000000 +0000
 @@ -25,12 +25,14 @@
      "withdraw", "fast_withdraw", "transfer", "change_api_key", "change_pub_key",
      "create_sub_account", "create_public_pool", "update_public_pool",
@@ -591,7 +643,7 @@ diff -ruN base/risk/keys.py reh7/risk/keys.py
  
  _SECRET_ENV = re.compile(r"(ETH|L1|MAIN|MASTER|WALLET|OWNER).*(PRIVATE|PRIV|KEY|SECRET)|MNEMONIC|SEED", re.I)
 --- base/requirements.txt	2026-11-12 22:49:48.000000000 +0000
-+++ reh7/requirements.txt	2026-12-26 08:12:00.000000000 +0000
++++ reh8/requirements.txt	2026-12-26 08:12:00.000000000 +0000
 @@ -1,2 +1,2 @@
 -lighter-sdk==1.1.8
 +lighter-sdk==1.3.3
