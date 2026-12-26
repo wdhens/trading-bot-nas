@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       folder:
-        description: "Folder with the server.json to publish. mcp/energy and mcp/patch: only once the endpoint is live"
+        description: "Folder with the server.json to publish. mcp/patch: only once the endpoint is live"
         type: choice
-        options: [mcp, mcp/energy, mcp/patch]
+        options: [mcp, mcp/patch]
         default: mcp
 permissions:
   contents: read

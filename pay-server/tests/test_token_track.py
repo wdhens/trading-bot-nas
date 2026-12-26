@@ -360,6 +360,7 @@ class TokenTrack(unittest.TestCase):
         feed["qbuilder"] = lambda params: (build(params), during_build())[0]
         h = m.Handler.__new__(m.Handler)
         h.path, h.command, h.headers = "/v1/token-track?token=" + P["token"], "GET", {}
+        h.client_address = ("127.0.0.1", 1)
         h._send_json = lambda code, body, headers=None: sent.append((code, body))
         for k, v in stubs.items():
             setattr(m, k, v)

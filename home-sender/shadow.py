@@ -375,7 +375,8 @@ def contract_costs(imp, exp, spot):
 
 
 def compare_update(st, now, imp_total, exp_total, rows):
-    """Delta since the last meter reading; skips gaps over 3 h (missed runs) instead of pricing them at one hour."""
+    """Delta since the last meter reading; skips gaps over 3 h (missed runs) instead of pricing them at one hour.
+    Without a spot price the kWh are still returned, with empty costs: the meter is a measurement of its own."""
     last = st.get("meter")
     st["meter"] = {"ts": now, "imp": imp_total, "exp": exp_total}
     if not last or now - last["ts"] > 3 * 3600 or imp_total < last["imp"] or exp_total < last["exp"]:
@@ -383,7 +384,7 @@ def compare_update(st, now, imp_total, exp_total, rows):
     imp, exp = round(imp_total - last["imp"], 3), round(exp_total - last["exp"], 3)
     spot = price_at(rows, (now + last["ts"]) // 2)  # the hour this energy was used in, not the current one
     if spot is None:
-        return None
+        return imp, exp, "", ""
     fixed, dyn = contract_costs(imp, exp, spot)
     c = st.setdefault("cmp", {"since": now, "fixed": 0.0, "dyn": 0.0, "days": {}})
     c["fixed"] = round(c["fixed"] + fixed, 4)
@@ -471,7 +472,7 @@ def main():
     price = got.get("price")
     would = decide(price, got.get("rank"), got.get("soc", ""))
     cmp = None
-    if price is not None and "imp_total" in got:
+    if "imp_total" in got:
         cmp = compare_update(st, now, got["imp_total"], got["exp_total"], rows)
     imp, exp, fixed, dyn = cmp if cmp else ("", "", "", "")
     boiler_kwh = 0.0
@@ -481,7 +482,7 @@ def main():
             boiler_kwh = round(got["boiler_total"] - prev, 3)
         st["boiler_total"] = got["boiler_total"]
     daily_rollup(st, now)
-    if cmp:
+    if cmp and fixed != "":                      # the day comparison needs a price
         hp_kwh = max(0.0, float(got.get("hp_w") or 0)) / 1000.0
         last_ts = now - 3600
         st.setdefault("hours", {}).setdefault(time.strftime("%Y-%m-%d", time.gmtime(last_ts)), []).append(

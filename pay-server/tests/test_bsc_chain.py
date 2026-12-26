@@ -1,4 +1,4 @@
-"""3.120.0: BNB Chain payments through PayAI: off by default, 18-decimal amounts, token choice, first-call price."""
+"""3.120.0: BNB Chain payments through PayAI: on since 3.128.0, 18-decimal amounts, token choice, first-call price."""
 import importlib.util
 import json
 import os
@@ -29,8 +29,10 @@ class Bsc(unittest.TestCase):
     def bsc(self):
         return [a for a in m.extra_accepts_v2(FEED) if a["network"] == m.BSC_NET]
 
-    def test_off_by_default(self):
-        self.assertNotIn("bsc", self._chains)
+    def test_on_by_default_and_off_without_the_setting(self):  # on since 3.128.0
+        self.assertIn("bsc", self._chains)
+        self.assertEqual(len(self.bsc()), 2)
+        m.EXTRA_CHAINS = [c for c in self._chains if c != "bsc"]
         self.assertEqual(self.bsc(), [])
 
     def test_on_offers_two_tokens_with_18_decimals(self):

@@ -7,9 +7,8 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
 * Live address: `https://strawberryking.synology.me`
 * Catalogue with prices and examples: `/v1/feeds` (also `/openapi.json`, `/llms.txt`, `/.well-known/x402`)
 * Free: `/health`, `/v1/stats` (sales totals), `/v1/source-health` (which upstream data sources are reachable), `POST /mcp`
-* Free connectors for Claude, ChatGPT and other MCP apps: `POST /mcp/energy` (European power prices and a charging planner)
-  and `POST /mcp/patch` (which vulnerability to fix first). Documentation: `/connectors/energy`, `/connectors/patch`.
-  Keep crypto, prices and paid links out of these two; the app directories do not allow them.
+* Free connector for Claude, ChatGPT and other MCP apps: `POST /mcp/patch` (which vulnerability to fix first). Documentation:
+  `/connectors/patch`. `/mcp/energy` has stopped (3.129.2) and only says so. Keep crypto, prices and paid links out of it; the app directories do not allow them.
 
 ## Feeds (prices are in `/v1/feeds`; USDC, Base mainnet)
 Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer carries its source, licence and cache age.
@@ -24,14 +23,11 @@ Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer ca
 * bundle: `/v1/regime`
 
 **Netherlands and Europe** (all basic)
-* `/v1/nl-energy`: Dutch hourly day-ahead power prices and the cheapest hours. `/v1/nl-energy-cost`: what a household
-  task costs now versus in the cheapest hours.
-* `/v1/eu-energy`: day-ahead prices by country. Only zones whose source licence is open (CC BY / CC0) are served;
-  others are listed as excluded. Power prices come from Energy-Charts (Fraunhofer ISE), CC BY 4.0, data from
-  Bundesnetzagentur | SMARD.de.
+* off sale since 3.129.1 (it is not clear that we may pass on the power exchange prices; the routes answer 410): `/v1/nl-energy`,
+  `/v1/nl-energy-cost`, `/v1/eu-energy`.
 * `/v1/eu-warnings`: weather warnings by country (MeteoAlarm). `/v1/ns-trains`: Dutch rail disruptions (NS API).
 * `/v1/payments`: can I pay now? Payment system status, euro FX and settlement days.
-* `/v1/nl-today`: one call with Dutch power prices, warnings and trains.
+* `/v1/nl-today`: one call with Dutch warnings and trains.
 
 **Security** (query parameters; a bad query gets a free HTTP 400): `/v1/cve-risk?cve=CVE-2021-44228` ($0.005) joins CISA KEV (CC0) and FIRST EPSS into a patch priority; `/v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20` ($0.01) lists GitHub-reviewed advisories (CC BY 4.0, via OSV) for one package version with a verdict. `/v1/security-changes` ($0.005) is the daily diff: CVEs added to KEV in the last 7 days plus GitHub-reviewed critical/high advisories of the last 2 days, each with EPSS and a priority.
 
@@ -45,7 +41,7 @@ Feed catalog (CC0) and dated sample answers: https://huggingface.co/datasets/age
 Add `?src=<tag>` (lower-case, max 24 chars: x, news, hf, ha, gh, dev, forum, dir, skill, plugin) to any public link. `/v1/stats` then shows `src_hits`: visits per tag and route as `[humans, bots]`. No IP or user data is stored.
 
 ## Who counts as a buyer
-`/v1/stats` `external.organic` leaves out our own wallets and catalogue testers (wallets that pay many different sellers once; their public payment history is on x402scan). `regular_buyers` = wallets that paid on 3+ different days in the last 30 days: judge feeds on this, not on calls or payers. Buyers can identify themselves voluntarily with `POST /requests` `{"type": "buyer", "feed": ..., "want": ..., "contact": ...}`; those rows never appear in the public list and are never sent to a model.
+`/v1/stats` `external.organic` leaves out our own wallets and catalogue testers (wallets that pay many different sellers once; their payments are public on the blockchain). `regular_buyers` = wallets that paid on 3+ different days in the last 30 days: judge feeds on this, not on calls or payers. Buyers can identify themselves voluntarily with `POST /requests` `{"type": "buyer", "feed": ..., "want": ..., "contact": ...}`; those rows never appear in the public list and are never sent to a model.
 
 ## Free MCP endpoint
 `POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `nl_energy_cheapest_hours`, `crypto_event_risk`,

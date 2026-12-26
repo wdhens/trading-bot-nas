@@ -17,7 +17,10 @@ class _Base(CoordinatorEntity, SensorEntity):
         super().__init__(coordinator)
         self._attr_unique_id = f"{DOMAIN}_{key}"
         self._attr_name = name
-        self._attr_attribution = "Data: Energy-Charts (Fraunhofer ISE) CC BY 4.0 via Agent Data Desk"
+
+    @property
+    def attribution(self):
+        return f"Data: {self.coordinator.data.get('source')}"
 
 
 class PriceNow(_Base):

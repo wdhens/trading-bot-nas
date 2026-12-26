@@ -137,8 +137,15 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.today()["asked_price"], 0)
 
     def test_connector_page_has_poke_link(self):
-        self.assertIn("https://poke.com/integrations/new?name=European+Power+Prices&amp;url=https%3A%2F%2Fx.test%2Fmcp%2Fenergy",
-                      m.connector_page("energy"))
+        self.assertIn("https://poke.com/integrations/new?name=Patch+Priority&amp;url=https%3A%2F%2Fx.test%2Fmcp%2Fpatch",
+                      m.connector_page("patch"))
+
+    def test_no_free_link_where_no_free_answer_exists(self):
+        for path in ("/v1/credit", "/v1/pass"):
+            d = json.loads(self.get(path)[2])
+            self.assertNotIn("try_free_link", d["info"], path)
+            self.assertNotIn("free answers", d["error"], path)
+        self.assertIn("0xf2c9...0f4b", m.TESTER_SHORT)
 
 
 if __name__ == "__main__":

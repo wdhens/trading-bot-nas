@@ -20,7 +20,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.nets("5000"), ["eip155:137", m.SOLANA_NET])
 
     def test_higher_price_keeps_all(self):
-        self.assertEqual(self.nets("50000"), ["eip155:137", "eip155:42161", "eip155:43114", m.SOLANA_NET])
+        self.assertEqual(self.nets("50000"), ["eip155:137", "eip155:42161", "eip155:43114", m.SOLANA_NET, m.BSC_NET, m.BSC_NET])
 
     def test_unknown_fee_not_offered(self):
         m._PAYAI_FEES["v"] = {m.SOLANA_NET: 0.00076}

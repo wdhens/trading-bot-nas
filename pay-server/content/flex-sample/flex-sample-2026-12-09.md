@@ -11,17 +11,10 @@ Window: 8 Dec 2026 18:05 UTC to 9 Dec 2026 18:04 UTC, West Denmark (DK1).
 - **Onshore wind:** mean 842 MW.
 - **DK1-NL exchange (Denmark-Netherlands interconnector):** 323 to 701 MW, mean 659, latest 700. Sign as published by Energinet: positive is import into Denmark.
 - **aFRR activation (DK1):** non-trivial in 93% of minutes. One reading of 14,139 MW is almost certainly a data error; Energinet warns real-time data may contain errors.
-- **Day-ahead price DK1 (EUR/MWh):**
-
-| Day | Mean | Min | Max |
-|---|---|---|---|
-| 8 Dec | 253 | 143 | 359 |
-| 9 Dec | 193 | 156 | 224 |
-| 10 Dec | 184 | 139 | 231 |
 
 ## What it could mean for flexible loads
 
-A hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on both carbon and price, and the spread inside each day (for example 156 to 224 EUR/MWh on 9 Dec) is what a battery or smart charger works with. This sample does not show why prices moved between days, and it covers Denmark only.
+A hedged reading, not a recommendation: hours with strong wind and lower CO2 intensity are the ones where shifting flexible demand tends to look better on carbon. This sample contains no prices, and it covers Denmark only.
 
 ## Dutch context (no live Dutch grid data in this sample)
 

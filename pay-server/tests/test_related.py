@@ -17,7 +17,7 @@ class RelatedTests(unittest.TestCase):
                 self.assertTrue(why)
 
     def test_only_on_billable(self):
-        feed = m.FEEDS_BY_PATH["/v1/nl-energy"]
+        feed = m.FEEDS_BY_PATH["/v1/regime"]
         paid = m.answer_meta(feed, {}, {}, billable=True)
         free = m.answer_meta(feed, {}, {}, billable=False)
         self.assertEqual(len(paid["related"]), 2)

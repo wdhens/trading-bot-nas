@@ -109,9 +109,9 @@ if __name__ == "__main__":
 
 
 class FlexSampleTests(unittest.TestCase):
-    def test_page_renders_with_credit_and_table(self):
+    def test_page_renders_with_credit(self):
         h = m.flex_sample_page()
-        self.assertIn("<table>", h)
+        self.assertIn("<li>", h)
         self.assertIn("CC BY 4.0", h)
         self.assertIn("/flex-sample.json", h)
         self.assertNotIn("**", h)

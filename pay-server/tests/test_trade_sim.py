@@ -314,10 +314,13 @@ class VerdictWithSimTest(unittest.TestCase):
         d = self.dims({"tested": True, "venue": "Uniswap v2", "buy_ok": True, "sell_ok": False, "sell_error": "x"})
         self.assertEqual(d["decision"], "AVOID")
 
-    def test_unreachable_simulation_lowers_confidence_only(self):
+    def test_no_clean_result_without_a_finished_test_sale(self):
         ok = self.dims({"tested": True, "venue": "Aerodrome", "buy_ok": True, "sell_ok": True, "round_trip_loss_pct": 0.6})
         no = self.dims({"tested": False, "why": "the simulation service did not answer, try again later"})
-        self.assertEqual((ok["decision"], no["decision"]), ("NO_MATERIAL_RED_FLAGS_DETECTED",) * 2)
+        self.assertEqual((ok["decision"], no["decision"]), ("NO_MATERIAL_RED_FLAGS_DETECTED", "INSUFFICIENT_DATA"))
+        self.assertIn("do not know whether this token can be sold", no["reason"])
+        listed = m.verdict_token_dims("base", T, self.RISK, ("USDbC", T), {"reserve_flags": {"active": True}, "available_usd": 5e7}, None, None, None, {"tested": False, "why": "x"})
+        self.assertEqual(listed["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")      # coins that Aave lists are judged by Aave's own data
         self.assertLess(no["confidence"], ok["confidence"])
         self.assertEqual(no["dimensions"]["trading"]["level"], "not_tested")
 
