@@ -42,7 +42,7 @@ ping("e2");
 var r="";try{r=new URL(document.referrer).hostname}catch(e){}
 var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
 
-var cm=(location.search.match(/[?&]c=([a-z]+)/)||[])[1];if(cm&&{x:1,isde:1,bright:1,overstappen:1,solarmag:1,mijnbatterij:1,anwb:1,hier:1,devto:1,bluesky:1,q:1,check:1,embed:1}[cm])ping("c-s-"+cm);
+var cm=(location.search.match(/[?&]c=([a-z]+)/)||[])[1];if(cm&&{x:1,isde:1,bright:1,overstappen:1,solarmag:1,mijnbatterij:1,anwb:1,hier:1,buurkracht:1,energieloket:1,devto:1,bluesky:1,q:1,check:1,embed:1}[cm])ping("c-s-"+cm);
 var T={bat:{n:'thuisbatterij',u:'kWh',ph:'bijvoorbeeld 5',h:'Staat bij het type, bijvoorbeeld "5 kWh". Vraag liever naar de bruikbare kWh.'},pan:{n:'zonnepanelen',u:'kWp',ph:'bijvoorbeeld 4',h:'Totaal vermogen in kWp. Heb je alleen aantal panelen en Wp per paneel? Dan: aantal × Wp ÷ 1000.'},wp:{n:'warmtepomp',u:'kW',ph:'bijvoorbeeld 6',h:'Het vermogen in kW, staat bij het type warmtepomp.'},iso:{n:'isolatie of glas',u:'m²',ph:'bijvoorbeeld 25',h:'Hoeveel vierkante meter wordt er gedaan.'}};
 var cur=null,nq=1;
 function $(i){return document.getElementById(i)}
