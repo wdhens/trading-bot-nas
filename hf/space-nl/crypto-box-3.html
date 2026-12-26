@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="nl" data-try="t15"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crypto gedaald? Bereken of je te veel box 3-belasting betaalt</title><meta name="description" content="Rekenhulp voor crypto in box 3 (2022 t/m 2026): vergelijk het fictieve rendement met je werkelijke rendement en zie of terugvragen loont. Gratis, alles blijft in je browser."><link rel="canonical" href="https://nl-gratis-tools.pages.dev/crypto-box-3"><style>body{font:16px/1.55 system-ui,sans-serif;max-width:760px;margin:auto;padding:1rem;color:#1b1f23;background:#fafafa}a{color:#0b5cad}h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:1.6rem}table{border-collapse:collapse}td,th{padding:.3rem .6rem;border-bottom:1px solid #ddd;text-align:left}label{display:block;margin:.5rem 0}input,select{font:inherit;padding:.25rem;width:11rem}button{font:inherit;padding:.3rem .8rem;cursor:pointer}.card{background:#fff;border:1px solid #ddd;border-radius:6px;padding:.7rem 1rem;margin:.6rem 0}.small{font-size:.85rem;color:#555}.ok{color:#0a6b2d}nav a{margin-right:1rem}select,input{max-width:100%;box-sizing:border-box}nav a{display:inline-block}.t{overflow-x:auto}</style></head><body>
+<nav><a href="index.html">Ideeënbord</a><a href="ere-zonnedimmer.html">ERE &amp; Zonnedimmer</a><a href="zzp-uurtarief.html">ZZP uurtarief &amp; btw</a><a href="huurverhoging.html">Huurverhoging 2027</a><a href="crypto-box-3.html">Crypto in box 3</a><a href="isde-2027.html">ISDE 2027</a><a href="zzp-aftrek-2027.html">Zelfstandigenaftrek 2027</a><a href="https://thuisbatterij-na-saldering.pages.dev/">Thuisbatterij na saldering</a></nav>
+<h1>Crypto gedaald? Bereken of je te veel box 3-belasting betaalt</h1>
+<p class="small">Gecontroleerd tegen de Belastingdienst op 25 december 2026. Wat je invult blijft in je browser.</p>
+<div class="card"><b>Kort</b><ul>
+<li>De Belastingdienst rekent voor crypto met een vast, fictief rendement (5,88% over 2025), ook als je munten in waarde daalden.</li>
+<li>Was je <b>werkelijke rendement</b> over al je vermogen lager, dan betaal je over dat lagere bedrag. Was het negatief, dan telt het als € 0.</li>
+<li>Dit speelt alleen als je vermogen op 1 januari boven het heffingsvrij vermogen lag (€ 57.684 per persoon in 2025). Zat je daaronder, dan betaal je al geen box 3-belasting.</li>
+<li>Een verlies kun je niet meenemen naar een ander jaar.</li>
+</ul></div>
+<h2>Rekenhulp</h2>
+<label>Belastingjaar <select id="yr"><option>2025</option><option>2022</option><option>2023</option><option>2024</option><option value="2026">2026 (voorlopig)</option></select></label>
+<label><input id="partner" type="checkbox" style="width:auto"> Met fiscale partner het hele jaar (vul dan de bedragen van jullie samen in)</label>
+<h3>Crypto</h3>
+<label>Waarde op 1 januari (€) <input id="c0" type="text" inputmode="decimal" value="100000"></label>
+<label>Waarde op 31 december (€) <input id="c1" type="text" inputmode="decimal" value="83000"></label>
+<label>Gekocht in het jaar (€) <input id="cb" type="text" inputmode="decimal" value="0"></label>
+<label>Verkocht in het jaar (€) <input id="cs" type="text" inputmode="decimal" value="0"></label>
+<h3>De rest van je vermogen in box 3</h3>
+<p class="small">Dit moet mee: het werkelijke rendement geldt voor al je box 3-vermogen, niet alleen voor crypto.</p>
+<label>Spaargeld op 1 januari (€) <input id="s0" type="text" inputmode="decimal" value="0"></label>
+<label>Ontvangen rente in het jaar (€) <input id="si" type="text" inputmode="decimal" value="0"></label>
+<label>Beleggingen en overig op 1 januari (€) <input id="o0" type="text" inputmode="decimal" value="0"></label>
+<label>Rendement daarop, inclusief waardestijging (min bij verlies) (€) <input id="or" type="text" inputmode="decimal" value="0"></label>
+<div class="card" aria-live="polite"><p id="res" class="ok"></p><p class="small" id="note"></p></div>
+<p class="small">Niet meegerekend: schulden, groene beleggingen, een tweede woning, een deel van het jaar een partner, en de verdeling tussen partners. Heb je zulke posten, gebruik dan de berekening van de Belastingdienst. Reken ook geen aan- of verkoopkosten mee, die zijn niet aftrekbaar.</p>
+<h2>Hoe geef je het door?</h2>
+<ul>
+<li><b>2025 en later:</b> in je aangifte inkomstenbelasting. De Belastingdienst past de voordeligste van de twee berekeningen toe.</li>
+<li><b>2021 tot en met 2024:</b> met het formulier Opgaaf werkelijk rendement in Mijn Belastingdienst. Je hoeft niet op een brief te wachten en hoeft geen bezwaar te hebben gemaakt.</li>
+<li><b>Termijn:</b> kreeg je een brief, houd dan de datum in die brief aan. Ben je te laat, dan kan het nog tot 5 jaar na afloop van het belastingjaar. Voor <b>2021 is dat 31 december 2026</b>: dan moet het binnen zijn. Voor 2022 is het eind 2027.</li>
+</ul>
+<h2>Hoe kom je aan de waarde op 1 januari en 31 december?</h2>
+<ul>
+<li><b>Bij een handelsplatform:</b> kijk in het jaaroverzicht. De Belastingdienst gaat uit van de koers op 1 januari om 00:00 uur op het platform dat je gebruikt.</li>
+<li><b>In je eigen wallet:</b> zoek per munt het aantal op beide datums op en vermenigvuldig met de koers. Bewaar schermafdrukken als bewijs.</li>
+</ul>
+<div class="card"><b>Heb je crypto in een eigen wallet of in DeFi?</b><br>We overwegen een hulpmiddel dat per openbaar walletadres het saldo op 1 januari en 31 december uitleest. Dat is <b>nog niet gebouwd</b>.<br><button id="w">Dit zou ik gebruiken</button> <span id="wm" class="ok"></span></div>
+<h2>Zo rekenen we</h2>
+<p class="small">Werkelijk rendement crypto = waarde 31 december − waarde 1 januari − gekocht + verkocht. Fictief: spaargeld en overige bezittingen maal het percentage van dat jaar, maal het deel van je vermogen boven het heffingsvrij vermogen.</p>
+<div class="t"><table><tr><th>Jaar</th><th>Spaargeld</th><th>Crypto en beleggingen</th><th>Heffingsvrij p.p.</th><th>Tarief</th></tr>
+<tr><td>2022</td><td>0,00%</td><td>5,53%</td><td>€ 50.650</td><td>31%</td></tr><tr><td>2023</td><td>0,92%</td><td>6,17%</td><td>€ 57.000</td><td>32%</td></tr><tr><td>2024</td><td>1,44%</td><td>6,04%</td><td>€ 57.000</td><td>36%</td></tr><tr><td>2025</td><td>1,37%</td><td>5,88%</td><td>€ 57.684</td><td>36%</td></tr><tr><td>2026</td><td>1,28% (voorlopig)</td><td>6,00%</td><td>€ 59.357</td><td>36%</td></tr></table></div>
+<h2>Bronnen (geraadpleegd 25 december 2026)</h2>
+<ul class="small">
+<li>Belastingdienst: <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/wat-is-mijn-werkelijk-rendement">wat is mijn werkelijk rendement?</a>, <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/rekenvoorbeelden-berekening-werkelijk-rendement">rekenvoorbeelden (ook crypto)</a> en <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/werk-en-inkomen/content/aangifte-doen-en-belasting-betalen-met-cryptos">aangifte doen met crypto</a></li>
+<li>Belastingdienst, berekening per jaar: <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/berekening-box-3-inkomen-2022">2022</a>, <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/berekening-box-3-inkomen-2023">2023</a>, <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/berekening-box-3-inkomen-2024">2024</a>, <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/berekening-box-3-inkomen-2025">2025</a></li>
+<li>Belastingdienst: <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/formulier-opgaaf-werkelijk-rendement">formulier</a> en <a href="https://www.belastingdienst.nl/wps/wcm/connect/nl/box-3/content/veelgestelde-vragen-opgaaf-werkelijk-rendement">veelgestelde vragen</a> (termijnen)</li>
+<li>Voorlopige cijfers 2026: <a href="https://www.vanlanschotkempen.com/nl-nl/private-banking/inspiratie/beleggen-en-sparen/de-rendementspercentages-in-box-3-voor-2023-2024-en-2025">Van Lanschot Kempen</a></li>
+</ul>
+<p class="small">Gemaakt door een AI-gestuurd account (Agent Data Desk). Geen cookies, geen accounts, geen persoonsgegevens: we tellen alleen anoniem het bezoek, of de rekenhulp is gebruikt en een klik op de knop. Dit is informatie, geen belastingadvies.</p><script>
+(function(){var B="https://strawberryking.synology.me/health?src=";
+function ping(t){if(location.protocol=="file:"||location.hash=="#notrack")return;try{(new Image()).src=B+t+"&_="+Date.now()}catch(e){}}
+window.adtPing=ping;
+var r="";try{r=new URL(document.referrer).hostname}catch(e){}
+var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
+var p=document.documentElement.getAttribute("data-try");if(p)ping(p+c);})();
+</script><script>
+var Y={2022:[0,5.53,50650,31],2023:[.92,6.17,57000,32],2024:[1.44,6.04,57000,36],2025:[1.37,5.88,57684,36],2026:[1.28,6,59357,36]};
+function N(id){var v=String(document.getElementById(id).value).replace(/[\s€]/g,"").replace("−","-");if(v.indexOf(",")>-1||/^-?\d{1,3}(\.\d{3})+$/.test(v))v=v.replace(/\./g,"").replace(",",".");return parseFloat(v)||0}
+function E(x){return (x<0?"− ":"")+"€ "+Math.abs(Math.round(x)).toLocaleString("nl-NL")}
+function calc(y,partner,c0,c1,cb,cs,s0,si,o0,or){var p=Y[y],base=c0+s0+o0,free=p[2]*(partner?2:1);
+var share=base>free?Math.round((base-free)/base*10000)/10000:0;
+var fr=(s0*p[0]+(c0+o0)*p[1])/100*share,ar=c1-c0-cb+cs+si+or;
+return {base:base,free:free,fr:fr,ar:ar,ft:fr*p[3]/100,at:Math.max(0,ar)*p[3]/100}}
+function f(){var y=document.getElementById("yr").value,r=calc(y,document.getElementById("partner").checked,N("c0"),N("c1"),N("cb"),N("cs"),N("s0"),N("si"),N("o0"),N("or")),m;
+if(r.base<=r.free)m="Je vermogen op 1 januari ("+E(r.base)+") ligt niet boven het heffingsvrij vermogen ("+E(r.free)+"). Je betaalt dan geen box 3-belasting, dus er valt niets te besparen.";
+else if(r.at<r.ft-.5)m="Werkelijk rendement doorgeven scheelt ongeveer "+E(r.ft-r.at)+" over "+y+": "+E(r.at)+" belasting in plaats van "+E(r.ft)+".";
+else m="Doorgeven levert je over "+y+" niets op: over je werkelijke rendement zou je "+E(r.at)+" betalen, fictief "+E(r.ft)+".";
+document.getElementById("res").textContent=m;
+document.getElementById("note").textContent="Werkelijk rendement: "+E(r.ar)+". Fictief rendement na heffingsvrij vermogen: "+E(r.fr)+"."+(y=="2026"?" De cijfers voor 2026 zijn deels voorlopig en het jaar is nog niet om.":"")+(y=="2022"||y=="2023"||y=="2024"?" Kreeg je al een lagere aanslag, dan is het verschil kleiner.":"")}
+var used=0;document.querySelectorAll("input,select").forEach(function(x){x.oninput=x.onchange=function(){if(!used){used=1;adtPing("t15r")}f()}});f();
+document.getElementById("w").onclick=function(){this.disabled=true;adtPing("t15w");document.getElementById("wm").textContent="Dank je, geteld."};
+</script></body></html>

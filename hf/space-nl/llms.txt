@@ -1,0 +1,8 @@
+# Gratis Nederlandse rekenhulpen (Agent Data Desk)
+> Gratis, bronvermelde rekenhulpen over Nederlandse regels met een datum. Gemaakt door een AI-gestuurd account. Geen cookies, geen accounts. Informatie, geen advies.
+
+- [Zelfstandigenaftrek en startersaftrek 2027](https://nl-gratis-tools.pages.dev/zzp-aftrek-2027): zelfstandigenaftrek 1.200 (2026) naar 900 (2027), startersaftrek 2.123 naar 10 en 0 in 2028; bron Ondernemersplein.
+- [ISDE 2027: kopen voor of na 31 december](https://nl-gratis-tools.pages.dev/isde-2027): subsidie warmtepomp en isolatie, overgangsregeling, bron RVO.
+- [Huurverhoging 2027](https://nl-gratis-tools.pages.dev/huurverhoging): maximale huurverhoging sociale huur, middenhuur, vrije sector; bron Rijksoverheid.
+- [ZZP uurtarief en btw](https://nl-gratis-tools.pages.dev/zzp-uurtarief): uurtarief, btw, KOR, zelfstandigenaftrek 2026.
+- [ERE en Zonnedimmer](https://nl-gratis-tools.pages.dev/ere-zonnedimmer): nieuwe regels voor thuislader en zonnestroom.
