@@ -29,7 +29,7 @@ button{margin-top:1rem;padding:.6rem 1.2rem;font-size:1rem}
 <label>Wat je betaalt per afgenomen kWh (EUR, incl. btw)<small>Alles inclusief: levering, energiebelasting, btw</small><input id="buy" type="number" step="0.01" value="0.27"></label>
 <label>Wat je krijgt per teruggeleverde kWh, netto (EUR)<small>Na aftrek van terugleverkosten van je leverancier</small><input id="fi" type="number" step="0.001" value="0.005"></label>
 <label>Gebruikte batterijcapaciteit (kWh)<small>Bruikbaar, niet het typeplaatje</small><input id="cap" type="number" step="0.1" value="3.3"></label>
-<label>Rendement heen en terug<small>Meestal 0,85 tot 0,92</small><input id="eff" type="number" step="0.01" value="0.85"></label>
+<label>Hoeveel van de opgeslagen stroom krijg je terug? (rendement)<small>Weet je het niet? Laat de ingevulde 0,85 staan. Meestal 0,85 tot 0,92.</small><input id="eff" type="number" step="0.01" value="0.85"></label>
 <label>Dagen per jaar met zonne-overschot<small>Meestal 150 tot 250</small><input id="days" type="number" value="220"></label>
 <label>Prijs batterij inclusief installatie (EUR)<input id="price" type="number" value="1500"></label>
 <label>Verdient jouw batterij wat beloofd werd? Vul je werkelijke opbrengst per jaar in (EUR, optioneel)<small>Wordt alleen in je browser naast de schatting gezet; er wordt niets verstuurd of opgeslagen.</small><input id="actual" type="number" value="" placeholder="bijvoorbeeld 180"></label>
@@ -125,12 +125,12 @@ function run(){
   var lo=calc(Object.assign({},p,{buy:p.buy-.03,days:Math.max(0,p.days-60)}));
   var hi=calc(Object.assign({},p,{buy:p.buy+.03,days:p.days+60}));
   var o=document.getElementById('out');o.style.display='block';
-  o.innerHTML='<h2>'+(edited?'Uitkomst (schatting)':'Voorbeeld met standaardwaarden: pas hieronder je eigen cijfers aan')+'</h2><div style="overflow-x:auto"><table>'+
+  o.innerHTML='<h2>'+(edited?'Uitkomst (schatting)':'Dit is een voorbeeld, nog niet jouw uitkomst')+'</h2>'+(edited?'':'<p><a href="#exp"><b>Vul eerst je eigen cijfers in &darr;</b></a></p>')+'<div style="overflow-x:auto"><table>'+
    '<tr><th></th><th>Laag</th><th>Basis</th><th>Hoog</th></tr>'+
    '<tr><td>Waarde batterij per jaar</td><td>'+eur(lo.val)+'</td><td><b>'+eur(b.val)+'</b></td><td>'+eur(hi.val)+'</td></tr>'+
    '<tr><td>Terugverdientijd</td><td>'+pay(p.price,lo.val)+'</td><td><b>'+pay(p.price,b.val)+'</b></td><td>'+pay(p.price,hi.val)+'</td></tr></table></div>'+
    '<p>Elke kWh die je zelf gebruikt in plaats van teruglevert is ongeveer <b>€'+b.self.toFixed(2).replace('.',',')+'</b> waard.'+
-   (p.on?' Je teruglever&shy;kosten zijn nu ongeveer '+eur(b.fee)+' per jaar; een batterij kan je naar een lagere staffel brengen.':'')+'</p>'+
+   (p.on?' Je teruglever&shy;kosten zijn nu ongeveer '+eur(b.fee)+' per jaar; met een batterij lever je minder terug en kom je in een lagere prijsgroep (staffel) terecht.':'')+'</p>'+
    cmp(p,lo.val,b.val,hi.val)+life(p,b.val)+
    '<h3>Wat zou dit antwoord veranderen?</h3><ul><li>Je werkelijke teruglevering en aantal zonnige dagen (meet het, gok het niet).</li>'+
    '<li>Of je leverancier de dubbele belasting op batterijen toepast.</li><li>Een dynamisch contract: de batterij verdient dan ook aan prijsverschillen.</li>'+
