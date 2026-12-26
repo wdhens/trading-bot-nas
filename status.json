@@ -1,80 +1,63 @@
 {
- "updated": 1798265958,
+ "updated": 1798291995,
  "base": "https://strawberryking.synology.me",
  "last": {
-  "t": 1798265958,
+  "t": 1798291995,
   "n": 56,
   "down": [],
-  "p50": 0.38,
+  "p50": 0.5,
   "cert_days": 55,
   "nas_30d": 100.0
  },
  "d1": {
   "runs": 5,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 80.0,
-  "worst_feeds": [
-   [
-    "/v1/event-risk",
-    80.0
-   ],
-   [
-    "/v1/lighter-funding",
-    80.0
-   ],
-   [
-    "/v1/brief",
-    80.0
-   ],
-   [
-    "/v1/regime",
-    80.0
-   ]
-  ]
+  "all_feeds_up_pct": 100.0,
+  "worst_feeds": []
  },
  "d7": {
-  "runs": 31,
+  "runs": 30,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 87.1,
+  "all_feeds_up_pct": 86.67,
   "worst_feeds": [
    [
     "/v1/event-risk",
-    87.1
+    86.67
    ],
    [
     "/v1/lighter-funding",
-    87.1
+    86.67
    ],
    [
     "/v1/brief",
-    87.1
+    86.67
    ],
    [
     "/v1/regime",
-    87.1
+    86.67
    ]
   ]
  },
  "d30": {
-  "runs": 45,
+  "runs": 46,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 91.11,
+  "all_feeds_up_pct": 91.3,
   "worst_feeds": [
    [
     "/v1/event-risk",
-    91.11
+    91.3
    ],
    [
     "/v1/lighter-funding",
-    91.11
+    91.3
    ],
    [
     "/v1/brief",
-    91.11
+    91.3
    ],
    [
     "/v1/regime",
-    91.11
+    91.3
    ]
   ]
  },
