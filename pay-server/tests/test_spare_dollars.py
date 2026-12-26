@@ -129,7 +129,7 @@ class OffSaleTest(unittest.TestCase):
             self.assertFalse(m.chain_tested("bnb"))
             self.assertTrue(m.chain_tested("sui"))
             self.assertIn("fault in our test trade", m.chain_note("bnb"))
-            for path in ("/v1/token-check", "/v1/token-verdict", "/v1/verdict", "/v1/token-track"):
+            for path in ("/v1/token-check", "/v1/token-verdict", "/v1/verdict"):       # /v1/token-track does not use the check since 3.130.0
                 query, why = m.FEEDS_BY_PATH[path]["validate"]({"token": [T], "chain": ["bnb"]})
                 self.assertIsNone(query, path)
                 self.assertTrue(why.startswith(m.NOT_SOLD), path)
