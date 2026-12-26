@@ -18,7 +18,7 @@ details{margin:1rem 0}summary{cursor:pointer;font-weight:600}.step{display:none}
 a{color:#0b5cad}.link{background:none;border:0;color:#0b5cad;text-decoration:underline;font:inherit;cursor:pointer;padding:0}
 </style>
 </head><body>
-<h1>Is dit een goede prijs? Check je offerte in 1 minuut</h1><p>Voor een thuisbatterij, zonnepanelen, warmtepomp of isolatie. Gratis. Wat je invult blijft in je eigen browser.</p>
+<h1>Is dit een goede prijs? Check je offerte in 1 minuut</h1><p>Voor een thuisbatterij, zonnepanelen, warmtepomp of isolatie. Gratis, zonder advertenties en niet betaald door installateurs. Wat je invult blijft in je eigen browser.</p>
 <div id="s1" class="step on"><h2>Waar is je offerte voor?</h2>
 <button class="big" data-t="bat">Thuisbatterij</button><button class="big" data-t="pan">Zonnepanelen</button><button class="big" data-t="wp">Warmtepomp</button><button class="big" data-t="iso">Isolatie of glas</button></div>
 <div id="s2" class="step"><h2 id="h2t"></h2>
@@ -44,12 +44,12 @@ var r="";try{r=new URL(document.referrer).hostname}catch(e){}
 var c=/(^|\.)(chatgpt\.com|openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com)$/.test(r)?"a":/(^|\.)(google\.|bing\.com|duckduckgo\.com|ecosia\.org|startpage\.com|yahoo\.com)/.test(r)?"s":"o";
 ping("t6"+c);
 var cm=(location.search.match(/[?&]c=([a-z]+)/)||[])[1];if(cm&&{x:1,isde:1,bright:1,overstappen:1,solarmag:1,mijnbatterij:1,anwb:1,hier:1,buurkracht:1,energieloket:1,devto:1,bluesky:1,q:1,check:1,embed:1}[cm])ping("c-s-"+cm);
-var T={bat:{n:'thuisbatterij',u:'kWh',ph:'bijvoorbeeld 5',h:'Staat bij het type, bijvoorbeeld "5 kWh". Vraag liever naar de bruikbare kWh.'},pan:{n:'zonnepanelen',u:'kWp',ph:'bijvoorbeeld 4',h:'Totaal vermogen in kWp. Heb je alleen aantal panelen en Wp per paneel? Dan: aantal × Wp ÷ 1000.'},wp:{n:'warmtepomp',u:'kW',ph:'bijvoorbeeld 6',h:'Het vermogen in kW, staat bij het type warmtepomp.'},iso:{n:'isolatie of glas',u:'m²',ph:'bijvoorbeeld 25',h:'Hoeveel vierkante meter wordt er gedaan.'}};
+var T={bat:{n:'thuisbatterij',u:'kWh',ph:'bijvoorbeeld 5',n2:'batterij',h:'Staat op de offerte bij het type, bijvoorbeeld "5 kWh". Zie je dat niet? Vraag de installateur: "Hoeveel kWh is bruikbaar?"'},pan:{n:'zonnepanelen',u:'kWp',ph:'bijvoorbeeld 4',n2:'installatie',h:'Totaal vermogen in kWp. Heb je alleen aantal panelen en Wp per paneel? Dan: aantal × Wp ÷ 1000.'},wp:{n:'warmtepomp',u:'kW',ph:'bijvoorbeeld 6',n2:'warmtepomp',h:'Het vermogen in kW, staat bij het type warmtepomp.'},iso:{n:'isolatie of glas',u:'m²',ph:'bijvoorbeeld 25',n2:'klus',h:'Hoeveel vierkante meter wordt er gedaan.'}};
 var cur=null,nq=1;
 function $(i){return document.getElementById(i)}
 function show(s){['s1','s2','s3'].forEach(function(x){$(x).className='step'+(x===s?' on':'')});}
 function eur(x){return '\u20ac'+Math.round(x).toLocaleString('nl-NL')}
-function fields(i){return '<h3>Offerte '+'AB'[i]+'</h3><label>Totaalprijs (in euro)<span class="hint">Onderaan de offerte, "totaal inclusief btw".</span><input id="pr'+i+'" type="number" min="0" inputmode="decimal" placeholder="bijvoorbeeld 5500"></label><label>Hoe groot? (in '+T[cur].u+')<span class="hint">'+T[cur].h+'</span><input id="sz'+i+'" type="number" min="0" step="0.1" inputmode="decimal" placeholder="'+T[cur].ph+'"></label>'}
+function fields(i){return '<h3>Offerte '+'AB'[i]+'</h3><label>Totaalprijs (in euro)<span class="hint">Onderaan de offerte, "totaal inclusief btw".</span><input id="pr'+i+'" type="number" min="0" inputmode="decimal" placeholder="bijvoorbeeld 5500"></label><label>Hoe groot is de '+T[cur].n2+'? (in '+T[cur].u+')<span class="hint">'+T[cur].h+'</span><input id="sz'+i+'" type="number" min="0" step="0.1" inputmode="decimal" placeholder="'+T[cur].ph+'"></label>'}
 document.querySelectorAll('.big').forEach(function(b){b.onclick=function(){cur=b.getAttribute('data-t');ping('qs-'+cur);nq=1;$('h2t').textContent='Wat staat er op je offerte voor '+T[cur].n+'?';$('qa').innerHTML=fields(0);$('qb').style.display='none';$('qb').innerHTML='';$('addq').style.display='';show('s2')}});
 $('addq').onclick=function(){nq=2;$('qb').innerHTML=fields(1);$('qb').style.display='block';$('addq').style.display='none'};
 $('back').onclick=function(){show('s1')};$('again').onclick=function(){show('s1')};
@@ -58,9 +58,9 @@ $('go').onclick=function(){
  if(!q.length){alert('Vul de totaalprijs in.');return}
  var t=T[cur],res='';
  q.forEach(function(x){x.pu=x.s>0?x.p/x.s:0});
- if(q.length===1){var x=q[0];res=x.s>0?'Je offerte komt neer op '+eur(x.pu)+' per '+t.u+'. ':'Je offerte is '+eur(x.p)+' in totaal. ';
-  if(cur==='bat'){res+='De Consumentenbond noemt voor een vaste thuisbatterij ongeveer €4.000 tot €6.000 in totaal, inclusief installatie en btw. Jouw totaal ('+eur(x.p)+') ligt '+(x.p<4000?'onder':x.p>6000?'boven':'binnen')+' dat bereik. Dat zegt nog niet of het een goede deal is: kijk ook naar de grootte, het merk en de garantie.'}
-  else{res+='Voor '+t.n+' hebben we geen bron gelezen die zegt wat normaal is, dus we noemen het niet goedkoop of duur. Vraag minstens drie offertes en vergelijk wat erin zit.'}}
+ if(q.length===1){var x=q[0];res='';
+  if(cur==='bat'){res='Je totaal van '+eur(x.p)+' ligt '+(x.p<4000?'onder':x.p>6000?'boven':'binnen')+' het bereik dat de Consumentenbond noemt: ongeveer €4.000 tot €6.000 voor een vaste thuisbatterij, inclusief installatie en btw. '+(x.s>0?'Per '+t.u+' betaal je '+eur(x.pu)+'. ':'')+'Dat zegt nog niet of het een goede deal is: kijk ook naar de grootte, het merk en de garantie.'}
+  else{res=(x.s>0?'Je offerte komt neer op '+eur(x.pu)+' per '+t.u+'. ':'Je offerte is '+eur(x.p)+' in totaal. ')+'Voor '+t.n+' hebben we geen bron gelezen die zegt wat normaal is, dus we noemen het niet goedkoop of duur. Vraag minstens drie offertes en vergelijk wat erin zit.'}}
  else{res='Offerte A: '+(q[0].s>0?eur(q[0].pu)+' per '+t.u:eur(q[0].p))+'. Offerte B: '+(q[1].s>0?eur(q[1].pu)+' per '+t.u:eur(q[1].p))+'. ';
   res+='Vergelijk alleen als merk, installatie, btw en garantie gelijk zijn. Welke het beste is, kunnen wij niet zeggen.';
   if(cur==='bat')res+=' Bereik uit een bron (Consumentenbond): ongeveer €4.000 tot €6.000 voor een vaste thuisbatterij, inclusief installatie en btw.'}
