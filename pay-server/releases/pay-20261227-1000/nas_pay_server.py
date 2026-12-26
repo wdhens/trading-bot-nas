@@ -17756,8 +17756,8 @@ _MCP_CALLS: Dict[str, int] = {}
 _FREE_HITS: Dict[str, int] = {}
 
 # 3.100.1: channel source tags. A link like /check?src=x counts one visit for source "x" on route "/check" in
-# /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most 40 distinct
-# tags and 40 routes per tag (extra ones are dropped, never an error). No IP or user data is stored. Tags in use:
+# /v1/stats src_hits {src: {route: [humans, bots]}}. Tag is lower-case [a-z0-9_-], max 24 chars; at most SRC_TAG_CAP
+# tags (the tags of our own pages, _PAGE_TAG_RE, are always kept) and 40 routes per tag (extra ones are dropped, never an error). No IP or user data is stored. Tags in use:
 # ops/LINKS.json in the project files (x, news, hf, ha, gh, dev, forum, dir, skill, plugin).
 _SRC_HITS: Dict[str, Dict[str, list]] = {}
 _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
@@ -17765,11 +17765,28 @@ _SRC_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,23}$")
 # words, or a word with a short number such as card-a1 or x-12. Everything else is counted as "other-tag". OWN_TAGS adds words.
 # The small Dutch pages (hf/space-nl) send t2o (page 2, visitor from a: an AI answer, s: a search engine, o: other) and v3 (a vote for idea 3).
 _OWN_TAG_WORDS = ("a b c d e v x tg telegram art bnb card builders market news hf ha gh dev forum dir skill plugin " + os.getenv("OWN_TAGS", "").lower()).split()
-_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$|^t[0-9]{1,2}[aso]$")
+_OWN_TAG_RE = re.compile("^(?:" + "|".join(re.escape(w) for w in _OWN_TAG_WORDS) + r")(?:-?[a-z]?[0-9]{1,2})?$|^t[0-9]{1,2}[asorw]$")   # r and w: "used" and "want this" on the box 3 page
+SRC_TAG_CAP = 200
+# 3.129.3: the battery and quote-check pages (hf/space-battery-nl) and the ISDE page send c-<site>, c-s-<site>, c-q-<site> (the site that linked
+# to us) and q... (a step in the quote check). Only these names: a free form would show text of strangers. A new site: add it here or in OWN_SITES.
+_OWN_SITES = ("x isde bright overstappen solarmag mijnbatterij anwb hier buurkracht energieloket devto bluesky q check embed ha homey radar tweakers "
+              "eigenhuis linkedin reddit mail vve milieucentraal consumentenbond " + os.getenv("OWN_SITES", "").lower()).split()
+_PAGE_TAG_RE = re.compile("^c-(?:[sq]-)?(?:" + "|".join(re.escape(w) for w in _OWN_SITES) + r")$|^q(?:gen|cmp-(?:bat|iso|pan|wp)|s-(?:bat|iso|pan|wp|res|copy)"
+                          r"|pay-[yn]|use-(?:share|fixed))$")
+_SRC_PAGES = {"/" + p for p in (" .well-known alerts check connectors contribute discoverability energie flex-sample free health ledger legal llms.txt mcp "
+                                "openapi.json partners requests robots.txt skill.md stablecoin-watch start status status.html stroomprijs-vandaag subscribe "
+                                "v1/ask v1/changed v1/feeds v1/nl-tax v1/signing-key v1/source-health v1/stats").split(" ")}
 
 
 def own_tag(tag: str) -> str:
-    return tag if _OWN_TAG_RE.match(tag) else "other-tag"
+    return tag if _OWN_TAG_RE.match(tag) or _PAGE_TAG_RE.match(tag) else "other-tag"
+
+
+def src_route(path: str) -> str:
+    """The page or feed as counted per tag. An address that we don't have is a stranger's text of any length: "other-page"."""
+    segs = path.rstrip("/").split("/")
+    route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
+    return route if route in _SRC_PAGES or any(f["path"] == route for f in FEEDS) or route in OFF_SALE else "other-page"
 
 
 def without_tags(raw_path: str) -> str:
@@ -17792,11 +17809,10 @@ def count_src(raw_path: str, user_agent) -> None:
         if not _SRC_RE.match(src):
             return
         src = own_tag(src)
-        segs = urllib.parse.urlparse(raw_path).path.rstrip("/").split("/")
-        route = "/" + "/".join(segs[1:3] if len(segs) > 2 and segs[1] == "v1" else segs[1:2])
+        route = src_route(urllib.parse.urlparse(raw_path).path)
         bot = client_family(user_agent).startswith("bot:")
         with _STATS_LOCK:
-            if src not in _SRC_HITS and len(_SRC_HITS) >= 40:
+            if src not in _SRC_HITS and len(_SRC_HITS) >= SRC_TAG_CAP and not _PAGE_TAG_RE.match(src):
                 return
             rows = _SRC_HITS.setdefault(src, {})
             if route not in rows and len(rows) >= 40:

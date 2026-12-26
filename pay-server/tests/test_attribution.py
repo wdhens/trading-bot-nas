@@ -1,5 +1,5 @@
 """?ref= and ?src= in a link: visit, free check, trial and sale land under that tag, once per client and day, without ourselves."""
-import http.client, json, os, sys, tempfile, threading, unittest
+import http.client, json, os, re, sys, tempfile, threading, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("PUBLIC_BASE_URL", "https://example.test")
@@ -207,6 +207,48 @@ class Attribution(unittest.TestCase):
             self.assertEqual(m.own_tag(tag), tag)
         for tag in ("t2", "t2x", "t222o", "t2o-hello", "v", "vote", "v100"):
             self.assertEqual(m.own_tag(tag), "v" if tag == "v" else "other-tag")
+
+    def test_tags_of_the_battery_and_quote_check_pages_are_kept(self):
+        for tag in ("c-bright", "c-anwb", "c-s-hier", "c-s-buurkracht", "c-q-ha", "c-s-energieloket", "qgen", "qcmp-bat", "qcmp-wp", "qs-iso",
+                    "qs-res", "qs-copy", "qpay-y", "qpay-n", "quse-share", "quse-fixed", "t15r", "t15w", "t14o", "t6s", "e1", "e2"):
+            self.assertEqual(m.own_tag(tag), tag)
+        for tag in ("c-john", "c-s-", "c-", "c-x-hier", "c-hier-06123", "qhello", "qs-john", "qpay-z", "q", "qgen-x", "t15rw", "bad-tag"):
+            self.assertEqual(m.own_tag(tag), "other-tag")
+
+    def test_every_tag_that_our_pages_send_is_known(self):
+        """Reads the pages in hf/ themselves, so a new tag on a page fails here instead of being lost in the count."""
+        hf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hf")
+        tags = set()
+        for folder in ("space-battery-nl", "space-nl"):
+            for name in sorted(os.listdir(os.path.join(hf, folder))):
+                if not name.endswith(".html"):
+                    continue
+                with open(os.path.join(hf, folder, name), encoding="utf-8") as fh:
+                    page = fh.read()
+                tags.update(re.findall(r"""\b(?:ping|adtPing|k)\(['"]([a-z0-9-]*[a-z0-9])['"]\)""", page))
+                tags.update(t + c for t in re.findall(r'data-try="([a-z0-9]+)"', page) + re.findall(r'ping\("(t[0-9]+)"\+c\)', page) for c in "aso")
+                kinds = re.findall(r'data-t="([a-z]+)"', page)
+                tags.update(pre + k for pre in re.findall(r"""ping\(['"](q[a-z]+-)['"]\+""", page) for k in kinds)
+                sites = [w.split(":")[0] for block in re.findall(r"\{((?:[a-z]+:1,?){3,})\}\[c?m\]", page) for w in block.split(",") if w]
+                tags.update(pre + w for pre in re.findall(r"""['"](c-(?:[sq]-)?)['"]\+c?m""", page) for w in sites)
+        self.assertGreater(len(tags), 40)
+        self.assertEqual({t for t in tags if m.own_tag(t) != t}, set())
+
+    def test_a_flood_of_tags_stays_small_and_page_tags_still_count(self):
+        with mock.patch.dict(m._SRC_HITS, {}, clear=True):
+            for i in range(100):
+                for w in ("x", "news", "card", "forum"):
+                    m.count_src("/%s?src=%s-%d" % ("z" * 5000 + str(i), w, i), "Mozilla/5.0")
+            self.assertEqual(len(m._SRC_HITS), m.SRC_TAG_CAP)
+            self.assertEqual({r for v in m._SRC_HITS.values() for r in v}, {"other-page"})
+            m.count_src("/health?src=c-s-anwb", "Mozilla/5.0")
+            m.count_src("/v1/fx?from=USD&to=JPY&src=x-1", "Mozilla/5.0")
+            m.count_src("/check/token/0xabc?src=x-1", "Mozilla/5.0")
+            m.count_src("/?src=x-1", "Mozilla/5.0")
+            m.count_src("/v1/eu-energy?src=x-1", "Mozilla/5.0")
+            self.assertEqual(m._SRC_HITS["c-s-anwb"], {"/health": [1, 0]})
+            self.assertEqual(set(m._SRC_HITS["x-1"]), {"other-page", "/v1/fx", "/check", "/", "/v1/eu-energy"})
+            self.assertLess(len(json.dumps(m._SRC_HITS)), 20000)
 
     def test_text_of_strangers_is_never_shown_as_a_tag(self):
         with mock.patch.dict(m._SRC_HITS, {}, clear=True):
