@@ -1,0 +1,25 @@
+# Hourly record of new BNB Chain pools (tools/pool_record.py). The data goes to a PRIVATE Hugging Face dataset;
+# this log shows counts only. Needs repo secret HF_TOKEN with write access.
+name: Pool record
+on:
+  schedule: [{cron: "47 * * * *"}]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/pool_record.py, .github/workflows/pool-record.yml]
+permissions:
+  contents: read
+concurrency: {group: pool-record, cancel-in-progress: false}
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: tools}
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN not set" && exit 1; fi
+          python3 -m pip install -q huggingface_hub
+          python3 tools/pool_record.py

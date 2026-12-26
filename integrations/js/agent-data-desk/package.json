@@ -1,6 +1,6 @@
 {
   "name": "agent-data-desk",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Vercel AI SDK tools that check a token for red flags before a trade. Pay per call with x402, first answers free.",
   "license": "MIT",
   "type": "module",
