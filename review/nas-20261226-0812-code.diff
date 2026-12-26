@@ -1,0 +1,169 @@
+Binary files reh5/deploy/__pycache__/book_recorder.cpython-313.pyc and reh6/deploy/__pycache__/book_recorder.cpython-313.pyc differ
+Binary files reh5/deploy/__pycache__/fund_watch.cpython-313.pyc and reh6/deploy/__pycache__/fund_watch.cpython-313.pyc differ
+Binary files reh5/deploy/__pycache__/nas_tick.cpython-313.pyc and reh6/deploy/__pycache__/nas_tick.cpython-313.pyc differ
+Binary files reh5/deploy/__pycache__/nas_watch.cpython-313.pyc and reh6/deploy/__pycache__/nas_watch.cpython-313.pyc differ
+Binary files reh5/deploy/__pycache__/render_worker.cpython-313.pyc and reh6/deploy/__pycache__/render_worker.cpython-313.pyc differ
+diff -ruN reh5/deploy/nas_watch.py reh6/deploy/nas_watch.py
+--- reh5/deploy/nas_watch.py	2026-12-24 13:04:04.000000000 +0000
++++ reh6/deploy/nas_watch.py	2026-12-26 08:11:31.000000000 +0000
+@@ -21,7 +21,9 @@
+ ROOT = Path(__file__).resolve().parent.parent
+ API = "https://mainnet.zklighter.elliot.ai/api/v1"
+ ACCOUNT_INDEX = int(os.environ.get("NAS_WATCH_ACCOUNT", "768928"))
+-KEY_INDEX = int(os.environ.get("NAS_WATCH_KEY", "5"))       # the bot key on the NAS (order check 2026-11-19)
++KEY_INDEX = int(os.environ.get("NAS_WATCH_KEY", "5"))       # fallback bot key (order check 2026-11-19); see active_key()
++BOT_KEY_MIN = 5                  # slots 0-4 belong to the Lighter web app / old tests; the NAS bot key is >= 5
++SCHNORR_DEADLINE = 1799971200    # 2027-01-15 00:00 UTC: Lighter drops legacy Schnorr (key_type 0) API keys
+ PER_RUN = 10                                                  # leverage txs per live daily run
+ STATE = ROOT / "state" / "nas_watch.json"
+ 
+@@ -35,13 +37,42 @@
+     return get(f"{API}/account?by=index&value={ACCOUNT_INDEX}")["accounts"][0]
+ 
+ 
+-def read_nonce(get=_get) -> int:
+-    return int(get(f"{API}/nextNonce?account_index={ACCOUNT_INDEX}&api_key_index={KEY_INDEX}")["nonce"])
++def active_key(get=_get) -> tuple[int, int | None]:
++    """(index, key_type) of the bot's key: of the keys in slots >= BOT_KEY_MIN the one that signed
++    most recently, so the heartbeat follows the bot when its key is replaced (ECDSA switch, 2026-12).
++    Falls back to KEY_INDEX when nothing can be read (key_type None)."""
++    keys = get(f"{API}/apikeys?account_index={ACCOUNT_INDEX}&api_key_index=255").get("api_keys") or []
++    cand = [k for k in keys if int(k["api_key_index"]) >= BOT_KEY_MIN]
++    if not cand:
++        return KEY_INDEX, None
++    k = max(cand, key=lambda x: int(x.get("transaction_time") or 0))
++    return int(k["api_key_index"]), k.get("key_type")
+ 
+ 
+-def judge(prev: dict | None, nonce: int, now: float) -> tuple[str, str]:
++def key_note(key_type: int | None, now: float) -> str | None:
++    """Alert while the bot still signs with a legacy Schnorr key close to the deadline."""
++    if key_type != 0:
++        return None
++    days = (SCHNORR_DEADLINE - now) / 86400
++    if days > 30:
++        return None
++    when = f"in {days:.0f} days" if days > 0 else "already"
++    return (f"NAS ALERT (key type): the bot still signs with an old-type (Schnorr) Lighter key; Lighter switches "
++            f"these off on 15 Jan 2027 ({when}) and the bot would stop trading. Tell the person the key steps "
++            f"in the thread 'Trading: Run and watch the live bot' (new ECDSA key in the Lighter app, then the "
++            f"NAS task); message the coordinator")
++
++
++def read_nonce(get=_get, key_index: int | None = None) -> int:
++    ki = KEY_INDEX if key_index is None else key_index
++    return int(get(f"{API}/nextNonce?account_index={ACCOUNT_INDEX}&api_key_index={ki}")["nonce"])
++
++
++def judge(prev: dict | None, nonce: int, now: float, key: int | None = None) -> tuple[str, str]:
+     """('ok' | 'alert' | 'first', message)."""
+-    if not prev:
++    if not prev or (key is not None and prev.get("key") not in (None, key)):
++        if prev:
++            return "first", f"NAS watch: bot key changed to slot {key} (nonce {nonce}); judged from tomorrow"
+         return "first", f"NAS watch started (bot key nonce {nonce}); judged from tomorrow"
+     hours = (now - prev["t"]) / 3600
+     if hours < 6:      # a second look soon after the first (manual run, retry): nothing to judge yet
+@@ -103,8 +134,13 @@
+ 
+ def main() -> int:
+     now = time.time()
++    key, ktype = KEY_INDEX, None
++    try:
++        key, ktype = active_key()
++    except Exception:
++        pass                     # keep the fixed slot: the nonce read below decides
+     try:
+-        nonce = read_nonce()
++        nonce = read_nonce(key_index=key)
+     except Exception as e:
+         print(f"NAS watch skipped: Lighter not reachable ({type(e).__name__})")
+         return 0
+@@ -112,8 +148,11 @@
+         prev = json.loads(STATE.read_text())
+     except (OSError, ValueError):
+         prev = None
+-    kind, msg = judge(prev, nonce, now)
++    kind, msg = judge(prev, nonce, now, key)
+     print(msg)
++    kn = key_note(ktype, now)
++    if kn:
++        print(kn)
+     try:
+         acct = get_account()
+         note = pool_note(acct, now)
+@@ -131,7 +170,7 @@
+     if kind == "keep":
+         return 0
+     STATE.parent.mkdir(parents=True, exist_ok=True)
+-    out = {"nonce": nonce, "t": now, "last": kind}
++    out = {"nonce": nonce, "t": now, "last": kind, "key": key}
+     if unknown_since:
+         out["aux_unknown_since"] = unknown_since
+     STATE.write_text(json.dumps(out))
+Binary files reh5/tests/__pycache__/test_alloc.cpython-313.pyc and reh6/tests/__pycache__/test_alloc.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_book_recorder.cpython-313.pyc and reh6/tests/__pycache__/test_book_recorder.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_cascade_bid.cpython-313.pyc and reh6/tests/__pycache__/test_cascade_bid.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_cascade_replay.cpython-313.pyc and reh6/tests/__pycache__/test_cascade_replay.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_core.cpython-313.pyc and reh6/tests/__pycache__/test_core.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_dynamic_cap.cpython-313.pyc and reh6/tests/__pycache__/test_dynamic_cap.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_failsafe.cpython-313.pyc and reh6/tests/__pycache__/test_failsafe.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_fund_watch.cpython-313.pyc and reh6/tests/__pycache__/test_fund_watch.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_indexdip.cpython-313.pyc and reh6/tests/__pycache__/test_indexdip.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_indexdip_live.cpython-313.pyc and reh6/tests/__pycache__/test_indexdip_live.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_learn_overlay.cpython-313.pyc and reh6/tests/__pycache__/test_learn_overlay.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_memory.cpython-313.pyc and reh6/tests/__pycache__/test_memory.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_nas_tick.cpython-313.pyc and reh6/tests/__pycache__/test_nas_tick.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_nas_watch.cpython-313.pyc and reh6/tests/__pycache__/test_nas_watch.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_perf.cpython-313.pyc and reh6/tests/__pycache__/test_perf.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_pool_live.cpython-313.pyc and reh6/tests/__pycache__/test_pool_live.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_preflight.cpython-313.pyc and reh6/tests/__pycache__/test_preflight.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_render_worker.cpython-313.pyc and reh6/tests/__pycache__/test_render_worker.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_reserved.cpython-313.pyc and reh6/tests/__pycache__/test_reserved.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_risk.cpython-313.pyc and reh6/tests/__pycache__/test_risk.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_safety.cpython-313.pyc and reh6/tests/__pycache__/test_safety.cpython-313.pyc differ
+Binary files reh5/tests/__pycache__/test_server_gates.cpython-313.pyc and reh6/tests/__pycache__/test_server_gates.cpython-313.pyc differ
+diff -ruN reh5/tests/test_nas_watch.py reh6/tests/test_nas_watch.py
+--- reh5/tests/test_nas_watch.py	2026-12-24 13:04:05.000000000 +0000
++++ reh6/tests/test_nas_watch.py	2026-12-26 08:11:42.000000000 +0000
+@@ -67,5 +67,34 @@
+         self.assertEqual(since, 1000)
+ 
+ 
++class KeyType(unittest.TestCase):
++    KEYS = {"api_keys": [
++        {"api_key_index": 0, "key_type": 0, "transaction_time": 5},
++        {"api_key_index": 2, "key_type": 1, "transaction_time": 900},      # web app slot: never the bot key
++        {"api_key_index": 5, "key_type": 0, "transaction_time": 100},
++        {"api_key_index": 6, "key_type": 1, "transaction_time": 300}]}
++
++    def test_active_key_is_latest_signer_from_slot_5_up(self):
++        self.assertEqual(nw.active_key(get=lambda u: self.KEYS), (6, 1))
++
++    def test_active_key_falls_back(self):
++        self.assertEqual(nw.active_key(get=lambda u: {"api_keys": []}), (nw.KEY_INDEX, None))
++
++    def test_schnorr_alert_only_near_deadline(self):
++        d = nw.SCHNORR_DEADLINE
++        self.assertIsNone(nw.key_note(0, d - 40 * DAY))
++        self.assertIn("NAS ALERT (key type)", nw.key_note(0, d - 20 * DAY))
++        self.assertIn("already", nw.key_note(0, d + DAY))
++        self.assertIsNone(nw.key_note(1, d - DAY))
++        self.assertIsNone(nw.key_note(None, d - DAY))
++
++    def test_key_switch_resets_baseline(self):
++        kind, msg = nw.judge({"nonce": 8000, "t": 0, "key": 5}, 3, DAY, key=6)
++        self.assertEqual(kind, "first")
++        self.assertIn("slot 6", msg)
++        self.assertEqual(nw.judge({"nonce": 16, "t": 0, "key": 5}, 26, DAY, key=5)[0], "ok")
++        self.assertEqual(nw.judge({"nonce": 16, "t": 0}, 26, DAY, key=5)[0], "ok")    # old state file
++
++
+ if __name__ == "__main__":
+     unittest.main()
+--- reh5/requirements.txt	2026-11-12 22:49:48.000000000 +0000
++++ reh6/requirements.txt	2026-12-26 08:12:00.000000000 +0000
+@@ -1,2 +1,2 @@
+-lighter-sdk==1.1.8
++lighter-sdk==1.3.3
+ PyYAML>=6.0
