@@ -148,7 +148,7 @@ class Logger(unittest.TestCase):
             self.assertIn("ts", line)
             m.VERDICT_LOG_MAX = 1
             m.verdict_log({"subject": "token", "decision": "AVOID"})
-            self.assertEqual(len(open(m.VERDICT_LOG_PATH).read().strip().splitlines()), 1)
+            self.assertEqual(json.loads(open(m.VERDICT_LOG_PATH).read())["decision"], "AVOID")      # 3.131.0: the full log is packed, a new one starts
         finally:
             m.VERDICT_LOG_PATH, m.VERDICT_LOG_MAX = old, oldmax
 
