@@ -1,11 +1,11 @@
 {
- "updated": 1798401233,
+ "updated": 1798414805,
  "base": "https://strawberryking.synology.me",
  "last": {
-  "t": 1798401233,
+  "t": 1798414805,
   "n": 52,
   "down": [],
-  "p50": 0.35,
+  "p50": 0.48,
   "cert_days": 53,
   "nas_30d": 100.0
  },
@@ -39,25 +39,25 @@
   ]
  },
  "d30": {
-  "runs": 52,
+  "runs": 53,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 92.31,
+  "all_feeds_up_pct": 92.45,
   "worst_feeds": [
    [
     "/v1/event-risk",
-    92.31
+    92.45
    ],
    [
     "/v1/lighter-funding",
-    92.31
+    92.45
    ],
    [
     "/v1/brief",
-    92.31
+    92.45
    ],
    [
     "/v1/regime",
-    92.31
+    92.45
    ]
   ]
  },
