@@ -179,6 +179,18 @@ def passes(token, chain="bnb"):
 
 There is a limit of about six new checks an hour per IP address. For one token by hand, use the [web page](https://strawberryking.synology.me/check?src=bnb).
 
+### A warning while you hold the token
+
+A test at the moment of buying can't see what happens later. For a token you hold for days or weeks, we also sell a warning: $1 once, 30 days, one BNB Chain token. If its main pool held at least $5,000 and loses half its liquidity within 24 hours, we warn you, usually about 9 minutes later. Slower or smaller losses give no warning. A pool can be emptied in one transaction, and then the way out is closed before the warning arrives.
+
+We replayed the warning on real past data. From 49 pools looked at, 35 lost half or more within a day, and all 35 gave a warning. The replay counted only pools that did lose half, so it shows that we catch drains, not how often we warn when nothing is wrong: we have not measured false alarms yet. The offer is new, and no warning on a buyer's token has been recorded so far. It isn't made for tokens launched today.
+
+An agent or script pays with x402 (USDC on Base), without an account. Calling this address first shows the price and the terms, and costs nothing:
+
+`https://strawberryking.synology.me/v1/token-track?token=<0x address>&chain=bnb&src=bnb`
+
+This is information, not advice.
+
 ## 4. What these tests don't tell you
 
 - **The future.** They look at one moment. The owner can change a tax, block wallets or empty the pool a minute later.
