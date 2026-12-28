@@ -32,7 +32,9 @@ jobs:
           import json,urllib.request
           urls=open('/tmp/urls').read().split()
           body=json.dumps({"host":"agentdatadesk-can-you-sell-base-tokens.static.hf.space","key":"5a3cd7d702477aefec95999a090a33c4","keyLocation":"https://agentdatadesk-can-you-sell-base-tokens.static.hf.space/5a3cd7d702477aefec95999a090a33c4.txt","urlList":urls}).encode()
-          try:
-              r=urllib.request.urlopen(urllib.request.Request("https://api.indexnow.org/indexnow",body,{"Content-Type":"application/json"}),timeout=30);print("indexnow",r.status)
-          except Exception as e: print("indexnow failed",e)
+          # any one accepting is enough: participating engines share what they receive
+          for ep in ("https://api.indexnow.org/indexnow","https://www.bing.com/indexnow","https://yandex.com/indexnow"):
+              try:
+                  r=urllib.request.urlopen(urllib.request.Request(ep,body,{"Content-Type":"application/json"}),timeout=30);print("indexnow",r.status,ep);break
+              except Exception as e: print("indexnow failed",ep,e)
           PY
