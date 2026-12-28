@@ -1,6 +1,6 @@
 # Pay server status (outside check)
 
-Checked from GitHub Actions, about every 5-10 min. Last run: 2026-12-27 23:40 UTC. Down now: nothing.
+Checked from GitHub Actions, about every 5-10 min. Last run: 2026-12-28 03:24 UTC. Down now: nothing.
 
 TLS certificate valid for 53 more days. NAS watchdog 30-day uptime (its own 5-minute checks): 100.0%.
 
@@ -8,10 +8,10 @@ TLS certificate valid for 53 more days. NAS watchdog 30-day uptime (its own 5-mi
 |---|---|---|---|
 | 24 h | 5 | 100.0% | 100.0% |
 | 7 d | 29 | 100.0% | 86.21% |
-| 30 d | 53 | 100.0% | 92.45% |
+| 30 d | 54 | 100.0% | 92.59% |
 
 Worst feeds (30 d):
-- /v1/event-risk: 92.45%
-- /v1/lighter-funding: 92.45%
-- /v1/brief: 92.45%
-- /v1/regime: 92.45%
+- /v1/event-risk: 92.59%
+- /v1/lighter-funding: 92.59%
+- /v1/brief: 92.59%
+- /v1/regime: 92.59%
