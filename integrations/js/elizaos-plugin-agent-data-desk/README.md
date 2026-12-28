@@ -55,3 +55,5 @@ agent, so it starts again when your program restarts. With a prepaid token, the 
 Failed answers are not charged. The data is not investment advice.
 
 Anyone who can talk to your agent can make it buy data, up to the budget.
+
+**Monthly plans on RapidAPI:** ECB exchange rates and software vulnerability checks (CVE, package, lockfile). Free for 100 calls a month, then $9 or $29 a month. [Agent Data Desk on RapidAPI](https://rapidapi.com/agentdatadesk/api/agent-data-desk-fx-and-security-data)

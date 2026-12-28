@@ -57,3 +57,5 @@ one client object, so it starts again when your program restarts. With a prepaid
 Failed answers are not charged. The data is not investment advice.
 
 To change the limits: `get_tools(DataDeskClient(max_price_usd=0.02, budget_usd=0.25))`.
+
+**Monthly plans on RapidAPI:** ECB exchange rates and software vulnerability checks (CVE, package, lockfile). Free for 100 calls a month, then $9 or $29 a month. [Agent Data Desk on RapidAPI](https://rapidapi.com/agentdatadesk/api/agent-data-desk-fx-and-security-data)
