@@ -62,3 +62,5 @@ Failed answers are not charged. The data is not investment advice.
 To change the limits: `dataDeskTools({ maxPriceUsd: 0.02, budgetUsd: 0.25 })`. To call a feed yourself, use
 `new DataDeskClient().get("/v1/token-risk", { token: "0x...", chain: "base" })`. The free token check is
 `new DataDeskClient().freeCheck("0x...", "base")`. It is limited to about 6 new checks per hour for each IP address.
+
+**Monthly plans on RapidAPI:** ECB exchange rates and software vulnerability checks (CVE, package, lockfile). Free for 100 calls a month, then $9 or $29 a month. [Agent Data Desk on RapidAPI](https://rapidapi.com/agentdatadesk/api/agent-data-desk-fx-and-security-data)

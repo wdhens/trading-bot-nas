@@ -58,3 +58,5 @@ cd js && npm install && npm test
 Set the same new version in every package (also `__version__` in `client.py` and `VERSION` in `client.ts`), merge, then
 run the "Publish framework packages" workflow by hand, once for
 each target: `pypi-core` first, then `pypi-langchain`, `pypi-crewai` and `npm`. [PUBLISHING.md](PUBLISHING.md) has the one-time setup.
+
+**Monthly plans on RapidAPI:** ECB exchange rates and software vulnerability checks (CVE, package, lockfile). Free for 100 calls a month, then $9 or $29 a month. [Agent Data Desk on RapidAPI](https://rapidapi.com/agentdatadesk/api/agent-data-desk-fx-and-security-data)
