@@ -23,7 +23,7 @@
  },
  "last": {
   "a": [
-   2,
+   4,
    2
   ],
   "art": [
@@ -53,6 +53,10 @@
   "x-1|/v1/fx": [
    1,
    0
+  ],
+  "x|/discoverability": [
+   0,
+   1
   ]
  },
  "log": [
@@ -660,11 +664,54 @@
    },
    "tags_in_memory": 7,
    "uptime_sec": 31544
+  },
+  {
+   "at": "2026-12-28T01:04Z",
+   "net": {
+    "a": [
+     11,
+     11
+    ],
+    "art": [
+     0,
+     1
+    ],
+    "a|/v1/feeds": [
+     2,
+     1
+    ],
+    "bnb": [
+     0,
+     1
+    ],
+    "c-s-anwb": [
+     1,
+     0
+    ],
+    "other-tag": [
+     1,
+     0
+    ],
+    "t6o": [
+     12,
+     0
+    ],
+    "x-1|/v1/fx": [
+     1,
+     0
+    ],
+    "x|/discoverability": [
+     0,
+     4
+    ]
+   },
+   "tags_in_memory": 8,
+   "uptime_sec": 50683
   }
  ],
  "total": {
   "a": [
-   9,
+   11,
    11
   ],
   "art": [
@@ -1045,7 +1092,7 @@
   ],
   "x|/discoverability": [
    0,
-   3
+   4
   ],
   "x|/v1/eu-energy": [
    1,
