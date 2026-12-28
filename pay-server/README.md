@@ -71,6 +71,7 @@ Python: see the same quickstart (`pip install "x402[evm,httpx]"`).
   It checks `latest.json` daily, tests a new version on a spare port, switches over, and rolls back on failure.
 * Status for the owner: `pay-server-STATUS.txt` next to the files on the NAS.
 * Tests: `python3 -m unittest discover -s pay-server/tests` (offline, no network).
+* Request limits: a free answer is taken before the work and given back if the source fails; at most `MAX_CONNECTIONS` (64) requests at once, then 503.
 * Environment (set in the Synology task, never in the repo): `PUBLIC_BASE_URL`, `CDP_API_KEY_ID`,
   `CDP_API_KEY_SECRET`. Optional: `PAY_SELF_WALLETS` (the owner's own paying wallets, comma separated: their test
   payments are not counted as outside sales), `PAY_FORWARDED_USD` (outside revenue already moved to the bot),
