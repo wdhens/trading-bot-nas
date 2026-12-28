@@ -1,9 +1,9 @@
 {
- "updated": "2026-12-23",
+ "updated": "2026-12-28",
  "chains": {
   "base": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     null,
     null
@@ -23,7 +23,7 @@
   },
   "ethereum": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
@@ -43,15 +43,15 @@
   },
   "arbitrum": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     null,
     null
    ],
    "known_traps_caught": false,
    "changed": null,
-   "sample": 33,
-   "tested": 33,
+   "sample": 31,
+   "tested": 31,
    "checks": {
     "known": true,
     "coverage": true,
@@ -63,15 +63,15 @@
   },
   "bnb": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
    ],
    "known_traps_caught": true,
    "changed": null,
-   "sample": 188,
-   "tested": 188,
+   "sample": 169,
+   "tested": 169,
    "checks": {
     "known": true,
     "coverage": true,
@@ -83,15 +83,15 @@
   },
   "polygon": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     null,
     null
    ],
    "known_traps_caught": false,
    "changed": null,
-   "sample": 38,
-   "tested": 38,
+   "sample": 37,
+   "tested": 37,
    "checks": {
     "known": true,
     "coverage": true,
@@ -103,7 +103,7 @@
   },
   "optimism": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     null,
     null
@@ -123,15 +123,15 @@
   },
   "solana": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
    ],
    "known_traps_caught": false,
    "changed": null,
-   "sample": 104,
-   "tested": 103,
+   "sample": 106,
+   "tested": 104,
    "checks": {
     "known": true,
     "coverage": true,
@@ -143,7 +143,7 @@
   },
   "tron": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
@@ -163,14 +163,14 @@
   },
   "ton": {
    "paid_report": false,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
    ],
    "known_traps_caught": null,
    "changed": null,
-   "sample": 96,
+   "sample": 97,
    "tested": 96,
    "checks": {
     "known": true,
@@ -183,7 +183,7 @@
   },
   "sui": {
    "paid_report": true,
-   "checked": "2026-12-23",
+   "checked": "2026-12-28",
    "runs": [
     true,
     true
