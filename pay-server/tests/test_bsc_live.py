@@ -112,7 +112,8 @@ class Live(unittest.TestCase):
                                    "asset": m.BSC_TOKENS[0][0], "payTo": m.PAY_TO}))
         self.assertEqual(self.calls, [])
 
-    def test_header_fits_and_only_bnb_gives_way(self):
+    def test_header_fits_and_only_avalanche_and_polygon_make_room_for_bnb(self):
+        """Reversed on purpose in 3.131.0: BNB Chain gave way first until then."""
         for f in m.FEEDS:
             pr = m.payment_required_v2(f, "PAYMENT-SIGNATURE header is required")
             h = m.payment_required_header(pr)
@@ -121,7 +122,8 @@ class Live(unittest.TestCase):
             self.assertIn("bazaar", d["extensions"], f["path"])
             with mock.patch.object(m, "EXTRA_CHAINS", [c for c in m.EXTRA_CHAINS if c != "bsc"]):
                 off = json.loads(base64.b64decode(m.payment_required_header(m.payment_required_v2(f, "PAYMENT-SIGNATURE header is required"))))
-            self.assertLessEqual({a["network"] for a in off["accepts"]}, {a["network"] for a in d["accepts"]}, f["path"])
+            self.assertLessEqual({a["network"] for a in off["accepts"]} - {"eip155:43114", "eip155:137"}, {a["network"] for a in d["accepts"]}, f["path"])
+            self.assertEqual("eip155:56" in {a["network"] for a in d["accepts"]}, "eip155:56" in {a["network"] for a in pr["accepts"]}, f["path"])
 
 
 if __name__ == "__main__":
