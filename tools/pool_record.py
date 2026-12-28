@@ -208,7 +208,7 @@ def later(rows, age, block, bnb, now):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local")
-    ap.add_argument("--max", type=int, default=4000, help="most new pairs in one run; the rest waits for the next run")
+    ap.add_argument("--max", type=int, default=30000, help="most new pairs in one run; the rest waits for the next run")
     args = ap.parse_args()
     store = Store(args.local)
     raw = store.read("state.json")
