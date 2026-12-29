@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 import requests
 
-__version__ = "0.1.13"
+__version__ = "0.1.14"
 
 BASE_URL = "https://strawberryking.synology.me"
 NETWORK = "eip155:8453"
@@ -89,7 +89,7 @@ class DataDeskClient:
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Return the full answer of one feed: ``data`` plus cache age, receipt and metadata."""
         if not _PATH.fullmatch(path):
-            raise DataDeskError(f"Not a feed path: {path!r}. Use a path from the catalogue, such as /v1/regime.")
+            raise DataDeskError(f"Not a feed path: {path!r}. Use a path from the catalogue, such as /v1/fx.")
         query = {k: str(v) for k, v in (params or {}).items() if v is not None and v != ""}
 
         if self._token:
@@ -111,8 +111,8 @@ class DataDeskClient:
     def changed(self, path: str, since: int) -> dict[str, Any]:
         """Check for free whether a market signal changed since ``since`` (unix seconds). Never pays.
 
-        ``changed`` is True, False, or None when the server does not know. Covers /v1/regime and
-        /v1/signal without parameters.
+        ``changed`` is True, False, or None when the server does not know. Works only for
+        the few feeds that the server supports, without parameters.
         """
         response = self._send("/v1/changed", {"feed": path, "since": str(int(since))}, {})
         if response.status_code == 404:
