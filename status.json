@@ -1,66 +1,66 @@
 {
- "updated": 1798549525,
+ "updated": 1798577173,
  "base": "https://strawberryking.synology.me",
  "last": {
-  "t": 1798549525,
+  "t": 1798577173,
   "n": 52,
   "down": [],
-  "p50": 0.47,
-  "cert_days": 52,
+  "p50": 0.5,
+  "cert_days": 51,
   "nas_30d": 100.0
  },
  "d1": {
-  "runs": 3,
+  "runs": 4,
   "site_uptime_pct": 100.0,
   "all_feeds_up_pct": 100.0,
   "worst_feeds": []
  },
  "d7": {
-  "runs": 29,
+  "runs": 28,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 86.21,
+  "all_feeds_up_pct": 85.71,
   "worst_feeds": [
    [
     "/v1/event-risk",
-    86.21
+    85.71
    ],
    [
     "/v1/lighter-funding",
-    86.21
+    85.71
    ],
    [
     "/v1/brief",
-    86.21
+    85.71
    ],
    [
     "/v1/regime",
-    86.21
+    85.71
    ]
   ]
  },
  "d30": {
-  "runs": 58,
+  "runs": 59,
   "site_uptime_pct": 100.0,
-  "all_feeds_up_pct": 93.1,
+  "all_feeds_up_pct": 93.22,
   "worst_feeds": [
    [
     "/v1/event-risk",
-    93.1
+    93.22
    ],
    [
     "/v1/lighter-funding",
-    93.1
+    93.22
    ],
    [
     "/v1/brief",
-    93.1
+    93.22
    ],
    [
     "/v1/regime",
-    93.1
+    93.22
    ]
   ]
  },
- "cert_days": 52,
+ "cert_days": 51,
  "nas_watchdog_30d_pct": 100.0
 }
