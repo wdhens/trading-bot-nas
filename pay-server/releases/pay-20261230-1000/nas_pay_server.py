@@ -366,6 +366,11 @@ def _provenance_block(key: str) -> Optional[Dict[str, Any]]:
             "retrieved_via": "NAS cache, see age_sec in the response meta"}
 
 
+def max_stale(key: str) -> int:
+    """How long an old copy may be handed out when the source is down. Weather warnings: not at all, MeteoAlarm's terms set a limit of 10 minutes."""
+    return 0 if key == "eu_warnings_out" else MAX_STALE_SEC
+
+
 def _cached(key: str, ttl_sec: int, builder_fn: Callable[[], Dict]) -> Tuple[Dict, Dict]:
     """Return (data, meta). Only one thread rebuilds a key at a time, so a burst of
     paying agents never triggers N identical upstream calls (protects RAM + rate limits)."""
@@ -385,7 +390,7 @@ def _cached(key: str, ttl_sec: int, builder_fn: Callable[[], Dict]) -> Tuple[Dic
             if _pb:
                 fresh = dict(fresh, provenance=_pb)
         except Exception as exc:
-            if entry is not None and now - entry["ts"] < ttl_sec + MAX_STALE_SEC:
+            if entry is not None and now - entry["ts"] < ttl_sec + max_stale(key):
                 feed_health_note(key, "stale", str(exc))
                 return entry["data"], {"age_sec": int(now - entry["ts"]), "stale": True}
             feed_health_note(key, "fail", str(exc))
@@ -19558,6 +19563,8 @@ def alert_validate(body: Any) -> Tuple[Optional[Dict[str, Any]], str]:
         params, perr = feed["validate"]({str(k): [str(v)] for k, v in raw.items()})
         if params is None:
             return None, "params: " + perr
+        if stop_reason(feed["path"], params):
+            return None, stop_reason(feed["path"], params)[1]
     elif raw:
         return None, "This feed takes no params"
     field = str(body.get("field") or "")
@@ -21406,7 +21413,7 @@ def answer_meta(feed: Dict, data: Any, meta: Dict, billable: bool, now: Optional
     ttl = int(feed.get("ttl") or 60)
     out: Dict[str, Any] = {"endpoint": feed["path"], "as_of_utc": _utc(now - age), "generated_utc": _utc(now),
                            "staleness_seconds": age, "fresh_within_seconds": ttl,
-                           "max_staleness_seconds": ttl + MAX_STALE_SEC, "stale": bool(meta.get("stale")),
+                           "max_staleness_seconds": ttl + max_stale(str(feed.get("key"))), "stale": bool(meta.get("stale")),
                            "billable": bool(billable)}
     sources: List[Any] = []
     missing: List[Any] = []

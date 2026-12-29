@@ -42,7 +42,24 @@ class Warnings(unittest.TestCase):
             self.assertRaises(RuntimeError, m.build_eu_warnings_query, {"country": "netherlands"})
 
 
+    def test_no_old_copy_when_the_source_is_down(self):
+        f, now = m.FEEDS_BY_PATH["/v1/eu-warnings"], time.time()
+        for key in ("eu_warnings", "eu_warnings_out"):
+            m._CACHE[key] = {"ts": now - 600, "data": self.full(600)}
+        self.addCleanup(m._CACHE.clear)
+        with mock.patch.object(m, "build_eu_warnings", side_effect=OSError("down")):
+            self.assertRaises(RuntimeError, m.build_feed_answer, f, None)
+            self.assertRaises(RuntimeError, m.build_feed_answer, f, {"country": "netherlands"})
+        self.assertEqual(m.answer_meta(f, {}, {}, billable=True)["max_staleness_seconds"], f["ttl"])
+        self.assertEqual(m.max_stale("fx"), m.MAX_STALE_SEC)
+
+
 class OffSale(unittest.TestCase):
+    def test_no_alert_on_the_stopped_peg_check(self):
+        body = {"feed": "/v1/stablecoins", "params": {"coin": "USDC"}, "field": "deviation_bps", "op": ">", "value": 50}
+        self.assertIn("no longer for sale", m.alert_validate(body)[1])
+        self.assertEqual(m.alert_validate(dict(body, params={"view": "chains"}, field="total"))[1], "")
+
     def test_peg_by_the_other_door(self):
         self.assertEqual(m.stop_reason("/v1/stablecoins", {"coin": "USDC"})[0], 410)
         self.assertEqual(m.stop_reason("/v1/stablecoins", {"coin": ["USDC"]})[0], 410)
