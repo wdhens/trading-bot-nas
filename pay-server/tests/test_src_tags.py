@@ -40,7 +40,7 @@ class SrcTags(unittest.TestCase):
         self.assertEqual(m._SRC_HITS["x"], {"other-page": [60, 0]})
         for f in m.FEEDS:
             m.count_src(f["path"] + "?src=x", BROWSER)
-        self.assertEqual(len(m._SRC_HITS["x"]), 40)
+        self.assertEqual(len(m._SRC_HITS["x"]), min(40, 1 + len(m.FEEDS)))
 
 
 if __name__ == "__main__":

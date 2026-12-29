@@ -122,8 +122,8 @@ class OffSale(unittest.TestCase):
             import gzip
             row = {"data": {"SECRET": "from-an-exchange"}}
             with gzip.open(os.path.join(d, "2026-12-24.json.gz"), "wt") as fh:
-                json.dump({"taken_utc": "x", "feeds": {k: row for k in ("regime", "lighter_funding", "fear_greed", "stablecoins", "event_risk")}}, fh)
-            for key in ("regime", "lighter_funding", "stablecoins", "event_risk"):
+                json.dump({"taken_utc": "x", "feeds": {k: row for k in ("fear_greed", "stablecoins", "event_risk")}}, fh)
+            for key in ("stablecoins", "event_risk"):
                 self.assertNotIn("SECRET", json.dumps(m.preview_doc(m.FEEDS_BY_KEY[key], d)))
             self.assertIn("SECRET", json.dumps(m.preview_doc(m.FEEDS_BY_KEY["fear_greed"], d)))
         self.assertIsNone(m.validate_as_of_params({"source": ["feedtape"], "at": ["2026-12-01"]})[0])
@@ -153,19 +153,19 @@ class OffSale(unittest.TestCase):
             for pool in ("ETH-USDC", "WETH-USDT", "CBBTC-WETH", "ARB-ETH"):
                 self.assertIsNotNone(v({"pool": [pool]})[0], (path, pool))
 
-    def test_old_regime_changes_are_not_counted(self):
+    def test_changes_under_old_rules_are_not_counted(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(m, "CHANGE_PATH", os.path.join(d, "c.json")):
             now = 1798200000
             old = {"state": "crowded_long", "tracked_since": now - 9 * 86400, "changes": [now - 5000], "checked": now - 100}
-            m._save_json(m.CHANGE_PATH, {"/v1/regime": dict(old)})
+            m._save_json(m.CHANGE_PATH, {"/v1/fear-greed": dict(old)})
             self.assertEqual(m.change_check({"since": [str(now - 6000)]}, now)[1]["status"], "unknown")
-            answers = {"/v1/regime": {"decision": {"label": "neutral"}}}
+            answers = {"/v1/fear-greed": {"regime": "neutral"}}
             with mock.patch.object(m, "build_feed_answer", lambda f, p: (answers[f["path"]], {})):
                 m.change_watch_once(now)
                 m.change_watch_once(now + 900)
             got = m.change_check({"since": [str(now - 6000)]}, now + 900)[1]
             self.assertEqual((got["status"], got["changes_7d"], got["changed"]), ("ok", 0, None))
-            self.assertEqual(m._load_json(m.CHANGE_PATH)["/v1/regime"]["tracked_since"], now)       # reset once, not each time
+            self.assertEqual(m._load_json(m.CHANGE_PATH)["/v1/fear-greed"]["tracked_since"], now)       # reset once, not each time
 
     def test_collector_is_off(self):
         self.assertFalse(m.LIQ_COLLECT)

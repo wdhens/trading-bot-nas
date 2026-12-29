@@ -46,7 +46,7 @@ class Buyers(unittest.TestCase):
         self.assertNotIn("secret-use-xyz", json.dumps(rl.prefilter(rows)))
 
     def test_answer_offers_optional_contact(self):
-        x = m.answer_extras(m.FEEDS_BY_PATH["/v1/regime"])["stay_in_touch"]
+        x = m.answer_extras(m.FEEDS_BY_PATH["/v1/fear-greed"])["stay_in_touch"]
         self.assertTrue(x["optional"])
         self.assertIsNone(m.validate_request(x["body"])[1])
         self.assertIn('"type": "buyer"', m.llms_txt())

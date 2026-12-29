@@ -47,7 +47,7 @@ class Attribution(unittest.TestCase):
 
     def test_tag_follows_the_visitor_to_trial_and_sale(self):
         self.get("/?ref=market")
-        self.assertEqual(self.get("/v1/stablecoins?coin=USDC&trial=1")[0], 200)
+        self.assertEqual(self.get("/v1/stablecoins?view=chains&trial=1")[0], 200)
         self.assertEqual((self.rows()["market"]["free_answer"], self.rows()["market"]["visit"]), (1, 1))
         m.record_sale(FEED, {"payer": "0x" + "4" * 40}, UA, "1.1.1.1")
         with m._STATS_LOCK:
@@ -85,8 +85,8 @@ class Attribution(unittest.TestCase):
             self.assertEqual(m.ref_summary()["paid"], {})
 
     def test_a_tag_never_breaks_or_changes_a_paid_feed(self):
-        st, body = self.get("/v1/stablecoins?coin=USDC&trial=1&ref=builders", Accept="application/json")
-        self.assertEqual((st, json.loads(body)["data"]["params"]), (200, {"coin": "USDC", "chain": "ethereum"}))
+        st, body = self.get("/v1/stablecoins?view=chains&trial=1&ref=builders", Accept="application/json")
+        self.assertEqual((st, json.loads(body)["data"]["params"]), (200, {"view": "chains"}))
         for path, want in (("/v1/a?ref=x", "/v1/a"), ("/v1/a?x=1&src=y&z=2", "/v1/a?x=1&z=2"), ("/check?ref=x", "/check?ref=x"),
                            ("/v1/a?pref=1", "/v1/a?pref=1"), (m.XM_FEED["path"] + "?ref=x&src=y", m.XM_FEED["path"] + "?ref=x")):
             self.assertEqual(m.without_tags(path), want)

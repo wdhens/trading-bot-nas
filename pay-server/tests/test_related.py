@@ -17,10 +17,10 @@ class RelatedTests(unittest.TestCase):
                 self.assertTrue(why)
 
     def test_only_on_billable(self):
-        feed = m.FEEDS_BY_PATH["/v1/regime"]
+        feed = m.FEEDS_BY_PATH["/v1/stablecoins"]
         paid = m.answer_meta(feed, {}, {}, billable=True)
         free = m.answer_meta(feed, {}, {}, billable=False)
-        self.assertEqual(len(paid["related"]), 2)
+        self.assertEqual(len(paid["related"]), 1)
         self.assertNotIn("related", free)
 
     def test_other_routes_unchanged(self):

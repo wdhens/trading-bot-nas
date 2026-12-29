@@ -105,6 +105,11 @@ class FailedReads(unittest.TestCase):
                 return "0x0"
             raise RuntimeError("{} {}: {{'code': 3, 'message': 'execution reverted'}}".format(url, method))
         self.assertNotIn("contract", self.nodes(refuses)["reads_failed"])
+        for text in ("invalid jump destination", "stack limit reached 1024 (1023)", "write protection", "return data out of bounds", "gas required exceeds allowance (50000000)",
+                     "max call depth exceeded"):
+            self.assertTrue(m._CONTRACT_SAID_NO.search(text), text)
+        for text in ("timed out", "HTTP Error 429: Too Many Requests", "execution aborted (timeout = 5s)", "missing trie node"):
+            self.assertFalse(m._CONTRACT_SAID_NO.search(text), text)
         self.assertIsNone(m._READS.unread)
 
     def test_free_check_is_never_clean_on_a_failed_read(self):
@@ -120,6 +125,17 @@ class FailedReads(unittest.TestCase):
                     m.build_verdict_sold({})
                 else:
                     self.assertRaises(m.StoppedFeed, m.build_verdict_sold, {})
+
+    def test_pool_with_an_unknown_price_is_not_an_empty_pool(self):
+        leg = {"risk": {"flags": [], "erc20": {}, "ownership": {}, "proxy": {}}, "listing": ("X", "0x1"), "reserve": None, "peg": None, "liq": None, "owner_kind": None, "sim": None, "failed": []}
+        for usd, depth in (((2000.0, 1.0), 4002000.0), ((None, 1.0), None)):
+            px = iter(usd)
+            with mock.patch.multiple(m, build_pool_check=lambda *a: {"pool_onchain": {"pool": "0x" + "1" * 40, "chain": "base"}, "answer": {"label": "fees_above_loss", "confidence": 0.8}},
+                                     _pool_token=lambda c, t: "0x" + "2" * 40, _verdict_inputs=lambda c, t: dict(leg, failed=[]), _token_usd=lambda *a: next(px),
+                                     _eth_call=lambda *a: hex(2000 * 10 ** 18)[2:].rjust(64, "0"), _erc20_decimals=lambda *a: 18, verdict_log=lambda e: None):
+                v = m.build_verdict_pool("ETH-USDC")
+            self.assertEqual((v["pool_depth_usd"], "pool balances" in v["reads_failed"]), (depth, depth is None))
+            self.assertEqual(v["dimensions"]["liquidity"]["level"], "low" if depth else "unknown")
 
     def test_every_sold_route_uses_it(self):
         for f in m.FEEDS:
