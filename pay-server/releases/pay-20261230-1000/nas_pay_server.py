@@ -1598,7 +1598,7 @@ def parse_meteoalarm(xml_text: Any, now_ts: int) -> List[Dict[str, Any]]:
     for _ev, e in ET.iterparse(src, events=("end",)):
         if e.tag != _ATOM + "entry":
             continue
-        original = next((x.get("href") for x in e.findall(_ATOM + "link") if str(x.get("href") or "").startswith("https://feeds.meteoalarm.org/")), None)
+        original = next((x.get("href") for x in e.findall(_ATOM + "link") if str(x.get("href") or "").startswith("https://feeds.meteoalarm.org/api/v1/warnings/")), None)
 
         def g(tag: str) -> str:
             el = e.find(_CAP + tag)

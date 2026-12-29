@@ -7,7 +7,7 @@ from unittest import mock
 from test_pay_server import m
 
 ATOM = """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2"><entry><title>Yellow Wind Warning issued for Netherlands - Zeeland</title>
-<link href="https://evil.example/x"/><link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-netherlands/abc"/>
+<link href="https://evil.example/x"/><link href="https://feeds.meteoalarm.org/feeds/x?geocode=NL804"/><link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-netherlands/abc"/>
 <cap:areaDesc>Zeeland</cap:areaDesc><cap:event>wind</cap:event><cap:severity>Moderate</cap:severity><cap:sent>2030-01-01T06:00:00+00:00</cap:sent>
 <cap:onset>2030-01-01T10:00:00+00:00</cap:onset><cap:expires>2030-01-01T20:00:00+00:00</cap:expires><cap:identifier>1</cap:identifier></entry></feed>"""
 
