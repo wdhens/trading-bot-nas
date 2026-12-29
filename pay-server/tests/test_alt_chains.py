@@ -49,7 +49,7 @@ class Solana(unittest.TestCase):
 
     def test_no_rights_and_deep_pool(self):
         r = verdict(mint(), DEEP_POOL)
-        self.assertEqual(r["answer"]["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertEqual(r["answer"]["decision"], "INSUFFICIENT_DATA")      # 3.132.0: no clean result without a finished test sale, as on EVM chains
         self.assertEqual(r["dimensions"]["trading"]["level"], "not_tested")
         self.assertTrue(any("simulated" in x for x in r["not_checked"]))
 
