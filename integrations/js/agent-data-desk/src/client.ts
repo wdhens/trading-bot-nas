@@ -2,7 +2,7 @@ import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-export const VERSION = "0.1.14";
+export const VERSION = "0.1.15";
 const BASE_URL = "https://strawberryking.synology.me";
 const NETWORK = "eip155:8453";
 const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -104,7 +104,7 @@ export class DataDeskClient {
   /** The full answer of one feed: `data` plus cache age, receipt and metadata. */
   async get(path: string, params: Record<string, unknown> = {}): Promise<FeedAnswer> {
     if (!FEED_PATH.test(path)) {
-      throw new DataDeskError(`Not a feed path: ${JSON.stringify(path)}. Use a path from the catalogue, such as /v1/fx.`);
+      throw new DataDeskError(`Not a feed path: ${JSON.stringify(path)}. Use a path from the catalogue, such as /v1/regime.`);
     }
     let reply: Reply;
     if (this.token) {
@@ -126,8 +126,7 @@ export class DataDeskClient {
 
   /**
    * Check for free whether a market signal changed since `since` (unix seconds). Never pays. `changed` is true, false,
-   * or null when the server does not know. Works only for the few feeds that the server
-   * supports, without parameters.
+   * or null when the server does not know. Covers /v1/regime without parameters.
    */
   async changed(path: string, since: number): Promise<{ changed: boolean | null; [key: string]: unknown }> {
     const reply = await this.send("/v1/changed", { feed: path, since: Math.trunc(since) }, {});

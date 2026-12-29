@@ -159,11 +159,12 @@ test("the change check is always free", async () => {
       Response.json({ error: "Not found" }, { status: 404 }),
       quote(),
     );
-    const run = () => client.changed("/v1/fear-greed", 1797900000);
+    const check = toolDefinitions.find((d) => d.name === "market_signal_changed");
+    const run = () => check?.run(client, { signal: "regime", since: 1797900000 });
     assert.deepEqual(await run(), { changed: null });
-    await assert.rejects(run(), /unknown/);
-    await assert.rejects(run(), { name: "DataDeskError" });
-    assert.equal(calls[0]?.url.searchParams.get("feed"), "/v1/fear-greed");
+    assert.match(JSON.stringify(await run()), /unknown/);
+    assert.match(JSON.stringify(await run()), /error/);
+    assert.equal(calls[0]?.url.searchParams.get("feed"), "/v1/regime");
     for (const call of calls) {
       assert.ok(!signed(call) && !call.headers.has("X-Trial") && !call.headers.has("Authorization"));
     }
@@ -178,7 +179,7 @@ test("runs inside the AI SDK", async () => {
     doGenerate: async () =>
       (step++ === 0
         ? {
-            content: [{ type: "tool-call", toolCallId: "1", toolName: "token_risk", input: '{"token":"0xabc"}' }],
+            content: [{ type: "tool-call", toolCallId: "1", toolName: "crypto_market_regime", input: '{"coin":"ETH"}' }],
             finishReason: { unified: "tool-calls" },
             usage,
             warnings: [],
@@ -187,5 +188,5 @@ test("runs inside the AI SDK", async () => {
   });
   const result = await generateText({ model, prompt: "x", tools: dataDeskTools(client), stopWhen: isStepCount(2) });
   assert.equal(result.text, "done");
-  assert.equal(calls[0]?.url.search, "?token=0xabc&chain=base");
+  assert.equal(calls[0]?.url.search, "?coin=ETH");
 });

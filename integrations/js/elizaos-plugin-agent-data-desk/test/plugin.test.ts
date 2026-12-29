@@ -10,7 +10,7 @@ const action = (name: string) => {
 };
 
 test("actions describe their parameters", () => {
-  assert.equal(plugin.actions?.length, 8);
+  assert.equal(plugin.actions?.length, 10);
   const [pool, chain, range] = action("LIQUIDITY_POOL_CHECK").parameters ?? [];
   assert.deepEqual([pool?.name, pool?.required, pool?.schema.type], ["pool", true, "string"]);
   assert.deepEqual([chain?.required, chain?.schema.enum], [false, ["base", "arbitrum"]]);
@@ -21,7 +21,7 @@ test("actions describe their parameters", () => {
 test("the elizaOS runtime accepts the plugin", async () => {
   const runtime = new AgentRuntime({ character: { name: "Test", bio: ["test"] } as never });
   await runtime.registerPlugin(plugin);
-  assert.ok(runtime.actions.some((entry) => entry.name === "TOKEN_CHECK"));
+  assert.ok(runtime.actions.some((entry) => entry.name === "CRYPTO_MARKET_REGIME"));
 });
 
 test("the handler uses the agent's settings and returns the answer", async (t) => {

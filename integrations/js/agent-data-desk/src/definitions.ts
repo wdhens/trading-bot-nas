@@ -41,6 +41,28 @@ async function answer(client: DataDeskClient, path: string, params: Record<strin
 
 export const toolDefinitions: ToolDefinition[] = [
   define(
+    "crypto_market_regime",
+    "Check whether crypto market conditions favour taking risk before opening or resizing a position. Returns a " +
+      "label (risk_on, risk_off, neutral or liquidity_stress) with a confidence, the " +
+      "reason and the evidence. Rule-based, not investment advice. Costs about $0.02. In a running agent, call the free " +
+      "market_signal_changed first and pay again only when it says true.",
+    { coin: z.string().optional().describe("Ticker for one coin, such as ETH. Leave out for the whole market.") },
+    (client, { coin }) => answer(client, "/v1/regime", { coin }),
+  ),
+  define(
+    "market_signal_changed",
+    "Check for free whether a market signal changed since your last paid answer, before paying for it again. Returns " +
+      "changed: true, false, or null when unknown. Null does not mean unchanged. It does not return the new state. It " +
+      "covers the regime of the whole market, so it says nothing about an answer for one coin.",
+    {
+      signal: z
+        .enum(["regime"])
+        .describe("The signal to check: regime, the feed /v1/regime."),
+      since: z.number().int().describe("The answered_at value of your last paid answer, in unix seconds."),
+    },
+    (client, { signal, since }) => client.changed(`/v1/${signal}`, since),
+  ),
+  define(
     "crypto_event_risk",
     "Get upcoming events that can move crypto: Fed decisions, option expiries and recent DeFi exploits. Returns a " +
       "normal, elevated or high risk level with the reasons. Costs about $0.005.",
