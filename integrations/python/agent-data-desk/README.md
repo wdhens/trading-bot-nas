@@ -62,7 +62,7 @@ shows how to make the check a hard rule for a buy tool.
 
 | Tool | What it answers | Price |
 |---|---|---|
-| `token_check` | Are there red flags before I buy this token? | Free on BNB Chain, Base and more. The paid check is temporarily unavailable on BNB Chain |
+| `token_check` | Are there red flags before I buy this token? | BNB Chain: a few free answers, then $0.005. Base, Ethereum and more: free |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
 The package also has tools for other data: package vulnerabilities, crypto markets, events and pools, and

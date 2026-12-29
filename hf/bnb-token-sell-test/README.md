@@ -177,7 +177,7 @@ def passes(token, chain="bnb"):
 
 `passes()` says no whenever it isn't sure: when the check can't run, when the sale wasn't tested, or when anything was flagged. That also means a no for some large tokens, such as CAKE, which the check doesn't test with a sale. Keep your own list for those.
 
-There is a limit of about six new checks an hour per IP address. For one token by hand, use the [web page](https://strawberryking.synology.me/check?src=bnb).
+There is a limit of about six new checks an hour per IP address. For one token by hand, use the [web page](https://strawberryking.synology.me/check?src=bnb). A program that needs more can [pay $0.005 per check](https://strawberryking.synology.me/v1/token-check/preview?src=bnb) in USDC over x402, also without an account.
 
 ### A warning while you hold the token
 

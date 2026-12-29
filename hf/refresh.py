@@ -19,7 +19,7 @@ DAILY_CATALOG = True
 NOT_LISTED = {"/v1/" + f for f in (
     "funding funding-arb funding-history crowding positioning liquidation-levels liquidations "
     "lighter-markets lighter-funding lighter-depth lighter-pool park-usd regime brief as-of ask "
-    "verdict pool-verdict token-check token-verdict pool-track "
+    "verdict pool-verdict pool-track "
     "signal global trending defi dex-volume fees event-risk "
     "gas-pulse btc-network nl-today fear-greed eu-warnings ns-trains nl-energy nl-energy-cost eu-energy "
     "opportunity/cross-market battery-report payments token-track").split()}
