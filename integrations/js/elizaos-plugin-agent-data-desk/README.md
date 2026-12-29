@@ -34,7 +34,7 @@ The action names are the tool names below in capitals, such as `TOKEN_RISK`.
 | `token_check` | Are there red flags before I buy this token? | BNB Chain: a few free answers, then $0.005. Base, Ethereum and more: free |
 | `token_risk` | Can this token be minted, paused, upgraded or blacklisted? | $0.01 |
 
-The package also has tools for other data: package vulnerabilities, crypto markets, events and pools, and
+The package also has tools for other data: package vulnerabilities, crypto events and pools, and
 any feed from the server's list. They still work, but we don't promote them until we have confirmed that the terms of
 their sources allow resale.
 

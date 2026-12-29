@@ -18,7 +18,7 @@ DAILY_CATALOG = True
 # their texts still use that chain as the example. pool-verdict waits for the new wording of its result.
 NOT_LISTED = {"/v1/" + f for f in (
     "funding funding-arb funding-history crowding positioning liquidation-levels liquidations "
-    "lighter-markets lighter-funding lighter-depth lighter-pool park-usd regime brief as-of ask "
+    "lighter-markets lighter-funding lighter-depth lighter-pool park-usd stablecoin-peg regime brief as-of ask "
     "verdict pool-verdict pool-track "
     "signal global trending defi dex-volume fees event-risk "
     "gas-pulse btc-network nl-today fear-greed eu-warnings ns-trains nl-energy nl-energy-cost eu-energy "
