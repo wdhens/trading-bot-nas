@@ -21,7 +21,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHAINS = {"base": 150, "ethereum": 150, "arbitrum": 120, "bnb": 200, "polygon": 120, "optimism": 100, "solana": 160, "tron": 100, "ton": 100, "sui": 120}
-START_OPEN = ("sui",)                 # BNB Chain closed on 24 Dec 2026 (fault in our test trade): opens again only by hand, after the repaired check passed
+START_OPEN = ()                       # Sui closed on 29 Dec 2026: its free public node is for testing only. BNB Chain closed on 24 Dec 2026 (fault in our test trade): opens again only by hand, after the repaired check passed
 PAYABLE = {"Base", "Polygon", "Arbitrum", "Avalanche", "Solana"}      # chains we take USDC on
 WORTH_USD_DAY = 25e6
 # free public nodes to try: chain name at DefiLlama -> address of the node
