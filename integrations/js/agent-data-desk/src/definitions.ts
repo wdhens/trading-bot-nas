@@ -75,8 +75,8 @@ export const toolDefinitions: ToolDefinition[] = [
     "Check an EVM token for red flags right before buying, swapping or accepting it. Returns a finding " +
       "(HIGH_RISK_FOUND, CAUTION, INSUFFICIENT_DATA or NO_MATERIAL_RED_FLAGS_DETECTED), the reason and what was not checked. A " +
       "result without red flags does not mean the token is safe, and on a new token it can change within minutes. " +
-      "Not investment advice. Free on BNB Chain, Base, Ethereum and more, with a limit on new checks per hour. The " +
-      "paid check is temporarily unavailable on BNB Chain.",
+      "Not investment advice. On BNB Chain the first answers are free, then it costs about $0.005. On Base, " +
+      "Ethereum and more it is free, with a limit on new checks per hour.",
     {
       token: z.string().describe("Contract address: 0x and 40 hex characters."),
       chain: z.string().default("base").describe("Chain name, such as base, ethereum, arbitrum, polygon or bnb."),
