@@ -11,8 +11,8 @@ def _get(path):
         return json.loads(r.read())
 
 def find_feeds(topic: str = "") -> str:
-    """Search the catalog of pay-per-call data feeds for AI agents (crypto market,
-    DeFi TVL/yields/Aave/stablecoins, CVE and package risk, ECB FX, signed point-in-time records).
+    """Search the catalog of pay-per-call data feeds for AI agents (token contract risk,
+    Aave and lending rates, CVE and package risk, ECB FX, signed point-in-time records).
 
     Args:
         topic: words to match in feed path, title or description, e.g. "stablecoin", "fx", "cve". Empty lists all.
@@ -31,7 +31,7 @@ def preview_feed(path: str) -> str:
     """Get a free sample answer for one feed, in the exact JSON shape the paid feed returns.
 
     Args:
-        path: feed path from find_feeds, e.g. "/v1/fx" or "/v1/regime".
+        path: feed path from find_feeds, e.g. "/v1/fx" or "/v1/cve-risk".
 
     Returns:
         JSON sample (marked preview) with price and whether it is a stored real answer or a documented example.
