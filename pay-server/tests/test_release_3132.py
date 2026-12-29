@@ -1,5 +1,4 @@
-"""3.132.0: sources whose terms are silent on resale are off sale; weather warnings follow MeteoAlarm's terms."""
-import json
+"""3.132.0: weather warnings follow MeteoAlarm's terms; gas without Sui's test node; feeds with silent terms stay on sale."""
 import time
 import unittest
 from unittest import mock
@@ -53,40 +52,32 @@ class Warnings(unittest.TestCase):
         self.assertEqual(m.answer_meta(f, {}, {}, billable=True)["max_staleness_seconds"], f["ttl"])
         self.assertEqual(m.max_stale("fx"), m.MAX_STALE_SEC)
 
+    def test_netherlands_today_follows_the_same_terms(self):
+        f = m.FEEDS_BY_PATH["/v1/nl-today"]
+        self.assertLessEqual(f["ttl"], 300)
+        self.assertEqual(m.max_stale(f["key"]), 0)
+        with mock.patch.object(m.urllib.request, "urlopen", side_effect=lambda *a, **k: m_resp()), mock.patch.object(m, "fetch_ns_disruptions", lambda: []):
+            w = m.build_nl_today()["weather_warnings"]
+        self.assertEqual((w["source"], w["link"], w["disclaimer"], w["active"]), ("KNMI", "https://www.meteoalarm.org", m.WARN_DISCLAIMER, 1))
+        self.assertTrue(w["warnings"][0]["issued"] and w["warnings"][0]["original"])
 
-class OffSale(unittest.TestCase):
-    def test_no_alert_on_the_stopped_peg_check(self):
-        body = {"feed": "/v1/stablecoins", "params": {"coin": "USDC"}, "field": "deviation_bps", "op": ">", "value": 50}
-        self.assertIn("no longer for sale", m.alert_validate(body)[1])
-        self.assertEqual(m.alert_validate(dict(body, params={"view": "chains"}, field="total"))[1], "")
 
-    def test_peg_by_the_other_door(self):
-        self.assertEqual(m.stop_reason("/v1/stablecoins", {"coin": "USDC"})[0], 410)
-        self.assertEqual(m.stop_reason("/v1/stablecoins", {"coin": ["USDC"]})[0], 410)
-        self.assertIsNone(m.stop_reason("/v1/stablecoins", {"view": "chains"}))
-        self.assertIsNone(m.stop_reason("/v1/stablecoins", None))
+class StaysOnSale(unittest.TestCase):
+    """The person, 29 Dec 2026: "Keep feeds alive unless their terms explicitly say resale is not allowed"."""
 
-    def test_no_public_text_names_the_stopped_sources_or_routes(self):
-        text = m.llms_txt() + m.skill_md() + json.dumps([m._feed_public(f) for f in m.FEEDS]) + json.dumps(m.openapi_doc())
-        for word in ("Lighter", "Hyperliquid", "mempool.space", "/v1/regime", "/v1/lighter", "/v1/brief", "/v1/btc-network", "/v1/nl-today", "/v1/stablecoin-peg", "stablecoins?coin"):
-            self.assertNotIn(word, text)
+    def test_silent_terms_do_not_stop_a_feed(self):
+        for p in ("/v1/lighter-markets", "/v1/lighter-depth", "/v1/lighter-funding", "/v1/lighter-pool", "/v1/btc-network", "/v1/regime", "/v1/brief",
+                  "/v1/nl-today", "/v1/stablecoin-peg", "/v1/park-usd"):
+            self.assertIn(p, m.FEEDS_BY_PATH)
+            self.assertIsNone(m.stop_reason(p))
+        self.assertIsNone(m.stop_reason("/v1/stablecoins", {"coin": "USDC"}))
 
-    def test_sold_answers_do_not_ask_them(self):
-        def ask(url, *a, **k):
-            url = getattr(url, "full_url", url)
-            for host in ("zklighter", "hyperliquid", "mempool.space", "ns.nl", "sui.io"):
-                assert host not in url, url
-            raise OSError("offline")
-        with mock.patch.object(m.urllib.request, "urlopen", ask):
-            for f in m.FEEDS:
-                if f.get("builder") and f["path"] not in ("/v1/pass", "/v1/credit"):
-                    m._CACHE.clear()
-                    try:
-                        f["builder"]()
-                    except AssertionError:
-                        raise
-                    except Exception:  # noqa: BLE001 - offline, only who is asked counts
-                        pass
+    def test_gas_does_not_ask_the_sui_test_node(self):
+        with mock.patch.object(m, "_sui_gql", side_effect=AssertionError("asked")), mock.patch.object(m, "_evm_gas_any", lambda *a: {"gas_price_gwei": 1}), \
+                mock.patch.object(m, "_evm_gas", lambda *a: {"gas_price_gwei": 1}):
+            d = m.build_gas_pulse()
+        self.assertNotIn("sui", d)
+        self.assertIsNone(d["errors"])
 
 
 class m_resp:

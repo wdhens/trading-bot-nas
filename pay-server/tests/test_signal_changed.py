@@ -17,16 +17,16 @@ class Changed(unittest.TestCase):
 
     def watch(self, labels, start=T, stale=False):
         for i, lab in enumerate(labels):
-            data = {"regime": lab} if lab else {}
+            data = {"decision": {"label": lab}, "input_errors": None if lab else {"funding": "down"}}
 
             def answer(feed, params, data=data):
-                if feed["path"] != "/v1/fear-greed":
+                if feed["path"] != "/v1/regime":
                     raise RuntimeError("upstream down")
                 return data, {"stale": stale}
             with mock.patch.object(m, "build_feed_answer", answer):
                 m.change_watch_once(start + i * 900)
 
-    def ask(self, now, since=None, feed="/v1/fear-greed"):
+    def ask(self, now, since=None, feed="/v1/regime"):
         q = {"feed": [feed]}
         if since is not None:
             q["since"] = [str(since)]
@@ -61,7 +61,7 @@ class Changed(unittest.TestCase):
     def test_bad_input(self):
         self.assertEqual(self.ask(T, None, "/v1/fx")[0], 400)
         self.assertEqual(self.ask(T, "yesterday")[0], 400)
-        self.assertEqual(self.ask(T, None, "fear-greed")[0], 200)
+        self.assertEqual(self.ask(T, None, "regime")[0], 200)
 
     def test_paid_answers_point_to_the_check(self):
         for p in m.CHANGE_FEEDS:
@@ -69,7 +69,7 @@ class Changed(unittest.TestCase):
             self.assertIn("/v1/changed?feed=" + p + "&since=", x)
         self.assertNotIn("call_again", m.answer_extras(m.FEEDS_BY_PATH["/v1/fx"]))
         self.assertIn("/v1/changed", m.llms_txt())
-        self.assertLessEqual(len(m.FEEDS_BY_PATH["/v1/fear-greed"]["description"]), 500)
+        self.assertLessEqual(len(m.FEEDS_BY_PATH["/v1/regime"]["description"]), 500)
 
 
 if __name__ == "__main__":

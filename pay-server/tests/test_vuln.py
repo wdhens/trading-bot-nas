@@ -208,7 +208,7 @@ class Http(unittest.TestCase):
         self.assertEqual({p["name"] for p in o["parameters"]}, {"ecosystem", "name", "version"})
         self.assertIn("queryParams", m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["info"]["input"])
         self.assertEqual({p["name"] for p in m.openapi_doc()["paths"]["/v1/stablecoins"]["get"]["parameters"]},
-                         {"view"})  # 3.132.0: the peg check by coin is off sale
+                         {"coin", "chain"})  # optional params since 3.23
         sch = m.bazaar_extension(m.FEEDS_BY_PATH["/v1/cve-risk"])["schema"]
         self.assertIn("queryParams", sch["properties"]["input"]["properties"])
         self.assertNotIn("queryParams", m.BAZAAR_SCHEMA["properties"]["input"]["properties"])

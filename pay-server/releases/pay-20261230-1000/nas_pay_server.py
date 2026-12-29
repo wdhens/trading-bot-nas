@@ -368,7 +368,7 @@ def _provenance_block(key: str) -> Optional[Dict[str, Any]]:
 
 def max_stale(key: str) -> int:
     """How long an old copy may be handed out when the source is down. Weather warnings: not at all, MeteoAlarm's terms set a limit of 10 minutes."""
-    return 0 if key == "eu_warnings_out" else MAX_STALE_SEC
+    return 0 if key in ("eu_warnings_out", "nl_today") else MAX_STALE_SEC
 
 
 def _cached(key: str, ttl_sec: int, builder_fn: Callable[[], Dict]) -> Tuple[Dict, Dict]:
@@ -1723,7 +1723,8 @@ def build_nl_today() -> Dict:
         req = urllib.request.Request(METEOALARM.format("netherlands"), headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=12) as resp:
             ws = parse_meteoalarm(resp, int(time.time()))
-        out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15]}
+        out["read_at"] = int(time.time())
+        out["weather_warnings"] = {"active": len(ws), "warnings": ws[:15], "source": WARN_SERVICE["netherlands"], "link": "https://www.meteoalarm.org", "disclaimer": WARN_DISCLAIMER}
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("weather warnings are temporarily unavailable: {}".format(str(exc)[:100]))
     try:
@@ -1732,7 +1733,7 @@ def build_nl_today() -> Dict:
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("train disruptions are temporarily unavailable: {}".format(str(exc)[:100]))
     out["note"] = ("One call for a Dutch day: official weather warnings (KNMI via MeteoAlarm) and NS rail disruptions. "
-                   "Sources: MeteoAlarm (CC BY 4.0), NS API.")
+                   "Sources: KNMI through MeteoAlarm, NS API.")
     return out
 
 
@@ -3654,6 +3655,7 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
                                                                            lambda: build_best_place(a, "supply"))[0])
                                          for a in ("USDC", "USDT")}
     fns.update({"sav:" + k: (lambda k=k: savings_token_read(k)) for k in SAVINGS_TOKENS})
+    fns.update({"vault:llp": vault_llp, "vault:hlp": vault_hlp})
     res, errs = _parallel(fns, workers=8)
     rows: List[Dict[str, Any]] = []
     for k, v in res.items():
@@ -3689,11 +3691,15 @@ def build_park_usd(min_usd: float = 1_000_000) -> Dict[str, Any]:
                        "reason": why if best_any else "no option answered",
                        "decision_hint": "low-risk = withdraw-anytime lending marked no_warning_found with $1M+ liquidity, "
                                         "or Sky/Spark savings; medium = Ethena or Maple (funding or credit risk, "
-                                        "slower exit). best_risk_adjusted ranks by APY minus 2 pts for medium."},
+                                        "slower exit); high = market-making vaults (Lighter LLP, Hyperliquid HLP: "
+                                        "can lose money). best_risk_adjusted ranks by APY minus 2 pts for medium "
+                                        "and, for high, minus the larger of 90-day annualised volatility and the worst "
+                                        "drawdown in the vault's full history."},
             "options": (rated + [r for r in rows if r.get("apy_pct") is None])[:40],
             "skipped": {k: str(v)[:120] for k, v in errs.items()},
             "source": "on-chain reads via public RPC: all Aave V3 markets, Compound v3, Sky sUSDS ssr(), ERC-4626 "
-                      "share prices (Spark, Ethena, Maple, sDAI) snapshotted by us",
+                      "share prices (Spark, Ethena, Maple, sDAI) snapshotted by us; Lighter and Hyperliquid public APIs "
+                      "for their vaults",
             "note": "Bridge, smart-contract and issuer risk are not scored beyond the tier. Not financial advice."}
 
 
@@ -6851,12 +6857,6 @@ STOPPED = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowdin
 # 3.129.1: day-ahead power prices belong to the power exchanges, are not on ENTSO-E's free re-use list, and SMARD (behind Energy-Charts) is still
 # examining their licence. Everything paid that returns them or is calculated from them is off sale until the rights are clear.
 POWER_STOPPED = {"/v1/nl-energy", "/v1/nl-energy-cost", "/v1/eu-energy", "/v1/opportunity/cross-market"}
-# 3.132.0: the terms of Lighter, Hyperliquid, mempool.space and NS do not say that their data may be sold on, so they count as not allowed. regime,
-# brief and nl-today are not worth their price without them. stablecoin-peg mainly repeated a Chainlink price. Own trading and the archive go on.
-SILENT_STOPPED = {"/v1/lighter-markets", "/v1/lighter-depth", "/v1/lighter-funding", "/v1/lighter-pool", "/v1/btc-network", "/v1/regime", "/v1/brief",
-                  "/v1/nl-today", "/v1/ns-trains", "/v1/stablecoin-peg"}
-STOPPED |= SILENT_STOPPED
-SILENT_STOP_NOTE = "This answer is no longer for sale: the terms of its data source do not say clearly that we may sell it. Nothing was charged."
 POWER_RECORDS = {"energy-charts-nl-price", "nl-price-forecast"}       # sources of /v1/as-of
 STOPPED |= POWER_STOPPED
 POWER_STOP_NOTE = ("This answer is no longer for sale: it is not clear that we may sell the power exchange prices behind it. "
@@ -6875,9 +6875,7 @@ class StoppedFeed(RuntimeError):
 def stop_reason(path: str, query: Any = None) -> Optional[Tuple[int, str]]:
     """(HTTP status, text) when this answer may not go to anyone else, else None."""
     if path in STOPPED or path == "/v1/as-of" and "feedtape" in str((query or {}).get("source") or "").lower():
-        return 410, POWER_STOP_NOTE if path in POWER_STOPPED else SILENT_STOP_NOTE if path in SILENT_STOPPED else STOP_NOTE
-    if path == "/v1/stablecoins" and (query or {}).get("coin"):          # the same answer as stablecoin-peg
-        return 410, SILENT_STOP_NOTE
+        return 410, POWER_STOP_NOTE if path in POWER_STOPPED else STOP_NOTE
     if path == "/v1/as-of" and str((query or {}).get("source") or "").strip().lower() in POWER_RECORDS:
         return 410, POWER_STOP_NOTE
     if path in PAUSED:
@@ -9461,7 +9459,7 @@ def front_page() -> str:
               '<div class="card"><h2>I trade or lend crypto</h2><p><a href="/check">Check a token or a pool</a>, or <a href="/check/wallet">see how close an '
               'Aave loan is to being sold off</a>.</p></div>' + telegram_card()
             + '<div class="card cta"><h2>I build software or AI agents</h2><p>{n} data feeds, paid per call, most of them for a cent or less. The first 5 answers are free: '
-              '<a href="/v1/fear-greed?trial=1">try one now</a>. Then: <a href="/llms.txt">how it works</a> and <a href="/v1/feeds">all feeds with prices</a>.</p></div>'.format(n=len(FEEDS))
+              '<a href="/v1/regime?trial=1">try one now</a>. Then: <a href="/llms.txt">how it works</a> and <a href="/v1/feeds">all feeds with prices</a>.</p></div>'.format(n=len(FEEDS))
             + '<div class="card"><h2>New to these words?</h2>'
               '<details><summary>Coin or token</summary><p>A digital item you can buy and sell. Anyone can make one in minutes and give it any name, so a familiar name proves nothing.</p></details>'
               '<details><summary>Contract address</summary><p>The unique code of one coin, usually starting with 0x. Two coins can share a name, never an address.</p></details>'
@@ -14141,7 +14139,7 @@ FEEDS: List[Dict[str, Any]] = [
                  "profiles": [{"key": "washing_machine", "start_now": {"cost_eur": 0.55},
                                "cheapest": {"start_local": "2026-11-30 02:00 CET", "cost_eur": 0.32},
                                "saving_vs_now_eur": 0.23}]}},
-    {"path": "/v1/nl-today", "key": "nl_today", "ttl": 600, "tier": "basic", "builder": build_nl_today,
+    {"path": "/v1/nl-today", "key": "nl_today", "ttl": 240, "tier": "basic", "builder": build_nl_today,
      "title": "Netherlands today: weather warnings and trains",
      "tags": ["netherlands", "weather-warnings", "trains", "travel"],
      "description": "Netherlands today in one call: official weather warnings (KNMI via MeteoAlarm) and NS train disruptions and rail maintenance. For travel and day planning in the Netherlands.",
@@ -14277,10 +14275,10 @@ FEEDS: List[Dict[str, Any]] = [
                  "oi_contracts_change_24h_pct": 6.0, "oi_signal": "leverage_building"}}}},
     {"path": "/v1/stablecoins", "key": "stablecoins", "ttl": 600, "tier": "premium", "builder": build_stablecoins,
      "validate": validate_stablecoin_params, "qbuilder": build_stablecoins_query, "price_fn": stablecoins_price,
-     "optional_params": {"view": "chains"},
+     "optional_params": {"coin": "USDC", "chain": "ethereum"},
      "title": "Stablecoin supply flows and depegs",
      "tags": ["stablecoins", "supply", "depeg", "flows", "liquidity"],
-     "description": "Stablecoin supply, flows and depeg alerts, read on-chain: total supply with 7d change, top 12 coins (minted and bridged) with EU MiCA status, and depegs over 1% of USDC, USDT, DAI, USDe and USDS (Chainlink). ?view=chains: on-chain supply by chain and coin, native vs bridged, no double counting ($0.01).",
+     "description": "Stablecoin supply, flows and depeg alerts, read on-chain: total supply with 7d change, top 12 coins (minted and bridged) with EU MiCA status, and depegs over 1% of USDC, USDT, DAI, USDe and USDS (Chainlink). ?coin=USDC&chain=ethereum|base|arbitrum: on-chain peg check (Chainlink), deviation in bps vs USD or EUR peg, ok/watch/depeg/unknown label ($0.01). ?view=chains: on-chain supply by chain and coin, native vs bridged, no double counting ($0.01).",
      "example": {"feed": "stablecoins", "total_supply_usd": 190000000000, "change_7d_pct": 0.84,
                  "top": [{"symbol": "USDT", "supply_usd": 101000000000, "bridged_usd": 900000000}], "depeg_alerts": []}},
     {"path": "/v1/dex-volume", "key": "dex_volume", "ttl": 600, "tier": "premium", "builder": build_dex_volume,
@@ -14300,7 +14298,7 @@ FEEDS: List[Dict[str, Any]] = [
      "optional_params": {"protocol": "aave", "chain": "base"},
      "title": "Stablecoin yields",
      "tags": ["yield apy", "stablecoin yield", "defi pool apy", "lending apy", "crypto interest rates"],
-     "description": "Stablecoin yield and best APY in DeFi, read on-chain: best USDC rate without a warning across Aave and Compound ($0.01). ?park=usd: where to park dollars now: lending, savings tokens (sUSDS, sUSDe, Spark, Maple), risk-adjusted ($0.02). ?asset=USDC[&side=borrow]: best market to lend or borrow ($0.01). ?protocol=aave&chain=&asset= (22 Aave markets), compound or morpho&market=: on-chain lending safety label ($0.01). ?pool=ETH-USDC[&range=10]: on-chain fee APR vs IL ($0.02).",
+     "description": "Stablecoin yield and best APY in DeFi, read on-chain: best USDC rate without a warning across Aave and Compound ($0.01). ?park=usd: where to park dollars now: lending, savings tokens (sUSDS, sUSDe, Spark, Maple) and LLP/HLP vaults, risk-adjusted ($0.02). ?asset=USDC[&side=borrow]: best market to lend or borrow ($0.01). ?protocol=aave&chain=&asset= (22 Aave markets), compound or morpho&market=: on-chain lending safety label ($0.01). ?pool=ETH-USDC[&range=10]: on-chain fee APR vs IL ($0.02).",
      "example": {"feed": "yields", "query": {"asset": "USDC", "side": "supply"}, "answer": {"winner": {"protocol": "aave", "chain": "base",
                  "supply_apy": 4.9, "label": "no_warning_found"}}, "markets_answered": 17}},
     # ── bundle ──
@@ -14531,14 +14529,14 @@ ALIAS_FEEDS: List[Dict[str, Any]] = [
                 ["stablecoin peg", "depeg", "usdc depeg", "stablecoin price", "chainlink"]),
     _alias_feed("/v1/park-usd", "park_usd", "Where to park USDC: risk-adjusted stablecoin yield",
                 "Where to park USDC or dollars now, ranked by risk-adjusted yield: Aave and Compound lending, savings "
-                "tokens sUSDS, sDAI, sUSDe (Ethena, cooldown), Spark sUSDC and Maple syrupUSDC. "
-                "Returns best_low_risk, best_any_risk and the risk premium; per option APY "
+                "tokens sUSDS, sDAI, sUSDe (Ethena, cooldown), Spark sUSDC, Maple syrupUSDC, plus Lighter LLP and "
+                "Hyperliquid HLP vaults. Returns best_low_risk, best_any_risk and the risk premium; per option APY "
                 "over 7/30/90/365d with window and method, worst drawdown, risk-adjusted yield, exit time and exit "
                 "cost. $0.02.",
                 {"park": "usd"}, {}, validate_yields_params, build_yields_query,
                 {"feed": "park_usd", "best_low_risk": {"name": "sUSDS", "apy": 4.5, "risk_adjusted": 4.5},
-                 "best_any_risk": {"name": "syrupUSDC", "apy": 6.4, "risk_adjusted": 4.4}},
-                ["where to park usdc", "stablecoin yield", "susde yield", "susds yield", "risk adjusted yield"]),
+                 "best_any_risk": {"name": "Lighter LLP", "apy": 22.98, "risk_adjusted": 14.0}},
+                ["where to park usdc", "stablecoin yield", "susde yield", "hyperliquid vault", "risk adjusted yield"]),
     _alias_feed("/v1/impermanent-loss", "impermanent_loss", "Impermanent loss vs fees for an LP pool",
                 "Impermanent loss check for liquidity providers: ?pool=ETH-USDC (any pair, optional &chain=, &range=10 "
                 "for a +-10% concentrated range). Expected 7-day impermanent loss from realized volatility next to the "
@@ -16307,7 +16305,7 @@ if ENERGY_LIVE:   # the paid report is listed for agents (catalog, llms.txt, ope
     FEEDS_BY_PATH[_br["path"]] = _br
 FEEDS_BY_KEY = {f["key"]: f for f in FEEDS}
 for _dep in ("fear_greed", "stablecoins", "lighter_markets", "lighter_depth"):
-    assert _dep in FEEDS_BY_KEY or _dep in OWN_USE_FEEDS, _dep
+    assert _dep in FEEDS_BY_KEY, _dep
 
 
 # ─────────────────────────────────────────────────────────────
@@ -17232,6 +17230,7 @@ USE_WHEN = {
     "/v1/pool-verdict": "Use before entering a pool.",
     "/v1/token-verdict": "Use before a swap into an unknown token.",
     "/v1/token-check": "Use right before each swap.",
+    "/v1/stablecoin-peg": "Use before accepting or holding a stablecoin.",
     "/v1/stablecoin-supply": "Use to compare chains by dollars issued.",
     "/v1/park-usd": "Use to compare places for idle dollars.",
 }
@@ -17890,7 +17889,7 @@ def mcp_tool_get_data(args: Dict) -> Dict:
     if str(args.get("feed") or "") in OFF_SALE:
         raise McpInputError(OFF_SALE_NOTE)
     if not feed or feed["key"] in NO_TOKEN_KEYS:
-        raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/fear-greed")
+        raise McpInputError("feed must be a /v1 path from paid_data_catalog, e.g. /v1/regime")
     raw = args.get("params") or {}
     if not isinstance(raw, dict):
         raise McpInputError("params must be an object, e.g. {\"zone\": \"NL\"}")
@@ -17958,7 +17957,7 @@ MCP_TOOLS = [
      "description": "Free check, paid answer. What: validates a short data question and returns the exact x402 URL and price that answers it. When: you need one fact (an FX rate, CVE or package risk, the Fear & Greed index or weather warnings) without picking a feed. Input: q, e.g. 'fx USD JPY 100', 'weather NL'. Output: valid, routes_to, paid_answer_url, price_usd."},
     {"name": "get_data", "fn": mcp_tool_get_data,
      "schema": {"type": "object", "properties": {
-         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/fx, /v1/fear-greed, /v1/token-check"},
+         "feed": {"type": "string", "description": "Feed path from paid_data_catalog, e.g. /v1/fx, /v1/regime, /v1/token-check"},
          "params": {"type": "object", "description": "Optional query params, e.g. {\"zone\": \"NL\"} or {\"coin\": \"ETH\"}", "additionalProperties": {"type": "string"}},
          "credit_token": {"type": "string", "description": "Optional prepaid token adt_... from /v1/credit; the feed price is deducted"}},
          "required": ["feed"], "additionalProperties": False},
@@ -18535,7 +18534,7 @@ def validate_request(body: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]
         return None, "'type' must be one of " + ", ".join(sorted(REQUEST_TYPES))
     feed = str(body.get("feed") or "").strip()[:60]
     if feed and not all(c.isalnum() or c in "_-/." for c in feed):
-        return None, "'feed' must be a feed key or path such as fear_greed or /v1/yields"
+        return None, "'feed' must be a feed key or path such as lighter_depth or /v1/yields"
     for v in (want, why, source_hint, contact):
         if any(ord(c) < 32 and c not in "\n\t" for c in v):
             return None, "Control characters are not allowed"
@@ -18606,7 +18605,7 @@ def requests_summary() -> Dict[str, Any]:
         "submit": {"method": "POST", "path": "/requests", "max_body_bytes": 2048,
                    "fields": {"want": "required, 3-120 chars: what is wrong or what you need",
                               "type": "optional: " + ", ".join(sorted(REQUEST_TYPES)) + " (default other)",
-                              "feed": "optional: feed key or path the request is about, e.g. fear_greed",
+                              "feed": "optional: feed key or path the request is about, e.g. lighter_depth",
                               "why": "optional, max 500",
                               "source_hint": "optional, max 200", "contact": "optional, max 120; never published"},
                    "buyer_hello": "type buyer = say who you are and what you use a feed for, so we can tell you about "
@@ -18673,7 +18672,7 @@ def openapi_doc() -> Dict[str, Any]:
                                                "409": {"description": "Duplicate"}, "429": {"description": "Limit"}}},
     }
     paths["/v1/changed"] = {"get": {
-        "operationId": "changed", "security": [], "summary": "Free: did the market mood change since your last call?",
+        "operationId": "changed", "security": [], "summary": "Free: did the market regime or breadth change since your last call?",
         "parameters": [{"name": "feed", "in": "query", "required": False, "schema": {"type": "string", "enum": list(CHANGE_FEEDS)}},
                        {"name": "since", "in": "query", "required": False, "schema": {"type": "integer"},
                         "description": "Unix seconds of your last paid answer"}],
@@ -18732,12 +18731,12 @@ def llms_txt() -> str:
         "`schema_version` (bumped only on breaking changes). Alerts: with a credit token, POST /alerts "
         "{preset, params, value} (ready-made triggers with a 7-day 'would have fired' count at GET /alerts/presets, "
         "free) or {feed, params, field, op, value}, then poll GET /alerts/<id> for free; credit is used only when it "
-        "fires. First paid call per wallet on package-risk, yields and gas-pulse costs $0.003.",
+        "fires. First paid call per wallet on package-risk, nl-today, yields and gas-pulse costs $0.003.",
         *(["Humans and scripts without a wallet: monthly card subscription with one API key at {b}/subscribe.".format(b=PUBLIC_BASE_URL)]
           if stripe_enabled() and STRIPE_PAYMENT_LINK.startswith("https://") else []),
-        "Trading loop: GET {b}/v1/changed?feed=/v1/fear-greed&since=<unix time of your last paid answer> is free and says "
-        "whether the picture changed. Pay for the full answer only when `changed` is true; null "
-        "means unknown, not unchanged.".format(b=PUBLIC_BASE_URL),
+        "Trading loop: GET {b}/v1/changed?feed=/v1/regime&since=<unix time of your last paid answer> is free and says "
+        "whether the picture changed (also for {o}). Pay for the full answer only when `changed` is true; null "
+        "means unknown, not unchanged.".format(b=PUBLIC_BASE_URL, o=", ".join(p for p in CHANGE_FEEDS if p != "/v1/regime")),
         "5. Errors: 402 + reason = bad input, refused before payment (fix the query); 502 = upstream down, 504 = too "
         "slow; both not charged, retry after ~1 min (the answer is cached by then). A stale answer (source down, last "
         "good copy) is delivered free with meta.stale=true and meta.billable=false, never settled. Missing something? "
@@ -18749,7 +18748,8 @@ def llms_txt() -> str:
         "",
         "## Start here by job",
         "",
-        "- Market mood for a crypto agent: /v1/fear-greed (index, label, 7-day history).",
+        "- Opening call of a crypto trading-agent loop: /v1/regime (decision label, confidence, evidence; ?coin=ETH).",
+        "- Before a leveraged trade: /v1/regime?coin=BTC and /v1/lighter-funding?coin=BTC.",
         "- Before buying a token (a simulated buy and sale; sold only on chains where our accuracy test passed, now " + sold_chain_names() + ", elsewhere a free check): /v1/token-check?token=0x...&chain=bnb ($0.005); reasons per "
         "dimension: /v1/token-verdict ($0.02). Before providing liquidity: /v1/pool-verdict?pool=ETH-USDC ($0.05)." +
         (" Free short grade: MCP tool check_token_or_pool, or the page {}/check.".format(PUBLIC_BASE_URL) if CHECKER_ENABLED else ""),
@@ -18795,17 +18795,17 @@ def skill_md() -> str:
     b = PUBLIC_BASE_URL
     return "\n".join([
         "---", "name: agent-data-desk",
-        "description: Pay-per-call data for agents: token and pool risk checks, DeFi yields, "
+        "description: Pay-per-call data for agents: crypto market regime, DeFi yields, "
         "CVE and package risk, point-in-time records. Use when a task needs one of these facts now.",
         "---", "", "# Agent Data Desk", "",
         "Base URL: {}. No account or API key. Each answer has `refresh_after_sec` (when to call again) and `related` feeds.".format(b),
         "", "## Pick a feed", "",
         "- Catalog (free): GET {}/v1/feeds".format(b),
-        "- Crypto: /v1/fear-greed, /v1/yields?asset=USDC, /v1/pool-verdict?pool=ETH-USDC",
+        "- Crypto trading loop: /v1/regime?coin=ETH, /v1/lighter-funding?coin=BTC",
         "- Security: /v1/cve-risk?cve=CVE-2021-44228, /v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20",
         "- Any one fact: /v1/ask?q=fx USD JPY 100", "",
         "## Call it", "",
-        "1. Try free: `curl -H 'X-Trial: 1' {}/v1/fear-greed` (5 free answers per client). Cannot set headers? Open {}/v1/fear-greed?trial=1".format(b, b),
+        "1. Try free: `curl -H 'X-Trial: 1' {}/v1/regime` (5 free answers per client). Cannot set headers? Open {}/v1/regime?trial=1".format(b, b),
         "2. Pay per call (x402, USDC on Base): the 402 response carries the requirements; any x402 client pays and retries.",
         "   Python: `pip install 'x402[evm,requests]'`, then wrap a requests session with x402_requests and your wallet account.",
         "3. Daily use: buy a token once at {}/v1/credit ($0.50 buys $0.60 of calls, 180 days), then send "
@@ -18921,7 +18921,7 @@ FEED_SOURCES: Dict[str, List[str]] = {
     "yields": [_SRC_ONCHAIN],
     "lending_rates": [_SRC_ONCHAIN], "aave_market": [_SRC_ONCHAIN], "liquidation_distance": [_SRC_ONCHAIN],
     "impermanent_loss": [_SRC_ONCHAIN + "; Chainlink daily prices for volatility"],
-    "park_usd": [_SRC_ONCHAIN],
+    "park_usd": [_SRC_ONCHAIN, "Lighter and Hyperliquid public APIs"],
     "token_risk": [_SRC_ONCHAIN], "verdict": [_SRC_ONCHAIN + "; Chainlink daily prices for pool volatility"], "token_verdict": [_SRC_ONCHAIN], "token_check": [_SRC_ONCHAIN], "pool_verdict": [_SRC_ONCHAIN + "; Chainlink daily prices for pool volatility"], "eth_staking": [_SRC_ONCHAIN], "wallet_health": [_SRC_ONCHAIN],
     "aerodrome_pool": [_SRC_ONCHAIN + "; Chainlink daily prices for volatility"],
     "liquidation_levels": ["Binance, Bybit and OKX public open interest, derived and aggregated (model estimate)"],
@@ -19223,7 +19223,7 @@ def sub_thanks_page(checkout_id: str) -> Tuple[int, str]:
     return 200, ("<!doctype html><meta charset=utf-8><title>Your API key</title><body style='font-family:system-ui;max-width:42rem;margin:3rem auto;padding:0 1rem'>"
                  "<h1>You're in</h1><p>Your API key (keep it private):</p><pre style='background:#eee;padding:1rem;overflow:auto'>"
                  + html_escape(token) + "</pre><p>Use it on every feed: <code>curl -H 'Authorization: Bearer " + html_escape(token)
-                 + "' https://strawberryking.synology.me/v1/fear-greed</code>. Each call deducts that feed's listed price from your monthly credit; "
+                 + "' https://strawberryking.synology.me/v1/regime</code>. Each call deducts that feed's listed price from your monthly credit; "
                  "unused credit carries over one period. Catalog: <a href='/openapi.json'>/openapi.json</a>. Cancel any time in the Creem receipt email.</p>")
 
 
@@ -19554,7 +19554,7 @@ def alert_validate(body: Any) -> Tuple[Optional[Dict[str, Any]], str]:
                     preset=str(body.get("preset")))
     feed = FEEDS_BY_PATH.get(str(body.get("feed") or ""))
     if not feed or feed["key"] in ("credit", "pass", "ask"):
-        return None, "feed must be a /v1 data feed path, e.g. /v1/fear-greed"
+        return None, "feed must be a /v1 data feed path, e.g. /v1/regime"
     raw = body.get("params") or {}
     if not isinstance(raw, dict):
         return None, "params must be an object, e.g. {\"zone\": \"NL\"}"
@@ -19754,7 +19754,7 @@ def alert_watch_step(rec: Dict[str, Any], pr: Dict[str, Any], cur: Any, now: int
 
 
 # ─────────────────────────────────────────────────────────────
-# FREE CHANGE CHECK (3.102.0): GET /v1/changed?feed=/v1/fear-greed&since=<unix ts of your last paid answer>.
+# FREE CHANGE CHECK (3.102.0): GET /v1/changed?feed=/v1/regime&since=<unix ts of your last paid answer>.
 # A trading agent needs these reads again only when the picture changes. The check says WHETHER it changed, free and
 # without a wallet; what it changed to is the paid answer. A new state counts only after two 15-minute reads in a
 # row, so a value sitting on a threshold does not make agents pay for noise. If our own reads stop or an input is
@@ -19778,7 +19778,7 @@ def _regime_state(d: Dict[str, Any]) -> str:
 
 CHANGE_FEEDS: Dict[str, Dict[str, Any]] = {
     # "rules": raise it when the label is made in another way, so that old changes are not counted for the new label
-    "/v1/fear-greed": {"state": lambda d: str(d["regime"]), "what": "the fear and greed label", "rules": 1},
+    "/v1/regime": {"state": _regime_state, "what": "the market regime label", "rules": 3},
 }
 
 
@@ -19823,7 +19823,7 @@ def change_watch_once(now: Optional[int] = None) -> None:
 
 def change_check(query: Dict[str, List[str]], now: Optional[int] = None) -> Tuple[int, Dict[str, Any]]:
     now = int(now or time.time())
-    path = (query.get("feed") or ["/v1/fear-greed"])[0].strip()
+    path = (query.get("feed") or ["/v1/regime"])[0].strip()
     path = path if path.startswith("/") else "/v1/" + path
     if path in OFF_SALE:        # older packages still ask for these; unknown (null) would read as "try again later"
         return 410, {"feed": path, "stopped": True, "error": stop_reason(path)[1],
@@ -19964,7 +19964,7 @@ def alert_sample_for(path: str) -> Optional[Dict[str, Any]]:
 
 # ── 3.42.0: first paid call per wallet at $0.003 on the listings with views but no buyers ──
 FIRST_CALL_PRICE = os.getenv("FIRST_CALL_PRICE_ATOMIC", "3000")
-FIRST_CALL_FEEDS = {"/v1/package-risk", "/v1/yields", "/v1/gas-pulse"}
+FIRST_CALL_FEEDS = {"/v1/package-risk", "/v1/nl-today", "/v1/yields", "/v1/gas-pulse"}
 FIRST_CALL_PATH = os.path.join(DATA_DIR, "first-call.json")
 _FIRST_CALL_LOCK = threading.Lock()
 
@@ -20025,7 +20025,8 @@ def payload_amount(payload: Optional[Dict]) -> str:
 RELATED_PINNED = {"/v1/cve-risk": ["/v1/package-risk", "/v1/security-changes"],
                   "/v1/package-risk": ["/v1/dependency-risk", "/v1/cve-risk"],
                   "/v1/yields": ["/v1/pool-verdict", "/v1/stablecoins"],
-                  "/v1/fear-greed": ["/v1/event-risk"], "/v1/stablecoins": ["/v1/yields"],
+                  "/v1/regime": ["/v1/lighter-funding", "/v1/lighter-markets"],
+                  "/v1/fear-greed": ["/v1/regime"], "/v1/stablecoins": ["/v1/regime"],
                   # 3.106.0: only token-risk and impermanent-loss are found by search so far, so they lead to the rest
                   "/v1/token-risk": ["/v1/token-check", "/v1/token-verdict"],
                   "/v1/token-check": ["/v1/token-verdict", "/v1/token-track"],
@@ -21395,9 +21396,10 @@ _SOURCE_KEYS = ("venues", "sources", "source")
 
 # 3.83.0: next-best routes in paid answers (cross-sell hint; metric = distinct routes per wallet in tools/buyers.py)
 RELATED_ROUTES: Dict[str, List[Any]] = {
+    "/v1/regime": [("/v1/lighter-markets", "momentum and breadth behind the label"), ("/v1/lighter-funding", "funding on Lighter and Hyperliquid")],
     "/v1/yields": [("/v1/stablecoins", "stablecoin supply and depegs")],
-    "/v1/stablecoins": [("/v1/yields", "where these dollars earn interest")],
-    "/v1/event-risk": [("/v1/fear-greed", "market mood")],
+    "/v1/stablecoins": [("/v1/regime", "decision label with evidence")],
+    "/v1/event-risk": [("/v1/regime", "decision label with evidence")],
 }
 
 

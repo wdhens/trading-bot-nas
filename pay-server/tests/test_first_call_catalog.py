@@ -18,7 +18,7 @@ class FirstCallCatalog(unittest.TestCase):
                 self.assertNotIn("first_call_price", pub)
 
     def test_other_feeds_unchanged(self):
-        pub = m._feed_public(m.FEEDS_BY_PATH["/v1/fear-greed"])
+        pub = m._feed_public(m.FEEDS_BY_PATH["/v1/regime"])
         self.assertNotIn("first_call_price", pub)
 
 

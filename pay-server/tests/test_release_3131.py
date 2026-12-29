@@ -111,7 +111,7 @@ class PaymentHeader(unittest.TestCase):
                 with_tags += 1
                 self.assertEqual((r["serviceName"], r["tags"]), (pr["resource"]["serviceName"], pr["resource"]["tags"]))
                 self.assertGreaterEqual(len(r["description"]), min(150, len(pr["resource"]["description"])))
-        self.assertGreaterEqual(with_tags, len(m.FEEDS) // 4)
+        self.assertGreaterEqual(with_tags, 14)
         self.assertLessEqual(lost, len(m.FEEDS) // 4)
 
     def test_words_go_before_a_chain(self):

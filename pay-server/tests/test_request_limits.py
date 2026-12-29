@@ -34,7 +34,7 @@ class Limits(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         return srv
 
-    def get(self, srv, path="/v1/eu-warnings?country=NL&trial=1"):
+    def get(self, srv, path="/v1/lighter-markets?coin=ETH&trial=1"):
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=20)
         c.request("GET", path, headers=UA)
         r = c.getresponse()
@@ -54,9 +54,9 @@ class Limits(unittest.TestCase):
         m._MCP_CTX.ip = "203.0.113.90"
         self.addCleanup(setattr, m._MCP_CTX, "ip", "")
         for _ in range(m.TRIAL_PER_CLIENT):
-            self.assertIn("trial", m.mcp_tool_get_data({"feed": "/v1/fear-greed"}))
+            self.assertIn("trial", m.mcp_tool_get_data({"feed": "/v1/regime"}))
         for _ in range(10):
-            self.assertFalse(m.mcp_tool_get_data({"feed": "/v1/fear-greed"})["paid"])
+            self.assertFalse(m.mcp_tool_get_data({"feed": "/v1/regime"})["paid"])
         self.assertEqual(len(self.builds), m.TRIAL_PER_CLIENT)
 
     def test_many_at_once_do_not_get_past_the_limit(self):

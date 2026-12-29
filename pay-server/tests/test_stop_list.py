@@ -21,9 +21,7 @@ m = load("nps_stop", os.path.join(REL, "nas_pay_server.py"))
 # Take a route off this list only after /mnt/project-files/ops/SOURCE_TERMS.md says that its new source may be sold.
 NEVER = {"/v1/funding", "/v1/funding-arb", "/v1/funding-history", "/v1/crowding", "/v1/positioning", "/v1/liquidation-levels",
          "/v1/liquidations", "/v1/signal", "/v1/global", "/v1/trending", "/v1/defi", "/v1/dex-volume", "/v1/fees",
-         "/v1/nl-energy", "/v1/nl-energy-cost", "/v1/eu-energy", "/v1/opportunity/cross-market",      # power exchange prices, 25 Dec 2026
-         "/v1/lighter-markets", "/v1/lighter-depth", "/v1/lighter-funding", "/v1/lighter-pool", "/v1/btc-network", "/v1/regime", "/v1/brief",
-         "/v1/nl-today", "/v1/ns-trains", "/v1/stablecoin-peg"}      # sources whose terms are silent, 29 Dec 2026
+         "/v1/nl-energy", "/v1/nl-energy-cost", "/v1/eu-energy", "/v1/opportunity/cross-market"}      # power exchange prices, 25 Dec 2026
 GONE = sorted(NEVER)      # plain yields and stablecoins are read on-chain since 3.124.0
 
 
@@ -100,12 +98,12 @@ class StopList(unittest.TestCase):
     def test_the_rest_still_sells(self):
         paths = [f["path"] for f in m.FEEDS]
         self.assertFalse(set(paths) & NEVER)
-        self.assertGreater(len(paths), 34)
+        self.assertGreater(len(paths), 40)
         for f in m.FEEDS:
             if f["path"] in m.PAUSED:
                 continue
             self.assertIn(self.get(f["path"])[0], (402, 422), f["path"])
-        for p in ("/v1/yields?protocol=aave&chain=base", "/v1/yields?asset=USDC", "/v1/yields?park=usd",
+        for p in ("/v1/yields?protocol=aave&chain=base", "/v1/yields?asset=USDC", "/v1/yields?park=usd", "/v1/stablecoins?coin=USDC",
                   "/v1/stablecoins?view=chains", "/v1/lending-rates", "/v1/stablecoin-supply"):
             self.assertEqual(self.get(p)[0], 402, p)
         for p in ("/", "/start", "/health", "/v1/feeds", "/openapi.json", "/llms.txt", "/skill.md", "/.well-known/x402",

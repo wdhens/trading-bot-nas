@@ -11,23 +11,23 @@ server never holds a private key. It is stdlib-only Python and runs on a Synolog
   `/connectors/patch`. `/mcp/energy` has stopped (3.129.2) and only says so. Keep crypto, prices and paid links out of it; the app directories do not allow them.
 
 ## Feeds (prices are in `/v1/feeds`; USDC, Base mainnet)
-Basic feeds cost $0.005, premium $0.01. Every answer carries its source, licence and cache age.
+Basic feeds cost $0.005, premium $0.01, the regime bundle $0.02. Every answer carries its source, licence and cache age.
 
 **Crypto and DeFi**
 * basic: `/v1/signal`, `/v1/fear-greed`, `/v1/global`, `/v1/defi`, `/v1/event-risk`, `/v1/gas-pulse`
-  (Ethereum, Base), `/v1/trending`
-* premium: `/v1/stablecoins`, `/v1/dex-volume`, `/v1/fees`, `/v1/yields`
+  (Ethereum, Base), `/v1/btc-network`, `/v1/trending`, `/v1/lighter-markets`
+* premium: `/v1/lighter-funding` (Lighter vs Hyperliquid), `/v1/lighter-depth`
+  (order-book depth and slippage), `/v1/stablecoins`, `/v1/dex-volume`, `/v1/fees`, `/v1/yields`
 * off sale since 3.123.0 (exchange terms forbid resale; the routes answer 410): `/v1/funding`, `/v1/funding-arb`,
   `/v1/funding-history`, `/v1/crowding`, `/v1/positioning`, `/v1/liquidation-levels`, `/v1/liquidations`
-* off sale since 3.132.0 (the terms of Lighter, Hyperliquid, mempool.space and NS do not say that we may sell their data; the routes answer 410):
-  `/v1/lighter-markets`, `/v1/lighter-funding`, `/v1/lighter-depth`, `/v1/lighter-pool`, `/v1/btc-network`, `/v1/regime`, `/v1/brief`,
-  `/v1/nl-today`, `/v1/ns-trains`; also `/v1/stablecoin-peg` (mostly a Chainlink price)
+* bundle: `/v1/regime`
 
 **Netherlands and Europe** (all basic)
 * off sale since 3.129.1 (it is not clear that we may pass on the power exchange prices; the routes answer 410): `/v1/nl-energy`,
   `/v1/nl-energy-cost`, `/v1/eu-energy`.
-* `/v1/eu-warnings`: weather warnings by country (MeteoAlarm).
+* `/v1/eu-warnings`: weather warnings by country (MeteoAlarm). `/v1/ns-trains`: Dutch rail disruptions (NS API).
 * `/v1/payments`: can I pay now? Payment system status, euro FX and settlement days.
+* `/v1/nl-today`: one call with Dutch warnings and trains.
 
 **Security** (query parameters; a bad query gets a free HTTP 400): `/v1/cve-risk?cve=CVE-2021-44228` ($0.005) joins CISA KEV (CC0) and FIRST EPSS into a patch priority; `/v1/package-risk?ecosystem=npm&name=lodash&version=4.17.20` ($0.01) lists GitHub-reviewed advisories (CC BY 4.0, via OSV) for one package version with a verdict. `/v1/security-changes` ($0.005) is the daily diff: CVEs added to KEV in the last 7 days plus GitHub-reviewed critical/high advisories of the last 2 days, each with EPSS and a priority.
 
@@ -61,7 +61,7 @@ import { wrapFetchWithPayment } from "@x402/fetch";
 
 const client = new CdpX402Client();                 // mainnet; CDP credentials come from environment variables
 const fetchWithPayment = wrapFetchWithPayment(globalThis.fetch, client);
-const res = await fetchWithPayment("https://strawberryking.synology.me/v1/stablecoins");
+const res = await fetchWithPayment("https://strawberryking.synology.me/v1/lighter-depth");
 console.log(await res.json());
 ```
 Python: see the same quickstart (`pip install "x402[evm,httpx]"`).

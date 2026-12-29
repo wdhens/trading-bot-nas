@@ -85,7 +85,7 @@ class LedgerTests(unittest.TestCase):
         m._SALES.update({"count": 0, "usdc": 0.0, "by_path": {}, "last_ts": None, "ext_count": 0, "ext_usdc": 0.0,
                          "payers": {}, "self_count": 0, "self_usdc": 0.0, "daily": {}, "unk_count": 0,
                          "unk_usdc": 0.0, "quotes_daily": {}, "ext_by_client": {}})
-        self.feed = m.FEEDS_BY_PATH["/v1/fear-greed"]
+        self.feed = m.FEEDS_BY_PATH["/v1/lighter-markets"]
         self._self, self._from = set(m.SELF_WALLETS), m.OUTSIDE_FROM
 
     def tearDown(self):
@@ -189,7 +189,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_new_feeds_present(self):
         self.assertNotIn("/v1/crowding", m.FEEDS_BY_PATH)     # 3.123.0: off sale, see test_off_sale.py
-        self.assertNotIn("/v1/lighter-depth", m.FEEDS_BY_PATH)       # 3.132.0: terms silent on resale
+        self.assertIn("/v1/lighter-depth", m.FEEDS_BY_PATH)
 
     def test_payto_unchanged(self):
         self.assertEqual(m.PAY_TO.lower(), "0xc9eebecb1d0aff4fb2b9978516e075a33639892c")
@@ -379,7 +379,7 @@ class McpTests(unittest.TestCase):
             tok = m.credit_mint(); m.credit_activate(tok, 20000)
             call = lambda a: m.mcp_handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
                                            "params": {"name": "get_data", "arguments": a}})["result"]
-            r = call({"feed": "/v1/eu-warnings", "params": {"country": "NL"}, "credit_token": tok})
+            r = call({"feed": "/v1/regime", "params": {"coin": "ETH"}, "credit_token": tok})
             self.assertFalse(r["isError"]); sc = r["structuredContent"]
             self.assertEqual(sc["data"]["x"], 1); self.assertIn("refresh_after_sec", sc)
             self.assertLess(sc["credit"]["remaining_usd"], 0.02)
@@ -387,8 +387,8 @@ class McpTests(unittest.TestCase):
             self.assertTrue(call({"feed": "/v1/credit"})["isError"])
             m._MCP_CTX.ip = "203.0.113.77"
             for i in range(m.TRIAL_PER_CLIENT):
-                self.assertIn("trial", call({"feed": "/v1/fear-greed"})["structuredContent"])
-            last = call({"feed": "/v1/fear-greed"})["structuredContent"]
+                self.assertIn("trial", call({"feed": "/v1/regime"})["structuredContent"])
+            last = call({"feed": "/v1/regime"})["structuredContent"]
             self.assertFalse(last["paid"]); self.assertIn("paid_url", last)
         finally:
             m.build_feed_answer = orig
@@ -454,7 +454,7 @@ class OwnDiscoverabilityTests(unittest.TestCase):
             info = m.resource_info(f)
             self.assertLessEqual(len(info["serviceName"]), 32, f["path"])
             self.assertLessEqual(len(info["tags"]), 5)
-        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/fx"])["serviceName"], "FX Exchange Rates (ECB)")
+        self.assertEqual(m.resource_info(m.FEEDS_BY_PATH["/v1/lighter-funding"])["serviceName"], "Funding Rates Compared")
         self.assertIn("our_numbers", m.build_discoverability())
         self.assertIn("Base URL:", m.llms_txt())
         self.assertIn("security", m.llms_txt().split("\n")[2])
@@ -834,9 +834,9 @@ class ParkUsdTests(unittest.TestCase):
     def test_ranking(self):
         oc, ob, os_, ol, oh = m._cached, m.build_best_place, m.savings_token_read, m.vault_llp, m.vault_hlp
         m._cached = lambda key, ttl, fn: (fn(), {})
-        m_llp = {"kind": "mm_vault", "name": "Lighter LLP", "chain": "lighter", "asset": "USDC", "risk_tier": "high", "exit": "e", "apy_pct": 6.0,
-                 "risk": {"vol_ann_pct": 3.0, "max_drawdown_all_pct": 9.0}}
-        m.vault_llp = lambda: m_llp
+        m.vault_llp = lambda: {"kind": "mm_vault", "name": "Lighter LLP", "chain": "lighter", "asset": "USDC",
+                               "risk_tier": "high", "exit": "e", "apy_pct": 6.0,
+                               "risk": {"vol_ann_pct": 3.0, "max_drawdown_all_pct": 9.0}}
         m.vault_hlp = lambda: {"kind": "mm_vault", "name": "Hyperliquid HLP", "chain": "hyperliquid", "asset": "USDC",
                                "risk_tier": "high", "exit": "e", "apy_pct": None, "risk": {}}
         m.build_best_place = lambda asset, side: {"markets": [
@@ -857,8 +857,8 @@ class ParkUsdTests(unittest.TestCase):
         self.assertNotIn("bnb", [o["chain"] for o in r["options"]])
         # risk-adjusted: sUSDS 4.5 (low) beats sUSDe 7-2=5? no: sUSDe 5.0 > 4.5 > base 4.0 > LLP 6-9=-3
         self.assertEqual(r["answer"]["best_risk_adjusted"]["name"], "sUSDe")
-        self.assertFalse([o for o in r["options"] if o["kind"] == "mm_vault"])                     # 3.132.0: Lighter and Hyperliquid left
-        self.assertEqual(m.risk_adjusted(m_llp), -3.0)                                              # the rule itself stays for our own use
+        llp = [o for o in r["options"] if o["name"] == "Lighter LLP"][0]
+        self.assertEqual(llp["risk_adjusted_apy_pct"], -3.0)
 
 
 class VaultRiskTests(unittest.TestCase):
@@ -935,7 +935,7 @@ class AliasRouteTests(unittest.TestCase):
         self.assertEqual(f["/v1/lending-rates"]["validate"]({"asset": ["usdt"], "side": ["borrow"]}),
                          ({"asset": "USDT", "side": "borrow"}, ""))
         self.assertEqual(f["/v1/park-usd"]["validate"]({}), ({"park": "usd"}, ""))
-        self.assertNotIn("/v1/stablecoin-peg", f)
+        self.assertEqual(f["/v1/stablecoin-peg"]["validate"]({}), ({"coin": "USDC", "chain": "ethereum"}, ""))
         self.assertEqual(f["/v1/aave"]["validate"]({"chain": ["base"]})[0]["protocol"], "aave")
         self.assertEqual(f["/v1/impermanent-loss"]["validate"]({}), ({"pool": "ETH-USDC"}, ""))
         self.assertEqual(f["/v1/impermanent-loss"]["validate"]({"pool": ["eth-usdc"]}), ({"pool": "ETH-USDC"}, ""))
@@ -943,7 +943,7 @@ class AliasRouteTests(unittest.TestCase):
         self.assertIsNone(f["/v1/park-usd"]["validate"]({"foo": ["1"]})[0])
 
     def test_prices_names_tags(self):
-        want = {"/v1/lending-rates": "10000", "/v1/park-usd": "20000",
+        want = {"/v1/lending-rates": "10000", "/v1/stablecoin-peg": "10000", "/v1/park-usd": "20000",
                 "/v1/impermanent-loss": "20000", "/v1/pool-check": "20000", "/v1/aave": "10000"}
         for p, price in want.items():
             feed = m.FEEDS_BY_PATH[p]
@@ -1214,6 +1214,39 @@ class LoopTests(unittest.TestCase):
         self.assertIn("ltv", err)
         f = m.FEEDS_BY_PATH["/v1/liquidation-distance"]
         self.assertEqual(f["validate"]({}), ({"collateral": "WETH", "borrow": "USDC", "chain": "ethereum"}, ""))
+
+
+class BriefTests(unittest.TestCase):
+    """3.63.0 /v1/brief composition."""
+
+    def test_compose_and_drop_stale(self):
+        fresh = {"regime": {"decision": {"label": "risk_on", "confidence": 0.7, "reason": "r"}},
+                 "lighter_markets": {"all": [{"symbol": "BTC", "mark_price": 1.0, "change_24h_pct": 2.0}]},
+                 "fear_greed": {"value": 40, "classification": "Fear", "avg_7d": 38}}
+        orig = m._cached
+        def fake(key, ttl, fn):
+            if key in fresh:
+                return fresh[key], {"age_sec": 10, "stale": False}
+            if key == "gas_pulse":
+                return {"evm": {"gas_price_gwei": 1}}, {"age_sec": 99999, "stale": False}
+            raise RuntimeError("down")
+        m._cached = fake
+        try:
+            d = m.build_brief()
+        finally:
+            m._cached = orig
+        self.assertEqual(d["components"]["regime"]["value"], "risk_on")
+        self.assertEqual(d["components"]["regime"]["source_feed"], "/v1/regime")
+        self.assertIn("gas_pulse", d["dropped"])
+        self.assertIn("stale", d["dropped"]["gas_pulse"])
+        self.assertIn("stablecoins", d["dropped"])
+        self.assertEqual(d["components"]["lighter_markets"]["value"]["BTC"]["usd"], 1.0)
+        self.assertTrue(d["headline"].startswith("Regime risk_on"))
+
+    def test_listed_and_priced(self):
+        f = m.FEEDS_BY_PATH["/v1/brief"]
+        self.assertEqual(f["price"], "10000")
+        self.assertLessEqual(len(f["description"]), 500)
 
 
 class TokenRiskTests(unittest.TestCase):
@@ -1777,7 +1810,7 @@ class ReliabilityTests(unittest.TestCase):
         finally:
             m.INCIDENTS_PATH = old
         self.assertEqual([i["kind"] for i in doc["incidents_30d"]], ["update"])
-        self.assertIn("/v1/fear-greed", doc["feeds"])
+        self.assertIn("/v1/regime", doc["feeds"])
         html = m.status_html(doc)
         self.assertIn("<table>", html)
         self.assertIn("installed x", html)
@@ -2154,7 +2187,7 @@ class EuDataTests(unittest.TestCase):
 
     def test_ns_feed_hidden_without_key(self):
         self.assertNotIn("/v1/ns-trains", m.FEEDS_BY_PATH)
-        self.assertNotIn("/v1/nl-today", m.FEEDS_BY_PATH)      # 3.132.0: weather alone is /v1/eu-warnings?country=NL
+        self.assertIn("/v1/nl-today", m.FEEDS_BY_PATH)
         for f in m.FEEDS:
             self.assertLessEqual(len(f["description"]), 500)
 
@@ -2424,7 +2457,7 @@ class FirstCallTests(unittest.TestCase):
         self.assertEqual(m.first_call_eligible(f, None), int(f["price"]) > int(m.FIRST_CALL_PRICE))
         y = dict(m.FEEDS_BY_PATH["/v1/yields"])
         self.assertFalse(m.first_call_eligible(y, {"protocol": "aave", "chain": "base"}))
-        self.assertFalse(m.first_call_eligible(dict(m.FEEDS_BY_PATH["/v1/fear-greed"]), None))
+        self.assertFalse(m.first_call_eligible(dict(m.FEEDS_BY_PATH["/v1/regime"]), None))
         self.assertGreaterEqual(int(m.FIRST_CALL_PRICE), int(m.COST_MARGIN * m.FACILITATOR_FEE_USD * 1e6))
 
     def test_mark_and_used(self):
@@ -2470,7 +2503,7 @@ class PaymentHeaderSizeTests(unittest.TestCase):
             self.assertEqual(back["extensions"]["bazaar"]["info"]["input"]["method"], "GET")
 
     def test_attach_discovery_restores_full_resource(self):
-        f = m.FEEDS_BY_PATH["/v1/fear-greed"]
+        f = m.FEEDS_BY_PATH["/v1/regime"]
         p = {"resource": {"url": "x"}, "accepted": {}}
         m.attach_discovery(p, 2, f)
         self.assertEqual(p["resource"], dict({"url": "x"}, **m.resource_info(f)))
@@ -2508,7 +2541,7 @@ class RegimeDepegTests(unittest.TestCase):
         self.assertEqual(out["decision"]["label"], "liquidity_stress")
 
     def test_best_sellers_point_at_each_other(self):
-        self.assertEqual([r["path"] for r in m.related_feeds("/v1/token-check")][:2], ["/v1/token-verdict", "/v1/token-track"])
+        self.assertEqual([r["path"] for r in m.related_feeds("/v1/lighter-markets")], ["/v1/lighter-funding", "/v1/lighter-depth"])
         for p in m.FEEDS_BY_PATH:       # never point at a feed that has stopped
             self.assertFalse([r for r in m.related_feeds(p) + m.related_routes(p) if m.stop_reason(r["path"])], p)
 
