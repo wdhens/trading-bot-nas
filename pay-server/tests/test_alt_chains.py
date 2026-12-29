@@ -49,7 +49,7 @@ class Solana(unittest.TestCase):
 
     def test_no_rights_and_deep_pool(self):
         r = verdict(mint(), DEEP_POOL)
-        self.assertEqual(r["answer"]["decision"], "NO_MATERIAL_RED_FLAGS_DETECTED")
+        self.assertEqual(r["answer"]["decision"], "INSUFFICIENT_DATA")      # 3.131.2: no clean result without a finished test sale, as on EVM chains
         self.assertEqual(r["dimensions"]["trading"]["level"], "not_tested")
         self.assertTrue(any("simulated" in x for x in r["not_checked"]))
 
@@ -141,8 +141,10 @@ class Input(unittest.TestCase):
 
     def test_shape_gives_the_chain(self):
         self.assertEqual(self.ok(token=BONK), {"token": BONK, "chain": "solana"})
-        self.assertEqual(self.ok(token=DEEP), {"token": DEEP, "chain": "sui"})
-        self.assertEqual(self.ok(token="0x" + "0" * 63 + "2::sui::SUI")["token"], "0x2::sui::SUI")
+        self.assertIn("paused", m.validate_token_risk({"token": [DEEP]})[1])       # 3.131.2: Sui is closed, paid and free
+        with mock.patch.object(m, "CLOSED_CHAINS", {}):
+            self.assertEqual(self.ok(token=DEEP), {"token": DEEP, "chain": "sui"})
+            self.assertEqual(self.ok(token="0x" + "0" * 63 + "2::sui::SUI")["token"], "0x2::sui::SUI")
         self.assertEqual(self.ok(token="0x" + "aB" * 20), {"token": "0x" + "ab" * 20, "chain": "base"})
 
     def test_refused(self):
@@ -152,7 +154,8 @@ class Input(unittest.TestCase):
 
     def test_case_is_kept_in_links(self):
         self.assertTrue(m._checker_url("token", "solana", BONK).endswith(BONK))
-        p, _ = m.checker_parse_path("/check/token/sui/" + DEEP)
+        with mock.patch.object(m, "CLOSED_CHAINS", {}):
+            p, _ = m.checker_parse_path("/check/token/sui/" + DEEP)
         self.assertEqual(p, {"token": DEEP, "chain": "sui"})
         self.assertTrue(m._checker_url("token", "base", "0x" + "AB" * 20).endswith("ab" * 20))
 
@@ -359,8 +362,8 @@ class NameInsteadOfAddress(unittest.TestCase):
 
 class ChainSwitch(unittest.TestCase):
     def test_status_file_wins_over_the_list(self):
-        with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": False, "tron": True}, "busy": False}):
-            self.assertEqual([m.chain_tested(c) for c in ("sui", "bnb", "tron", "polygon")], [True, False, True, False])
+        with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {"bnb": False, "tron": True, "sui": True}, "busy": False}):
+            self.assertEqual([m.chain_tested(c) for c in ("sui", "bnb", "tron", "polygon")], [False, False, True, False])      # a closed chain stays closed
 
     def test_bad_file_changes_nothing(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": 1.0, "chains": {"bnb": False}, "busy": True}), mock.patch.object(m, "_http_get_json", return_value={"chains": {"BAD!": {"paid_report": True}, "sui": {"paid_report": "yes"}}}):
@@ -378,7 +381,8 @@ class OnlySellWhereTested(unittest.TestCase):
 
     def test_page_and_json(self):
         box = m.pay_box("/x", "0.02")[:30]
-        for chain, tok in (("bnb", "0x" + "ab" * 20), ("sui", "0x2::sui::SUI")):
+        self.assertNotIn(box, self.page("sui", "0x2::sui::SUI")[0])
+        for chain, tok in (("bnb", "0x" + "ab" * 20),):
             html, d = self.page(chain, tok)
             self.assertIn(box, html)
             self.assertNotIn(m.CHECK_UNTESTED_NOTE, html)

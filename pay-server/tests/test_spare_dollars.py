@@ -127,7 +127,7 @@ class OffSaleTest(unittest.TestCase):
     def test_bnb_is_refused_while_the_live_list_cannot_be_read(self):
         with mock.patch.dict(m._CHAIN_STATUS, {"at": m.time.time(), "chains": {}, "busy": False}):
             self.assertFalse(m.chain_tested("bnb"))
-            self.assertTrue(m.chain_tested("sui"))
+            self.assertFalse(m.chain_tested("sui"))
             self.assertIn("fault in our test trade", m.chain_note("bnb"))
             for path in ("/v1/token-check", "/v1/token-verdict", "/v1/verdict"):       # /v1/token-track does not use the check since 3.130.0
                 query, why = m.FEEDS_BY_PATH[path]["validate"]({"token": [T], "chain": ["bnb"]})
