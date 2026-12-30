@@ -6,3 +6,4 @@
 - [Huurverhoging 2027](https://nl-gratis-tools.pages.dev/huurverhoging): maximale huurverhoging sociale huur, middenhuur, vrije sector; bron Rijksoverheid.
 - [ZZP uurtarief en btw](https://nl-gratis-tools.pages.dev/zzp-uurtarief): uurtarief, btw, KOR, zelfstandigenaftrek 2026.
 - [ERE en Zonnedimmer](https://nl-gratis-tools.pages.dev/ere-zonnedimmer): nieuwe regels voor thuislader en zonnestroom.
+- [Who really pays AI sellers? (English)](https://nl-gratis-tools.pages.dev/who-pays-ai-sellers): our own x402 payment count, 135 outside payments of which 5 left after removing testers; method and limits.
