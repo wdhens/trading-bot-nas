@@ -9,7 +9,7 @@ and prints a plan: start now or wait, when to start, and what you save.
     python agent.py --kwh 30 --hours 3              # Netherlands, EV charge of 30 kWh within 3 hours
     python agent.py --zone DE-LU --kwh 1 --hours 2  # Germany, washing machine
 
-Free test without a wallet: python agent.py --free   (uses the free MCP teaser tool, NL only)
+The free test (--free) and the paid power price feeds have stopped; the code stays as an example of an x402 buyer.
 Local price server for evcc / Home Assistant / EMHASS: python agent.py --serve 8402 --zone NL
   (buys one fresh answer every --refresh hours, default 6, so about $0.02 a day; see README)
 Data: Energy-Charts (Fraunhofer ISE), CC BY 4.0. Wholesale prices; your contract adds taxes and markup.
@@ -52,21 +52,12 @@ def paid_get(path: str) -> dict:
 
     key = os.environ.get("X402_PRIVATE_KEY")
     if not key:
-        raise RuntimeError("Set X402_PRIVATE_KEY (a small hot wallet with USDC on Base), or run with --free")
+        raise RuntimeError("Set X402_PRIVATE_KEY (a small hot wallet with USDC on Base)")
     client = x402ClientSync()
     client.register("eip155:*", ExactEvmScheme(EthAccountSigner(Account.from_key(key))))
     r = x402_requests(client).get(BASE + path, timeout=30)
     r.raise_for_status()  # 502/504 = not charged; just retry later
     return r.json()["data"]
-
-
-def free_mcp() -> dict:
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": "nl_energy_cheapest_hours", "arguments": {}}}).encode()
-    req = urllib.request.Request(BASE + "/mcp", data=body, method="POST", headers={
-        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)["result"]["structuredContent"]
 
 
 def plan_nl(d: dict, kwh: float, hours: int) -> str:
@@ -149,14 +140,14 @@ def main() -> None:
     ap.add_argument("--zone", default="NL", help="NL (default) or an EU bidding zone such as DE-LU, BE, FR, NO2")
     ap.add_argument("--kwh", type=float, default=10.0, help="energy the task uses, e.g. 30 for an EV top-up")
     ap.add_argument("--hours", type=int, default=3, choices=[1, 2, 3, 4], help="how long the task runs (NL)")
-    ap.add_argument("--free", action="store_true", help="use the free MCP teaser instead of a paid call (NL)")
+    ap.add_argument("--free", action="store_true", help="stopped in January 2027")
     ap.add_argument("--serve", type=int, metavar="PORT", help="run a local price server for evcc / Home Assistant")
     ap.add_argument("--refresh", type=float, default=6.0, help="hours between paid refreshes in --serve mode")
     a = ap.parse_args()
     if a.serve:
         serve(a.serve, a.zone, a.refresh)
     elif a.free:
-        print(json.dumps(free_mcp(), indent=1))
+        print("The free Dutch price tool stopped in January 2027. For Home Assistant: github.com/wdhens/stroomprijs-nl-ha asks the price sources itself.")
     elif a.zone.upper() in ("NL", "NETHERLANDS"):
         print(plan_nl(paid_get("/v1/nl-energy"), a.kwh, a.hours))
     else:

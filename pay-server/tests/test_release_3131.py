@@ -82,7 +82,7 @@ class VerdictLog(unittest.TestCase):
             self.assertEqual(rep.call_count, 1)
             self.assertEqual(os.listdir(d), ["v.jsonl"])
             with open(m.VERDICT_LOG_PATH) as f:
-                self.assertEqual(json.loads(f.read())["n"], 0)
+                self.assertEqual([json.loads(x)["n"] for x in f], [0, 1])      # the line that found the log full is kept (3.133.0)
 
 
 class History(unittest.TestCase):

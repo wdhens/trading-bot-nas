@@ -358,7 +358,7 @@ class McpTests(unittest.TestCase):
         r = m.mcp_handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(r["result"]["serverInfo"]["name"], m.SERVICE_NAME)
         tools = m.mcp_handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
-        self.assertIn("nl_energy_cheapest_hours", [t["name"] for t in tools])
+        self.assertNotIn("nl_energy_cheapest_hours", [t["name"] for t in tools])      # stopped in 3.133.0
 
     def test_notification_and_unknown(self):
         self.assertIsNone(m.mcp_handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))

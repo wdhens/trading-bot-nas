@@ -44,7 +44,7 @@ Add `?src=<tag>` (lower-case, max 24 chars: x, news, hf, ha, gh, dev, forum, dir
 `/v1/stats` `external.organic` leaves out our own wallets and catalogue testers (wallets that pay many different sellers once; their payments are public on the blockchain). `regular_buyers` = wallets that paid on 3+ different days in the last 30 days: judge feeds on this, not on calls or payers. Buyers can identify themselves voluntarily with `POST /requests` `{"type": "buyer", "feed": ..., "want": ..., "contact": ...}`; those rows never appear in the public list and are never sent to a model.
 
 ## Free MCP endpoint
-`POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `nl_energy_cheapest_hours`, `crypto_event_risk`,
+`POST /mcp` (streamable HTTP, JSON-RPC) offers free teaser tools: `crypto_event_risk`,
 `defi_regime`, `cve_known_exploited` and `paid_data_catalog` (lists the paid feeds with prices).
 
 ## History archive

@@ -19,7 +19,6 @@ pip install "x402[evm,requests]"
 export X402_PRIVATE_KEY=0x...   # a small hot wallet with a little USDC on Base
 python agent.py --kwh 30 --hours 3               # NL, EV top-up of 30 kWh
 python agent.py --zone DE-LU --kwh 1 --hours 2   # Germany, washing machine
-python agent.py --free                           # free NL teaser via MCP, no wallet
 ```
 
 Example output:
@@ -83,7 +82,6 @@ The server binds to 127.0.0.1 (set `BIND=0.0.0.0` to reach it from another box o
 ## Use it in your own agent
 
 - HTTP: `GET https://strawberryking.synology.me/v1/eu-energy?zone=DE-LU` answers 402 with the price; any x402 client pays and retries.
-- MCP (free teaser): `POST https://strawberryking.synology.me/mcp`, tool `nl_energy_cheapest_hours`.
 - One question: `GET /v1/ask?q=energy DE-LU` returns a single compact answer with source and licence.
 - Catalog: `/llms.txt`, `/openapi.json`, `/v1/feeds`.
 

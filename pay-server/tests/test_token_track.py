@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("PUBLIC_BASE_URL", "https://example.test")
@@ -484,6 +485,14 @@ class TokenTrack(unittest.TestCase):
     def test_stop_during_the_build_is_not_settled(self):
         code, body, settled = self.paid_request(lambda: self.switch({"open": False}))
         self.assertEqual((code, body.get("charged"), settled), (503, False, 0))
+
+    def test_a_store_that_broke_after_the_build_is_not_settled(self):
+        """3.133.0: the preview may come from the cache, so the store is tested again right before the payment is taken."""
+        save, broken = m._save_json, []
+        with mock.patch.object(m, "_save_json", lambda p, o: broken[0]() if broken and p == m.TRACK_PATH else save(p, o)):
+            code, body, settled = self.paid_request(lambda: broken.append(mock.Mock(side_effect=OSError("disk full"))))
+        self.assertEqual((code, body.get("charged"), settled), (503, False, 0))
+        self.assertEqual(m.track_sales_stop(), "")               # nobody lost money, so the sale stays open
 
     def test_open_sale_is_settled_and_stored(self):
         code, body, settled = self.paid_request(lambda: None)
