@@ -9518,10 +9518,11 @@ def watch_card(s: Dict[str, Any], chain: str, token: str) -> str:
     """3.133.0: $1 for 30 days of warnings, only where it is sold and only for a token whose pool we could read."""
     if chain not in TRACK_TOKEN_CHAINS or track_sales_stop() or s["decision"] == "AVOID" or s["dims"].get("liquidity") != "low":
         return ""
+    wait = track_probe_interval(_load_json(TRACK_PATH), int(time.time())) // 60 + 2        # the same number as in the paid answer: longer when many trackings run
     return ('<div class="card cta"><b>Get a warning when this token\'s liquidity drops</b><br>$1, 30 days, this one token. If its pool ($5,000 or more) loses half its liquidity '
-            'within 24 hours, we warn you, usually about 9 minutes later. Slower or smaller losses give no warning. Pools can empty faster. Not advice.{}'
+            'within 24 hours, we warn you, within about {} minutes. Slower or smaller losses give no warning. Pools can empty faster. Not advice.{}'
             '<small>After paying you see a status link with your id. Keep it: it is shown once, and it is where the warnings appear.</small></div>').format(
-                pay_box("/v1/token-track?" + urllib.parse.urlencode({"token": token, "chain": chain, "src": "check"}), "1"))
+                wait, pay_box("/v1/token-track?" + urllib.parse.urlencode({"token": token, "chain": chain, "src": "check"}), "1"))
 
 
 def checker_result_page(s: Dict[str, Any]) -> str:

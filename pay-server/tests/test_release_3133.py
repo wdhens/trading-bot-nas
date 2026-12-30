@@ -73,6 +73,9 @@ class WatchCard(unittest.TestCase):
         self.assertIn('data-url="/v1/token-track?token=' + TOKEN, c)
         self.assertIn("Pay $1 with your wallet", c)
         self.assertIn("Not advice", c)
+        self.assertIn("within about 17 minutes", c)
+        with mock.patch.object(m, "track_probe_interval", lambda *a: 3600):          # many trackings: checked less often, and the card says so
+            self.assertIn("within about 62 minutes", self.card())
         self.assertEqual(self.card(query={"token": TOKEN, "chain": "base"}), "")
         self.assertEqual(self.card(decision="AVOID"), "")
         self.assertEqual(self.card(dims={"liquidity": "unknown"}), "")
