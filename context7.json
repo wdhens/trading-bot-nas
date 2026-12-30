@@ -1,0 +1,14 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Agent Data Desk",
+  "description": "Token red-flag checks and small data feeds for AI agents: free token check, free MCP tool, and paid x402 routes.",
+  "folders": [
+    "skills",
+    "integrations/guides",
+    "integrations/python/agent-data-desk"
+  ],
+  "rules": [
+    "Ask the user before any paid call and state the price from /v1/feeds.",
+    "A check with no red flags does not mean a token is safe."
+  ]
+}
