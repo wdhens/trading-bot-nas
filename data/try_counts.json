@@ -24,7 +24,7 @@
  "last": {
   "a": [
    10,
-   2
+   4
   ],
   "art": [
    0,
@@ -40,10 +40,14 @@
   ],
   "bnb": [
    1,
-   0
+   1
   ],
   "bnb|/v1/token-check": [
    1,
+   0
+  ],
+  "other-tag|/": [
+   2,
    0
   ],
   "other-tag|/check": [
@@ -62,9 +66,13 @@
    2,
    6
   ],
+  "x-6|/v1/security-changes": [
+   1,
+   6
+  ],
   "x|/check": [
    0,
-   3
+   4
   ]
  },
  "log": [
@@ -1170,12 +1178,71 @@
    },
    "tags_in_memory": 8,
    "uptime_sec": 69505
+  },
+  {
+   "at": "2026-12-31T17:10Z",
+   "net": {
+    "a": [
+     25,
+     19
+    ],
+    "art": [
+     2,
+     2
+    ],
+    "a|/v1/event-risk": [
+     0,
+     1
+    ],
+    "a|/v1/feeds": [
+     5,
+     2
+    ],
+    "bnb": [
+     2,
+     2
+    ],
+    "bnb|/v1/token-check": [
+     2,
+     0
+    ],
+    "other-tag|/": [
+     4,
+     1
+    ],
+    "other-tag|/check": [
+     2,
+     4
+    ],
+    "t7o": [
+     4,
+     1
+    ],
+    "x-1|/check": [
+     2,
+     31
+    ],
+    "x-3|/check": [
+     3,
+     6
+    ],
+    "x-6|/v1/security-changes": [
+     1,
+     6
+    ],
+    "x|/check": [
+     2,
+     9
+    ]
+   },
+   "tags_in_memory": 9,
+   "uptime_sec": 108628
   }
  ],
  "total": {
   "a": [
    25,
-   17
+   19
   ],
   "art": [
    2,
@@ -1199,7 +1266,7 @@
   ],
   "bnb": [
    2,
-   1
+   2
   ],
   "bnb|/v1/token-check": [
    2,
@@ -1366,7 +1433,7 @@
    1
   ],
   "other-tag|/": [
-   2,
+   4,
    1
   ],
   "other-tag|/check": [
@@ -1585,9 +1652,13 @@
    1,
    0
   ],
+  "x-6|/v1/security-changes": [
+   1,
+   6
+  ],
   "x|/check": [
    2,
-   8
+   9
   ],
   "x|/discoverability": [
    0,
